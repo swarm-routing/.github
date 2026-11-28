@@ -242,7 +242,7 @@ line = 988
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/ns3-tools (41)
+# ---- swarm-routing/ns3-tools (45)
 
 [[issue]]
 project = "swarm-routing_ns3-tools"
@@ -610,6 +610,42 @@ key = "AaHCpQ4mSIHBt2A0IKj9"
 rule = "pythonsecurity:S8707"
 file = "python/ns3_tool/sweep_summary.py"
 line = 448
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ns3-tools"
+key = "AaIklNIjaqLzH6o7R51P"
+rule = "pythonsecurity:S8707"
+file = "python/ns3_tool/disaster_scene.py"
+line = 206
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ns3-tools"
+key = "AaIklNIjaqLzH6o7R51M"
+rule = "pythonsecurity:S8707"
+file = "python/ns3_tool/disaster_scene.py"
+line = 207
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ns3-tools"
+key = "AaIklNIjaqLzH6o7R51O"
+rule = "pythonsecurity:S8707"
+file = "python/ns3_tool/disaster_scene.py"
+line = 209
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ns3-tools"
+key = "AaIklNIjaqLzH6o7R51N"
+rule = "pythonsecurity:S8707"
+file = "python/ns3_tool/disaster_scene.py"
+line = 218
 decision = "falsepositive"
 reason = "FP-cli"
 
