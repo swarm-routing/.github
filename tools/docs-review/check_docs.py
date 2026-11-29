@@ -25,7 +25,11 @@ importing it; CONTEXT.md past its seed; a docs/ map
 when docs/ holds more than ADRs; no broken relative link; a developer guide,
 docs/development.md, with every `##` section of templates/development.md
 (DEV_HEADINGS), linked from the README by org-sync's Develop section (#490:
-each a FAIL). The checks are what
+each a FAIL). The documentation standard
+(docs/documentation-standard.md, ADR-0007, #1043) is the area `standard`,
+report-only (`STANDARD_LEVEL`): the README's sections for the repository's
+profile, its own length, the profile's pages and their names, the
+configuration table, figures and DOIs. The checks are what
 a script can decide; whether the explanation is good is the reviewer's
 (the docs-review skill).
 
@@ -49,6 +53,7 @@ A repository tunes it in `.github/org-sync.toml`, all keys optional:
     [docs]
     arena_id = "ARA"        # its id in the site's projects.json (default: the repo name)
     uses_image = true       # links ghcr.io/swarm-routing/ns3-dev (default: protocol/c-cpp kinds)
+    profile = "adapter"     # protocol | adapter | core | tooling | site | data (default: from the kind)
 
 Stdlib only.
 """
@@ -163,6 +168,8 @@ def config(repo):
         "references": cfg.get("references", []),
         "arena_id": d.get("arena_id", default_id),
         "uses_image": d.get("uses_image", cfg.get("kind") in ("protocol", "c-cpp")),
+        # which README skeleton and docs pages the documentation standard asks for (#1043)
+        "profile": d.get("profile", PROFILES.get(cfg.get("kind", ""), "")),
     }
 
 
@@ -529,6 +536,7 @@ def check(repo, online=False, fetch=None):
         if lack:
             r.add("WARN", "docs/adr", "ADRs missing from docs/adr/README.md", lack)
     check_rcapa(repo, readme, pages, r)
+    check_standard(repo, cfg, readme, context, pages, r)
 
     # --- relative links -----------------------------------------------------------
     broken = []
@@ -607,6 +615,303 @@ def check_rcapa(repo, readme, pages, r):
                 "rcapa",
                 f"README does not link {RCAPA} (org-sync's Develop section: org_sync.py apply)",
             )
+
+
+# --- the documentation standard (docs/documentation-standard.md, ADR-0007, #1043) ---
+
+STANDARD = "swarm-routing/.github docs/documentation-standard.md"
+# Report-only: a finding never fails a repository. A check becomes a FAIL only by
+# its own PR, after every repository's gap issue for it is closed (ADR-0007).
+STANDARD_LEVEL = "WARN"
+# org-sync kind -> profile; `[docs] profile` in .github/org-sync.toml overrides it
+PROFILES = {
+    "protocol": "protocol",
+    "c-cpp": "core",
+    "python": "tooling",
+    "container": "tooling",
+    "skills": "tooling",
+    "site": "site",
+    "data": "data",
+}
+# the README's own sections, in the standard's order
+README_SECTIONS = ("Status", "Quick start", "How it works", "Configuration", "Documentation")
+README_REQUIRED = {
+    "protocol": README_SECTIONS,
+    "adapter": README_SECTIONS,
+    "core": README_SECTIONS,
+    "tooling": ("Status", "Quick start", "How it works", "Documentation"),
+    "site": ("Status", "Quick start", "How it works", "Documentation"),
+    "data": ("Status", "Quick start", "How it works", "Documentation"),
+}
+README_OWN_LINES = 200
+DOCS_REQUIRED = {
+    "protocol": ("docs/architecture.md", "docs/configuration.md"),
+    "adapter": ("docs/architecture.md", "docs/configuration.md"),
+    "core": ("docs/architecture.md", "docs/configuration.md"),
+}
+# a name the standard replaces -> the standard's name
+DOCS_SYNONYMS = {
+    "docs/config.md": "docs/configuration.md",
+    "docs/parameters.md": "docs/configuration.md",
+    "docs/design.md": "docs/architecture.md",
+    "docs/glossary.md": "CONTEXT.md `## Glossary`",
+    "docs/images": "docs/img/",
+    "docs/figures": "docs/img/",
+    "docs/assets": "docs/img/",
+}
+CONFIG_COLUMNS = ("default", "unit", "source")
+IMG_DIRS = ("docs/img/", "docs/benchmarks/")
+IMG_VECTOR = (".svg",)
+IMG_RASTER = (".png", ".webp")
+IMG_REFUSED = (".jpg", ".jpeg", ".gif")
+IMG_SOURCE = (".drawio", ".puml", ".dot", ".mmd", ".py")
+IMG_LIMIT = {".svg": 200_000, ".png": 300_000, ".webp": 300_000}
+MANAGED_ANY = re.compile(r"<!-- (org-sync|epics):begin\b[^>]*-->.*?<!-- \1:end\b[^>]*-->\n?", re.S)
+MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.I)
+ATTRIBUTE = re.compile(r"AddAttribute\s*\(\s*\"([^\"]+)\"")
+DOI_LINK = re.compile(r"https?://(?:dx\.)?doi\.org/(10\.\d{4,9}/[^\s)\]>\"'`]+)", re.I)
+API_DOCS = re.compile(r"swarm-routing\.github\.io/[^)\s]+/api/")
+SKIP_DIRS = {".git", "build", "cmake-build", "node_modules", "third_party", "vendor"}
+
+
+def table_rows(text):
+    """The Markdown tables of a text: a list of (header cells, rows of cells), lower-cased headers."""
+    out, lines = [], FENCE.sub("", text).splitlines()
+    i = 0
+
+    def cells(line):
+        return [c.strip() for c in line.strip().strip("|").split("|")]
+
+    while i < len(lines) - 1:
+        if lines[i].lstrip().startswith("|") and re.match(
+            r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1]
+        ):
+            head, rows = [c.lower() for c in cells(lines[i])], []
+            i += 2
+            while i < len(lines) and lines[i].lstrip().startswith("|"):
+                rows.append(cells(lines[i]))
+                i += 1
+            out.append((head, rows))
+        else:
+            i += 1
+    return out
+
+
+def image_refs(repo, rel, text):
+    """(alt, repo-relative path) of every local image a Markdown page embeds; badges left out."""
+    text = FENCE.sub("", text)
+    text = re.sub(
+        r"<!-- org-sync:begin badges -->.*?<!-- org-sync:end badges -->", "", text, flags=re.S
+    )
+    found = [(alt, url) for alt, url in MD_IMAGE.findall(text)]
+    for tag in HTML_IMAGE.findall(text):
+        src = re.search(r"src=[\"']([^\"']+)[\"']", tag)
+        alt = re.search(r"alt=[\"']([^\"']*)[\"']", tag)
+        if src:
+            found.append((alt.group(1) if alt else "", src.group(1)))
+    out = []
+    for alt, url in found:
+        if re.match(r"^[a-z][a-z0-9+.-]*:|^//|^#", url, re.I):
+            continue
+        path = unquote(url.split("#")[0].split("?")[0])
+        full = os.path.normpath(os.path.join(os.path.dirname(rel), path))
+        out.append((alt, full.replace(os.sep, "/")))
+    return out
+
+
+def ns3_attributes(repo):
+    """The ns-3 attribute names a repository's own model/ sources register."""
+    names = set()
+    for root, dirs, files in os.walk(repo):
+        # a comparator arm (AntHocNet's ns3/baselines/) is not this repository's configuration
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d != "baselines"]
+        if os.path.basename(root) != "model":
+            continue
+        for f in files:
+            if f.endswith(".cc"):
+                names.update(
+                    ATTRIBUTE.findall(
+                        read(repo, os.path.relpath(os.path.join(root, f), repo)) or ""
+                    )
+                )
+    return names
+
+
+def check_standard(repo, cfg, readme, context, pages, r):
+    """The documentation standard: README skeleton, docs/ names, the configuration table, figures."""
+    area, level = "standard", STANDARD_LEVEL
+    profile = cfg["profile"]
+    if cfg["settings_only"] or not profile:
+        r.add("SKIP", area, "no documentation profile (settings-only, or no org-sync kind)")
+        return
+    if profile not in README_REQUIRED:
+        r.add(level, area, f"unknown `[docs] profile` `{profile}`", sorted(README_REQUIRED))
+        return
+    before = len(r.rows)
+
+    # --- README: the profile's sections, in order; its own length; status in its section
+    if readme is not None:
+        body = FENCE.sub("", readme)
+        heads = [h.strip().lower() for h in re.findall(r"^##\s+(.+)$", body, re.M)]
+        at = {
+            s: next((i for i, h in enumerate(heads) if h.startswith(s.lower())), None)
+            for s in README_SECTIONS
+        }
+        lack = [f"## {s}" for s in README_REQUIRED[profile] if at[s] is None]
+        if lack:
+            r.add(
+                level, area, f"README lacks the `{profile}` profile's sections ({STANDARD})", lack
+            )
+        found = [at[s] for s in README_SECTIONS if at[s] is not None]
+        if found != sorted(found):
+            r.add(
+                level,
+                area,
+                "README's standard sections are out of order",
+                [f"## {s}" for s in README_SECTIONS if at[s] is not None],
+            )
+        own = len([x for x in MANAGED_ANY.sub("", readme).splitlines() if x.strip()])
+        if own > README_OWN_LINES:
+            r.add(
+                level,
+                area,
+                f"README has {own} lines of its own (limit {README_OWN_LINES}, managed sections and "
+                "blank lines not counted): move reference material to docs/",
+            )
+        opening = body.split("\n## ", 1)[0]
+        if re.search(r"\*\*(?:Release )?[Ss]tatus:?\*\*", opening):
+            r.add(level, area, "README states its status in the opening: move it to `## Status`")
+        if cfg["kind"] in ("protocol", "c-cpp") and not API_DOCS.search(
+            readme + (read(repo, "docs/README.md") or "")
+        ):
+            r.add(
+                level,
+                area,
+                "neither README.md nor docs/README.md links the class documentation "
+                "(https://swarm-routing.github.io/<Project>/api/)",
+            )
+
+    # --- docs/: the profile's pages under the standard's names
+    lack = [p for p in DOCS_REQUIRED.get(profile, ()) if not os.path.isfile(os.path.join(repo, p))]
+    if lack:
+        r.add(level, area, f"missing pages of the `{profile}` profile", lack)
+    other = [
+        f"{p} -> {std}" for p, std in DOCS_SYNONYMS.items() if os.path.exists(os.path.join(repo, p))
+    ]
+    if other:
+        r.add(level, area, "names the standard replaces", other)
+    if context is not None:
+        m = re.search(r"^## (?:\d+\.\s*)?Glossary[^\n]*\n(.*?)(?=^## |\Z)", context, re.M | re.S)
+        if not m or not m.group(1).strip():
+            r.add(level, area, "CONTEXT.md has no `## Glossary`, or an empty one")
+
+    # --- docs/configuration.md: one table, a default, a unit and a source per key
+    conf = read(repo, "docs/configuration.md")
+    if conf is not None:
+        tables = [
+            (h, rows)
+            for h, rows in table_rows(conf)
+            if all(any(c in x for x in h) for c in CONFIG_COLUMNS)
+        ]
+        if not tables:
+            r.add(
+                level,
+                area,
+                "docs/configuration.md has no table with the columns name, default, unit, source",
+            )
+        empty = []
+        for head, rows in tables:
+            cols = [i for i, x in enumerate(head) if "default" in x or "source" in x]
+            for row in rows:
+                if any(i >= len(row) or row[i] in ("", "?", "TODO") for i in cols):
+                    empty.append(row[0] if row else "")
+        if empty:
+            r.add(level, area, "docs/configuration.md: keys with no default or no source", empty)
+        absent = sorted(
+            a for a in ns3_attributes(repo) if not re.search(rf"\b{re.escape(a)}\b", conf)
+        )
+        if absent:
+            r.add(level, area, "ns-3 attributes missing from docs/configuration.md", absent)
+
+    # --- figures: where they live, their format, size, source and alt text
+    texts = {rel: read(repo, rel) or "" for rel in ["README.md", *pages]}
+    refs = [(rel, alt, path) for rel, t in texts.items() for alt, path in image_refs(repo, rel, t)]
+    outside = sorted(
+        {
+            p
+            for _, _, p in refs
+            if not p.startswith(IMG_DIRS) and os.path.isfile(os.path.join(repo, p))
+        }
+    )
+    if outside:
+        r.add(level, area, "embedded images outside docs/img/ (or docs/benchmarks/)", outside)
+    noalt = sorted({f"{rel}: {p}" for rel, alt, p in refs if not alt.strip()})
+    if noalt:
+        r.add(level, area, "embedded images with no alt text", noalt)
+    refused, big, nosource, unused = [], [], [], []
+    used = {p for _, _, p in refs}
+    for root, dirs, files in os.walk(os.path.join(repo, "docs")):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        rel_dir = os.path.relpath(root, repo).replace(os.sep, "/")
+        manifest = (read(repo, f"{rel_dir}/README.md") or "") + (
+            read(repo, "docs/img/README.md") or ""
+        )
+        for f in sorted(files):
+            stem, ext = os.path.splitext(f)
+            ext, rel = ext.lower(), f"{rel_dir}/{f}"
+            if ext in IMG_REFUSED:
+                refused.append(rel)
+            if ext not in IMG_VECTOR + IMG_RASTER:
+                continue
+            size = os.path.getsize(os.path.join(root, f))
+            if size > IMG_LIMIT[ext]:
+                big.append(f"{rel}: {size // 1000} kB (limit {IMG_LIMIT[ext] // 1000} kB)")
+            if not any(stem + e in files for e in IMG_SOURCE) and f not in manifest:
+                nosource.append(rel)
+            if rel.startswith("docs/img/") and rel not in used:
+                unused.append(rel)
+    if refused:
+        r.add(
+            level,
+            area,
+            "figure formats the standard does not take (SVG, else PNG or WebP)",
+            refused,
+        )
+    if big:
+        r.add(level, area, "figures over the size limit", big)
+    if nosource:
+        r.add(
+            level,
+            area,
+            "figures with no source: a same-stem source file, or a row in the directory's README.md "
+            "(or docs/img/README.md) naming the file and what regenerates it",
+            nosource,
+        )
+    if unused:
+        r.add(level, area, "figures in docs/img/ that no page embeds", unused)
+
+    # --- researchers: a paper is linked by a DOI the bibliography holds
+    bib = read(repo, "docs/references.bib")
+    if bib is not None:
+        known = bib.lower()
+        stray = set()
+        for rel, t in texts.items():
+            for doi in DOI_LINK.findall(MANAGED_ANY.sub("", FENCE.sub("", t))):
+                doi = doi.rstrip(".,;:").lower()
+                # a Zenodo DOI is a release record, not literature
+                if not doi.startswith("10.5281/zenodo.") and doi not in known:
+                    stray.add(f"{rel}: {doi}")
+        if stray:
+            r.add(
+                level,
+                area,
+                "DOIs linked but not in docs/references.bib (fidelity.py bib entry)",
+                sorted(stray),
+            )
+
+    if len(r.rows) == before:
+        r.add("PASS", area, f"matches the documentation standard (`{profile}` profile)")
 
 
 # --- the developer guide (#490) ----------------------------------------------
@@ -1205,17 +1510,29 @@ def self_test():
         "`ghcr.io/swarm-routing/ns3-dev` and [AGENTS.md](AGENTS.md)\n\n"
         "Develop: [docs/development.md](docs/development.md)\n\n"
         "RCAPA: [docs/rcapa/README.md](docs/rcapa/README.md)\n\n"
+        "## Status\n\nBuilding.\n\n## Quick start\n\nRun it.\n\n## How it works\n\nAnts.\n\n"
+        "## Configuration\n\n[docs/configuration.md](docs/configuration.md)\n\n"
+        "## Documentation\n\n[classes](https://swarm-routing.github.io/ARA/api/), "
+        "[architecture](docs/architecture.md)\n\n"
         "```\ncore/   the core\n```\n\n## Epics\n\nx\n\n## License\n\n[LICENSING.md](LICENSING.md)\n"
+    )
+    conf_ok = (
+        "# Configuration\n\n| Name | Default | Unit | Source |\n|---|---|---|---|\n"
+        "| `HelloInterval` | 1 | s | [paper](https://doi.org/10.1000/ara) §3 |\n"
     )
     base = {
         "README.md": readme_ok,
         "AGENTS.md": agents_ok,
         "CLAUDE.md": "@AGENTS.md\n",
-        "CONTEXT.md": "# CONTEXT\n\n## Current state\n\nBuilding.\n",
+        "CONTEXT.md": "# CONTEXT\n\n## Current state\n\nBuilding.\n\n## Glossary\n\n- ant: a packet\n",
         "LICENSING.md": "x\n",
         ".github/org-sync.toml": 'kind = "protocol"\ntitle = "ARA"\n',
         "core/a.cc": "x\n",
-        "docs/README.md": "# Map\n\n[fidelity](fidelity.md)\n",
+        "docs/README.md": "# Map\n\n[fidelity](fidelity.md) [architecture.md](architecture.md) "
+        "[configuration.md](configuration.md)\n",
+        "docs/architecture.md": "# Architecture\n",
+        "docs/configuration.md": conf_ok,
+        "docs/references.bib": "@article{ara, doi = {10.1000/ara}}\n",
         "docs/fidelity.md": "# F\n",
         DEV_GUIDE: "# Developer guide\n\n" + "".join(f"## {h}\n\ntext\n\n" for h in DEV_HEADINGS),
         "docs/adr/README.md": "| [0001](0001-x.md) | x |\n",
@@ -1241,6 +1558,168 @@ def self_test():
     expect(
         "a standard repo passes clean",
         not ok.fail and not any(x["level"] == "WARN" for x in ok.rows),
+    )
+    # --- the documentation standard (#1043): report-only, a finding never fails
+    expect("the standard passes", has(ok, "PASS", "matches the documentation standard"))
+
+    def std(rep, needle, item=None):
+        return any(
+            x["area"] == "standard"
+            and x["level"] == STANDARD_LEVEL
+            and needle in x["msg"]
+            and (item is None or any(item in i for i in x["items"]))
+            for x in rep.rows
+        )
+
+    r = repo({"README.md": readme_ok.replace("## Quick start\n\nRun it.\n\n", "")})
+    expect("a missing README section is reported", std(r, "lacks the `protocol`", "## Quick start"))
+    expect("... and never fails", not r.fail)
+    r = repo(
+        {
+            "README.md": readme_ok.replace("## Configuration\n\n[docs", "## Parameters\n\n[docs"),
+            ".github/org-sync.toml": 'kind = "python"\ntitle = "ARA"\n',
+        }
+    )
+    expect("tooling needs no Configuration section", not std(r, "lacks the"))
+    r = repo(
+        {
+            "README.md": readme_ok.replace("## Configuration\n\n[docs", "## Parameters\n\n[docs"),
+            ".github/org-sync.toml": 'kind = "python"\ntitle = "ARA"\n[docs]\nprofile = "adapter"\n',
+        }
+    )
+    expect("`[docs] profile` overrides the kind", std(r, "lacks the `adapter`", "## Configuration"))
+    r = repo({".github/org-sync.toml": 'kind = "protocol"\ntitle = "ARA"\n[docs]\nprofile = "x"\n'})
+    expect("an unknown profile is reported", std(r, "unknown `[docs] profile`"))
+    r = repo(
+        {
+            "README.md": readme_ok.replace("## Status\n\nBuilding.\n\n", "").replace(
+                "## Documentation", "## Status\n\nBuilding.\n\n## Documentation"
+            )
+        }
+    )
+    expect("sections out of order are reported", std(r, "out of order"))
+    r = repo({"README.md": readme_ok.replace("```\ncore/", "```\n" + "x\n" * 201 + "core/")})
+    expect(
+        "a heading in a code block is no section; long READMEs are reported",
+        std(r, "lines of its own"),
+    )
+    r = repo(
+        {
+            "README.md": readme_ok
+            + "\n<!-- org-sync:begin citing -->\n"
+            + "x\n" * 201
+            + "<!-- org-sync:end citing -->\n"
+        }
+    )
+    expect("managed sections do not count toward the length", not std(r, "lines of its own"))
+    r = repo({"README.md": readme_ok.replace("**Status: building.**", "**Status:** building.")})
+    expect("status in the opening is reported", std(r, "status in the opening"))
+    r = repo(
+        {
+            "README.md": readme_ok.replace(
+                "https://swarm-routing.github.io/ARA/api/", "docs/fidelity.md"
+            )
+        }
+    )
+    expect("no class documentation link is reported", std(r, "class documentation"))
+    r = repo(drop=("docs/configuration.md",))
+    expect("a missing profile page is reported", std(r, "missing pages", "docs/configuration.md"))
+    r = repo({"docs/design.md": "# D\n", "docs/images/a.txt": "x\n"})
+    expect(
+        "replaced names are reported with the standard's",
+        std(r, "names the standard replaces", "docs/design.md -> docs/architecture.md")
+        and std(r, "names the standard replaces", "docs/images -> docs/img/"),
+    )
+    r = repo(
+        {
+            "CONTEXT.md": "# CONTEXT\n\n## Current state\n\nBuilding.\n\n## Glossary\n\n## Open questions\n"
+        }
+    )
+    expect("an empty glossary is reported", std(r, "Glossary"))
+    r = repo(
+        {"docs/configuration.md": "# Configuration\n\n| Name | Default |\n|---|---|\n| a | 1 |\n"}
+    )
+    expect(
+        "a configuration table without unit and source is reported",
+        std(r, "no table with the columns"),
+    )
+    r = repo({"docs/configuration.md": conf_ok + "| `Ttl` | 3 | hops | |\n"})
+    expect("a key with no source is reported", std(r, "no default or no source", "`Ttl`"))
+    r = repo(
+        {
+            "ns3/ara/model/ara.cc": '.AddAttribute("HelloInterval", "x")\n.AddAttribute(\n  "AntTtl", "x")\n',
+            "third_party/gpsr/model/gpsr.cc": '.AddAttribute("Vendored", "x")\n',
+            "ns3/baselines/aomdv/model/aomdv.cc": '.AddAttribute("Vendored", "x")\n',
+        }
+    )
+    expect(
+        "an ns-3 attribute missing from the table is reported; a vendored or baseline one is not",
+        std(r, "ns-3 attributes missing", "AntTtl")
+        and not std(r, "ns-3 attributes missing", "HelloInterval")
+        and not std(r, "ns-3 attributes missing", "Vendored"),
+    )
+    fig = {
+        "docs/architecture.md": "# Architecture\n\n![The layers, core under adapter](img/layers.svg)\n",
+        "docs/img/layers.svg": "<svg/>\n",
+        "docs/img/layers.puml": "@startuml\n",
+    }
+    r = repo(fig)
+    expect(
+        "a figure with its source and alt text passes",
+        has(r, "PASS", "matches the documentation standard"),
+    )
+    r = repo({k: v for k, v in fig.items() if not k.endswith(".puml")})
+    expect(
+        "a figure with no source is reported",
+        std(r, "figures with no source", "docs/img/layers.svg"),
+    )
+    r = repo(
+        {
+            **{k: v for k, v in fig.items() if not k.endswith(".puml")},
+            "docs/img/README.md": "| layers.svg | `make figures` | the layers |\n",
+        }
+    )
+    expect("a manifest row is a source", not std(r, "figures with no source"))
+    r = repo({**fig, "docs/architecture.md": "# Architecture\n\n![](img/layers.svg)\n"})
+    expect("empty alt text is reported", std(r, "no alt text", "docs/img/layers.svg"))
+    r = repo(
+        {
+            **fig,
+            "docs/architecture.md": '# Architecture\n\n<img src="img/layers.svg" width="400">\n',
+        }
+    )
+    expect("an <img> with no alt is reported", std(r, "no alt text"))
+    r = repo({**fig, "docs/architecture.md": "# Architecture\n"})
+    expect("an unused figure is reported", std(r, "no page embeds", "docs/img/layers.svg"))
+    r = repo(
+        {
+            "docs/architecture.md": "# Architecture\n\n![The layers](pics/layers.png)\n",
+            "docs/pics/layers.png": "x" * 300_001,
+            "docs/pics/layers.py": "x\n",
+            "docs/pics/photo.jpg": "x\n",
+        }
+    )
+    expect(
+        "a figure elsewhere, over the limit or a JPEG is reported",
+        std(r, "outside docs/img/", "docs/pics/layers.png")
+        and std(r, "over the size limit", "docs/pics/layers.png")
+        and std(r, "formats the standard does not take", "docs/pics/photo.jpg"),
+    )
+    r = repo(
+        {
+            "docs/architecture.md": "# Architecture\n\n[AODV](https://doi.org/10.1000/aodv). "
+            "[ARA](https://doi.org/10.1000/ARA), [us](https://doi.org/10.5281/zenodo.1)\n"
+        }
+    )
+    expect(
+        "a DOI outside the bibliography is reported; one in it and a Zenodo record are not",
+        std(r, "not in docs/references.bib", "10.1000/aodv")
+        and not std(r, "not in docs/references.bib", "10.1000/ara")
+        and not std(r, "not in docs/references.bib", "zenodo"),
+    )
+    r = repo({".github/org-sync.toml": "[settings]\nrequired_checks = []\n"})
+    expect(
+        "a settings-only repository skips the standard", has(r, "SKIP", "no documentation profile")
     )
     r = repo(
         {
@@ -1403,7 +1882,7 @@ def self_test():
         {
             "README.md": readme_ok.replace(
                 "https://swarm-routing.github.io/projects/ARA/", "https://example.org"
-            )
+            ).replace("https://swarm-routing.github.io/ARA/api/", "https://example.org/api/")
         }
     )
     expect("no site link warns", has(r, "WARN", "page on the site"))

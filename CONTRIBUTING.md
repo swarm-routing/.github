@@ -997,6 +997,41 @@ built multi-stage on a digest-pinned `golang` image into a digest-pinned
 `gcr.io/distroless/static-debian12:nonroot` runtime, under the gates of the
 org's other images ([Images](#images); ADR-0002 "The image rule").
 
+## Documentation standard
+
+Every repository documents itself the same way, so a researcher or a new
+developer finds the same things in the same places (#1043,
+[ADR-0007](docs/adr/0007-one-documentation-standard.md)). The standard is
+[`docs/documentation-standard.md`](docs/documentation-standard.md); in short:
+
+- **README:** the opening says what the project is, then `## Status`,
+  `## Quick start`, `## How it works`, `## Configuration` (protocols,
+  adapters, cores) and `## Documentation`, in that order, before the
+  repository's own sections and the managed ones. At most 200 lines of its
+  own.
+- **`docs/`:** fixed names: `README.md` (the map), `architecture.md` (every
+  class and port with its file), `configuration.md` (one row per parameter:
+  default, unit, source), then the pages the sections below already
+  require (`development.md`, `install.md`, `fidelity.md`, `roadmap.md`,
+  `adr/`, `rcapa/`). The glossary is `CONTEXT.md`'s `## Glossary`.
+- **Figures:** Mermaid in the Markdown first; else an SVG in `docs/img/`
+  with its source next to it; a PNG or WebP only for a screenshot or a
+  generated plot. No figure without a source or a row in
+  `docs/img/README.md`; regenerate, never hand-edit.
+- **For researchers:** every concept links its paper by DOI (from
+  `docs/references.bib`), every class names its file, every parameter is in
+  one table.
+
+A repository's profile (`protocol`, `adapter`, `core`, `tooling`, `site`,
+`data`) follows its org-sync kind; `[docs] profile` in
+`.github/org-sync.toml` overrides it. Start from
+[`templates/readme/`](templates/readme/) and
+[`templates/docs/`](templates/docs/): they are copied by hand, org-sync
+does not render them. `tools/docs-review/check_docs.py` reports the
+standard in its `standard` area, every finding a warning; a check becomes
+a failure only by its own PR, after every repository's gap issue for it is
+closed.
+
 ## Developer guide
 
 Every repository has `docs/development.md`, the page a newcomer starts from
