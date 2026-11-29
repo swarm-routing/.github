@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT OR GPL-2.0-only
 """A release's notes: never empty, and re-rendered from CHANGELOG.md (swarm-routing/.github#524).
 
-    release_notes.py notes --rendered FILE --changelog FILE --tag vX.Y.Z --out FILE [--require-body]
+    release_notes.py notes --rendered FILE --changelog FILE --tag vX.Y.Z --out FILE [--fallback FILE] [--require-body]
     release_notes.py rerender --release-json FILE --changelog FILE --tag vX.Y.Z --out FILE
     release_notes.py --self-test
 
@@ -15,11 +15,14 @@ lock-bump release, swarm-routing/BeeAdHoc v0.2.1).
 
 `notes` (reusable-release.yml's build job): the notes are FILE (Commitizen's
 rendering in a bump or dry run, the merged commit's CHANGELOG.md section in a
-release) unless it has no body; then the version's section of --changelog.
-Prints `notes: rendered`, `notes: changelog` or `notes: empty` and writes the
-chosen notes (the heading alone when both are empty) to --out. With
---require-body, empty notes exit 1, so a release fails before anything is
-tagged or published.
+release) unless it has no body; then the version's section of --changelog;
+then, with --fallback (mode `publish`: the CHANGELOG.md on the dispatch ref,
+the default branch, where a paragraph written after the bump merged lives,
+swarm-routing/.github#1049), that file's section. Prints `notes: rendered`,
+`notes: changelog`, `notes: fallback` or `notes: empty` and writes the chosen
+notes (the heading alone when all are empty) to --out. With --require-body,
+empty notes exit 1, so a release fails before anything is tagged or
+published.
 
 `rerender` (reusable-release.yml's mode `release-notes`): the body of an
 existing release (a `GET /repos/{repo}/releases/tags/{tag}` response) gets the
@@ -62,13 +65,16 @@ def has_body(sec):
     return any(ln.strip() for ln in sec.splitlines()[1:])
 
 
-def notes(rendered, changelog, tag):
-    """(source, text): the rendered notes, else the changelog's section, else the heading alone."""
+def notes(rendered, changelog, tag, fallback=""):
+    """(source, text): the rendered notes, else the changelog's section, else the fallback's, else the heading alone."""
     if has_body(rendered):
         return "rendered", rendered
     sec = section(changelog, tag)
     if has_body(sec):
         return "changelog", sec
+    fb = section(fallback, tag)
+    if has_body(fb):
+        return "fallback", fb
     heading = (rendered.splitlines() or sec.splitlines() or [f"## {tag}"])[0]
     return "empty", heading + "\n"
 
@@ -135,6 +141,19 @@ def self_test():
     )
     src, text = notes(section(docs_only, "v0.2.0"), docs_only, "v0.2.0")
     expect("a feat release keeps its rendered notes", src == "rendered" and "### Feat" in text)
+    # notes --fallback (mode publish, #1049): the bump commit's section empty
+    src, text = notes("", docs_only, "v0.2.1", written)
+    expect(
+        "publish: bump section empty, main has it: the notes come from main",
+        src == "fallback" and text == section(written, "v0.2.1"),
+    )
+    src, text = notes("", docs_only, "v0.2.1", docs_only)
+    expect(
+        "publish: both empty: empty, the heading alone",
+        src == "empty" and text == "## v0.2.1 (2026-11-16)\n",
+    )
+    src, text = notes("", written, "v0.2.1", docs_only)
+    expect("publish: the bump commit's own section wins", src == "changelog")
     expect("v0.2.1 is not v0.2.10", section("## v0.2.10 (x)\n\nother\n", "v0.2.1") == "")
 
     # rerender: BeeAdHoc v0.2.1's published body
@@ -212,6 +231,21 @@ def self_test():
             == 0
             and read(out) == section(written, "v0.2.1"),
         )
+        empty, full = os.path.join(here, "CHANGELOG.docs-only.md"), cl
+        base = ["notes", "--rendered", r, "--changelog", empty, "--tag", "v0.2.1", "--out", out]
+        expect(
+            "cli notes --fallback --require-body: from main, exit 0",
+            main(base + ["--fallback", full, "--require-body"]) == 0
+            and read(out) == section(written, "v0.2.1"),
+        )
+        expect(
+            "cli notes --fallback --require-body: both empty exits 1",
+            main(base + ["--fallback", empty, "--require-body"]) == 1,
+        )
+        expect(
+            "cli notes --fallback: a missing file is no fallback (exit 1 with --require-body)",
+            main(base + ["--fallback", os.path.join(d, "none.md"), "--require-body"]) == 1,
+        )
         rj = os.path.join(here, "release-v0.2.1.json")
         expect(
             "cli rerender: the PATCH payload",
@@ -249,6 +283,11 @@ def main(argv=None):
     p.add_argument("--changelog", required=True)
     p.add_argument("--tag", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument(
+        "--fallback",
+        default="",
+        help="a CHANGELOG.md whose section is used when --changelog's is empty (mode publish: the dispatch ref's)",
+    )
     p.add_argument("--require-body", action="store_true", help="empty notes exit 1")
     p = sub.add_parser("rerender", help="an existing release's body from CHANGELOG.md")
     p.add_argument("--release-json", required=True)
@@ -259,12 +298,15 @@ def main(argv=None):
     try:
         changelog = read(a.changelog) if os.path.exists(a.changelog) else ""
         if a.cmd == "notes":
-            src, text = notes(read(a.rendered), changelog, a.tag)
+            fallback = read(a.fallback) if a.fallback and os.path.exists(a.fallback) else ""
+            src, text = notes(read(a.rendered), changelog, a.tag, fallback)
             write(a.out, text)
             print(f"notes: {src}")
             if src == "empty" and a.require_body:
                 print(
-                    f"release_notes: no paragraph for {a.tag}: the rendered notes and CHANGELOG.md's section are empty",
+                    f"release_notes: no paragraph for {a.tag}: the rendered notes and CHANGELOG.md's section"
+                    + (" (and the fallback's)" if a.fallback else "")
+                    + " are empty",
                     file=sys.stderr,
                 )
                 return 1

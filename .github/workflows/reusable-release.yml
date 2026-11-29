@@ -177,7 +177,10 @@ name: Reusable release
 # commit's version files hold B. From there it is a release (the `mode`
 # output reads `release`): build, attest, publish, zenodo, vcpkg and notify
 # run on that commit, never on the dispatched one. Dispatch it on the
-# default branch.
+# default branch. Its notes are the bump commit's `## vB` section; a bump
+# that merged with that section empty takes it from the CHANGELOG.md of the
+# dispatched commit instead (#1049: write the paragraph on the default
+# branch, then publish), and both empty fail before anything is tagged.
 #
 # `mode` left empty (the default) picks from the event: a push releases
 # (when it is a merged bump PR), anything else bumps; `dry-run: true` wins.
@@ -587,6 +590,9 @@ jobs:
       # The release commit (route): the run's own, except a batched push's
       # bump commit or mode publish's `sha` (#943).
       RELEASE_SHA: ${{ needs.route.outputs.sha }}
+      # mode publish (route's `mode` then reads release): an empty section at
+      # the bump commit takes the dispatch ref's (#1049).
+      PUBLISH: ${{ inputs.mode == 'publish' && 'true' || '' }}
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -706,11 +712,28 @@ jobs:
             # (#524): a section with nothing under its heading (a release with
             # no feat or fix, whose paragraph was not written on the bump PR)
             # fails here, before anything is built, tagged or published.
+            # mode publish (#1049): a bump that merged with an empty section
+            # takes the version's section from CHANGELOG.md on the dispatch
+            # ref (the default branch, where its paragraph is written after
+            # the fact); the tag still goes on the bump commit. Both empty
+            # fail as before. A push release reads the bump commit's only.
             : > "$RUNNER_TEMP/rendered.md"
-            if ! python3 -I "$RUNNER_TEMP/release_notes.py" notes --rendered "$RUNNER_TEMP/rendered.md" \
-                 --changelog CHANGELOG.md --tag "$tag" --out "$OUT/meta/changes.md" --require-body; then
-              echo "::error::${WD}/CHANGELOG.md at ${RELEASE_SHA} has no paragraph under '## ${tag}': a release with empty notes is never published. Nothing was tagged or published (CONTRIBUTING \"Cutting a release\": the paragraph is written on the bump PR)"
+            fallback=()
+            where="at ${RELEASE_SHA}"
+            if [ -n "$PUBLISH" ]; then
+              git show "${GITHUB_SHA}:./CHANGELOG.md" > "$RUNNER_TEMP/changelog-dispatch.md" 2>/dev/null \
+                || : > "$RUNNER_TEMP/changelog-dispatch.md"
+              fallback=(--fallback "$RUNNER_TEMP/changelog-dispatch.md")
+              where="at ${RELEASE_SHA} (the bump commit) and at ${GITHUB_SHA} (the dispatch ref)"
+            fi
+            if ! src="$(python3 -I "$RUNNER_TEMP/release_notes.py" notes --rendered "$RUNNER_TEMP/rendered.md" \
+                 --changelog CHANGELOG.md --tag "$tag" --out "$OUT/meta/changes.md" "${fallback[@]}" --require-body)"; then
+              echo "::error::${WD}/CHANGELOG.md ${where} has no paragraph under '## ${tag}': a release with empty notes is never published. Nothing was tagged or published (CONTRIBUTING \"Cutting a release\": the paragraph is written on the bump PR; for a bump already merged, on ${GITHUB_REF_NAME}, then mode publish)"
               exit 1
+            fi
+            echo "$src"
+            if [ "$src" = "notes: fallback" ]; then
+              echo "::notice::${tag}: the bump commit's '## ${tag}' section is empty; the notes are ${WD}/CHANGELOG.md's at ${GITHUB_SHA} (#1049)"
             fi
             echo "notes-empty=false" >> "$GITHUB_OUTPUT"
             commit="$RELEASE_SHA"

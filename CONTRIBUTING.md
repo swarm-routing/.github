@@ -1967,7 +1967,12 @@ actor), so the bump goes through a PR and the tag follows the merge
    swarm-routing/sim-tools#185). The workflow enforces it (#524): a bump
    whose section is empty warns, and its PR body asks for the paragraph; a
    release whose merged `CHANGELOG.md` has nothing under `## vX.Y.Z` fails
-   before anything is tagged or published. A release already out with empty
+   before anything is tagged or published. A bump that merged with its section
+   empty (its push failed so, nothing tagged; swarm-routing/swarm-core#106) is
+   released by writing the paragraph under `## vX.Y.Z` on `main` (a PR), then
+   mode `publish` with the bump commit's `sha`: publish takes the empty
+   section from `main`'s `CHANGELOG.md` and still tags the bump commit
+   (#1049). A release already out with empty
    notes (swarm-routing/BeeAdHoc v0.2.1) is mended without hands on the
    release: write the paragraph under its heading in `CHANGELOG.md` on `main`
    (a PR), then dispatch the caller's release workflow with mode
@@ -2158,7 +2163,11 @@ publish, which a new dispatch resumes; once the release is out, only "Re-run
 all jobs" of the run that published it resumes, say after a failed zenodo
 job); then
 it builds, attests, tags and publishes that commit, with Zenodo, vcpkg and
-the notifications, exactly as its push would have. The `mode` output reads
+the notifications, exactly as its push would have. The notes are the bump
+commit's `## vB` section; when that is empty (the push failed on #524's
+rule), they are the same section of `CHANGELOG.md` on `main`, the dispatched
+commit, so write the paragraph there first (a PR); both empty fail before
+anything is tagged (#1049). The `mode` output reads
 `release`, and the `commit` output is the commit published. An agent
 dispatches it only on the maintainer's instruction, as `bump`. A caller's
 `image` job still builds the run's own commit (`reusable-ns3-image.yml` has

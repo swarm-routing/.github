@@ -147,8 +147,9 @@ jobs:
   # which the build job and mode release-notes run, against fixture-notes/
   # (swarm-routing/BeeAdHoc v0.2.1: Commitizen's empty section, the same
   # CHANGELOG.md with its paragraph, and the release's published body). The
-  # notes come from CHANGELOG.md, an empty section fails, and a re-render
-  # keeps the verify block byte for byte. Mode release-notes itself is proven
+  # notes come from CHANGELOG.md, an empty section fails, mode publish's
+  # empty bump section takes the default branch's (`--fallback`, #1049) and
+  # both empty fail, and a re-render keeps the verify block byte for byte. Mode release-notes itself is proven
   # by a caller's dispatch (swarm-routing/BeeAdHoc v0.2.1).
   notes:
     runs-on: ubuntu-24.04
