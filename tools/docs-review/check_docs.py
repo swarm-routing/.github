@@ -684,8 +684,12 @@ def table_rows(text):
         return [c.strip() for c in line.strip().strip("|").split("|")]
 
     while i < len(lines) - 1:
-        if lines[i].lstrip().startswith("|") and re.match(
-            r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1]
+        rule = lines[i + 1].strip()  # the header's separator row: only | : - and spaces
+        if (
+            lines[i].lstrip().startswith("|")
+            and "-" in rule
+            and "|" in rule
+            and set(rule) <= set("|:- ")
         ):
             head, rows = [c.lower() for c in cells(lines[i])], []
             i += 2
@@ -753,7 +757,7 @@ def check_standard(repo, cfg, readme, context, pages, r):
     # --- README: the profile's sections, in order; its own length; status in its section
     if readme is not None:
         body = FENCE.sub("", readme)
-        heads = [h.strip().lower() for h in re.findall(r"^##\s+(.+)$", body, re.M)]
+        heads = [h.lower() for h in dev_headings(readme)]
         at = {
             s: next((i for i, h in enumerate(heads) if h.startswith(s.lower())), None)
             for s in README_SECTIONS
@@ -802,7 +806,9 @@ def check_standard(repo, cfg, readme, context, pages, r):
     if other:
         r.add(level, area, "names the standard replaces", other)
     if context is not None:
-        m = re.search(r"^## (?:\d+\.\s*)?Glossary[^\n]*\n(.*?)(?=^## |\Z)", context, re.M | re.S)
+        m = re.search(
+            r"^## (?:\d+\.\s*)?Glossary[^\n]*\n(.*?)(?=(?:^## )|(?:\Z))", context, re.M | re.S
+        )
         if not m or not m.group(1).strip():
             r.add(level, area, "CONTEXT.md has no `## Glossary`, or an empty one")
 
