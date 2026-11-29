@@ -712,6 +712,7 @@ jobs:
             # (#524): a section with nothing under its heading (a release with
             # no feat or fix, whose paragraph was not written on the bump PR)
             # fails here, before anything is built, tagged or published.
+            # notes:begin (tools/release/test_release_notes_step.py runs this block)
             # mode publish (#1049): a bump that merged with an empty section
             # takes the version's section from CHANGELOG.md on the dispatch
             # ref (the default branch, where its paragraph is written after
@@ -735,6 +736,7 @@ jobs:
             if [ "$src" = "notes: fallback" ]; then
               echo "::notice::${tag}: the bump commit's '## ${tag}' section is empty; the notes are ${WD}/CHANGELOG.md's at ${GITHUB_SHA} (#1049)"
             fi
+            # notes:end
             echo "notes-empty=false" >> "$GITHUB_OUTPUT"
             commit="$RELEASE_SHA"
           else

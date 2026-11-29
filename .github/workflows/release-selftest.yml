@@ -167,6 +167,8 @@ jobs:
           persist-credentials: false
       - name: A docs-only release's notes come from CHANGELOG.md
         run: python3 -I tools/release/release_notes.py --self-test
+      - name: The build step's notes block, mode publish's fallback to main (#1049)
+        run: python3 -I tools/release/test_release_notes_step.py
 
   # The release commit (#943): the `route` step's own script, read from
   # reusable-release.yml at this checkout, against a fake GitHub API
