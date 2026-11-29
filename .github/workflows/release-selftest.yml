@@ -147,8 +147,9 @@ jobs:
   # which the build job and mode release-notes run, against fixture-notes/
   # (swarm-routing/BeeAdHoc v0.2.1: Commitizen's empty section, the same
   # CHANGELOG.md with its paragraph, and the release's published body). The
-  # notes come from CHANGELOG.md, an empty section fails, and a re-render
-  # keeps the verify block byte for byte. Mode release-notes itself is proven
+  # notes come from CHANGELOG.md, an empty section fails, mode publish's
+  # empty bump section takes the default branch's (`--fallback`, #1049) and
+  # both empty fail, and a re-render keeps the verify block byte for byte. Mode release-notes itself is proven
   # by a caller's dispatch (swarm-routing/BeeAdHoc v0.2.1).
   notes:
     runs-on: ubuntu-24.04
@@ -166,6 +167,8 @@ jobs:
           persist-credentials: false
       - name: A docs-only release's notes come from CHANGELOG.md
         run: python3 -I tools/release/release_notes.py --self-test
+      - name: The build step's notes block, mode publish's fallback to main (#1049)
+        run: python3 -I tools/release/test_release_notes_step.py
 
   # The release commit (#943): the `route` step's own script, read from
   # reusable-release.yml at this checkout, against a fake GitHub API
