@@ -422,6 +422,7 @@ class Fake:
                     {"number": 375, "title": "a PR", "pull_request": {}},
                 ],
             },
+            "swarm-core": {"files": {}, "issues": []},
             "swarm-adapter-ns3": {"files": {}, "issues": []},
         }
         self.comments, self.writes, self.race = {}, [], False
@@ -521,7 +522,9 @@ def self_test():
         "a value block, dedented",
     )
     ok(
-        prefixes().get("swarm-adapter-ns3") == "SWC" and prefixes().get("sim-tools") == "NST",
+        prefixes().get("swarm-core") == "SWC"
+        and prefixes().get("swarm-adapter-ns3") == "SAN"
+        and prefixes().get("sim-tools") == "NST",
         "the prefix table",
     )
 
@@ -579,9 +582,14 @@ def self_test():
             lambda: run(p, ["open", "--repo", "evil/x", "NS3-009", "x"]), "not a", "another owner"
         )
         expect_exit(
-            lambda: run(p, ["open", "--repo", "swarm-adapter-ns3", "NST-001", "x"]),
-            "prefix is SWC",
+            lambda: run(p, ["open", "--repo", "swarm-adapter-ns3", "SWC-001", "x"]),
+            "prefix is SAN",
             "wrong prefix",
+        )
+        expect_exit(
+            lambda: run(p, ["open", "--repo", "swarm-core", "SAN-001", "x"]),
+            "prefix is SWC",
+            "wrong prefix, swarm-core",
         )
         expect_exit(
             lambda: run(p, ["open", "--repo", "sim-tools", "NS3-009", "x", "--field", "bogus=1"]),
@@ -596,7 +604,7 @@ def self_test():
                 [
                     "open",
                     "--repo",
-                    "swarm-routing/swarm-adapter-ns3",
+                    "swarm-routing/swarm-core",
                     "auto",
                     "--kind",
                     "regression",
