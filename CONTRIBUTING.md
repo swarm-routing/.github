@@ -1884,7 +1884,7 @@ rate limit and was archived from its tag by `zenodo.py create` on 2026-11-11
 | Repository | Concept DOI | Newest version |
 |---|---|---|
 | AntHocNet | [10.5281/zenodo.20981979](https://doi.org/10.5281/zenodo.20981979) | v2.9.0 [10.5281/zenodo.24533504](https://doi.org/10.5281/zenodo.24533504) |
-| ARA | [10.5281/zenodo.24125198](https://doi.org/10.5281/zenodo.24125198) | v0.3.0 [10.5281/zenodo.24545990](https://doi.org/10.5281/zenodo.24545990) |
+| ARA | [10.5281/zenodo.24125198](https://doi.org/10.5281/zenodo.24125198) | v0.4.0 [10.5281/zenodo.24655191](https://doi.org/10.5281/zenodo.24655191) |
 | BeeAdHoc | [10.5281/zenodo.24124821](https://doi.org/10.5281/zenodo.24124821) | v0.3.0 [10.5281/zenodo.24519542](https://doi.org/10.5281/zenodo.24519542) |
 | benchmarks | [10.5281/zenodo.24145189](https://doi.org/10.5281/zenodo.24145189) | v0.1.0 [10.5281/zenodo.24145190](https://doi.org/10.5281/zenodo.24145190) |
 | HOPNET | [10.5281/zenodo.24125265](https://doi.org/10.5281/zenodo.24125265) | v0.3.0 [10.5281/zenodo.24651030](https://doi.org/10.5281/zenodo.24651030) |
