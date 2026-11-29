@@ -641,14 +641,14 @@ line = 218
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/swarm-routing.github.io (31)
+# ---- swarm-routing/swarm-routing.github.io (29)
 
 [[issue]]
 project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwqdsVbiEti3VhG"
 rule = "githubactions:S8541"
 file = ".github/workflows/pages.yml"
-line = 119
+line = 127
 decision = "falsepositive"
 reason = "FP-hash"
 
@@ -657,7 +657,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwqdsVbiEti3VhH"
 rule = "githubactions:S8541"
 file = ".github/workflows/pages.yml"
-line = 139
+line = 147
 decision = "falsepositive"
 reason = "FP-hash"
 
@@ -699,30 +699,12 @@ reason = "FP-cli"
 
 [[issue]]
 project = "swarm-routing_swarm-routing.github.io"
-key = "AaHCpUwldsVbiEti3Vg_"
-rule = "pythonsecurity:S2083"
-file = "site/anthocnet/site-manifest.py"
-line = 57
-decision = "falsepositive"
-reason = "FP-walk"
-
-[[issue]]
-project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhB"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
 line = 57
 decision = "falsepositive"
 reason = "FP-cli"
-
-[[issue]]
-project = "swarm-routing_swarm-routing.github.io"
-key = "AaHCpUwldsVbiEti3VhA"
-rule = "pythonsecurity:S2083"
-file = "site/anthocnet/site-manifest.py"
-line = 63
-decision = "falsepositive"
-reason = "FP-walk"
 
 [[issue]]
 project = "swarm-routing_swarm-routing.github.io"
@@ -783,7 +765,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUvwdsVbiEti3VgX"
 rule = "jssecurity:S8707"
 file = "site/anthocnet/test/bench.test.mjs"
-line = 40
+line = 42
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -873,7 +855,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUv6dsVbiEti3Vgd"
 rule = "jssecurity:S8707"
 file = "site/anthocnet/test/smoke.mjs"
-line = 486
+line = 535
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -900,7 +882,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwxdsVbiEti3VhL"
 rule = "pythonsecurity:S2083"
 file = "tools/render_hub.py"
-line = 1785
+line = 2309
 decision = "falsepositive"
 reason = "FP-repofile"
 
@@ -909,7 +891,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwxdsVbiEti3VhK"
 rule = "pythonsecurity:S2083"
 file = "tools/render_hub.py"
-line = 1786
+line = 2310
 decision = "falsepositive"
 reason = "FP-repofile"
 
