@@ -37,6 +37,7 @@ FP-root = "ns3-dev is a build image run as a GitHub Actions container:, whose wo
 FP-float = "An exact test for zero of a counter parsed from the harness's text, where zero is printed exactly ('nothing happened'); a tolerance would change verdicts, and scenario_check's verdicts must stay byte-identical to AntHocNet's script (test_scenario_check_corpus.py)."
 WF-fixture = "A deliberate defect in a test fixture whose job is to carry it: reusable-go-ci.yml's failing fixture (tools/checks/fixtures/go-ci/bad) must have one go vet, one staticcheck, one gofmt and one test finding, and go-ci-selftest.yml fails if any of them goes away. The code is never built into anything shipped."
 FP-stub = "The file written is one of ns-3's one-line include stubs in the tool's own temporary copy of the headers of the ns3-dev image the invoker named (IMAGE-checked); a stub is skipped if it is a symlink or resolves outside that copy, and its own text is written back with the /opt/ns-3/ prefix pointed at the copy. Nothing read from the file chooses which file is written."
+FP-nodescript = "The file is a plain Node script that the repository's CI runs directly (node <file>; pages.yml) and that exits non-zero on a failed check; it uses no test framework, so the rule finds no describe/it/test call. Maintainer decision 2026-11-29."
 
 # ---- swarm-routing/benchmarks (15)
 
@@ -640,7 +641,7 @@ line = 218
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/swarm-routing.github.io (30)
+# ---- swarm-routing/swarm-routing.github.io (31)
 
 [[issue]]
 project = "swarm-routing_swarm-routing.github.io"
@@ -911,6 +912,15 @@ file = "tools/render_hub.py"
 line = 1786
 decision = "falsepositive"
 reason = "FP-repofile"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaIo4qbsYxlEUu82d3oQ"
+rule = "javascript:S2187"
+file = "site/ara/test/module.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
 
 # ---- swarm-routing/.github (34)
 
