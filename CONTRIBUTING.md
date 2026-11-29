@@ -374,7 +374,7 @@ the next one never reached a published version.
 **Worked example.** AntHocNet bumps its `swarm-core.lock` to a new swarm-core
 release and a check that passed on the old one fails. The suspect is a bug in
 the released swarm-core: the RCAPA is an `SWC-NNN` ticket in
-swarm-routing/swarm-adapter-ns3, opened from AntHocNet's finding (its issue or
+swarm-routing/swarm-core, opened from AntHocNet's finding (its issue or
 PR linked), and the regression is verified with AntHocNet's failing check on
 the new release against the old one. It closes when a swarm-core release
 carries the fix and AntHocNet's lock bump to it is green. If the cause turns
@@ -426,7 +426,8 @@ adds its row here):
 
 | Repository | Prefix | Published as |
 |------------|--------|--------------|
-| swarm-routing/swarm-adapter-ns3 | `SWC` | releases: `swarm-core.lock`, the `swarm-core` vcpkg port |
+| swarm-routing/swarm-core | `SWC` (maintainer decision, 2026-11-29; was swarm-adapter-ns3's, no ticket renamed) | releases: `swarm-core.lock` in consumers, the `swarm-core` vcpkg port |
+| swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases and the commit consumers pin |
 | swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
 | swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port, once published |
 | swarm-routing/ARA | `ARA` | the `ara-core` vcpkg port |

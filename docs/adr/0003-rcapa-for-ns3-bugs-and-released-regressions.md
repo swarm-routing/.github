@@ -65,7 +65,8 @@ a registry baseline does.
 
 **Worked example.** AntHocNet bumps its swarm-core lock and something
 breaks. The suspect is a bug in the released swarm-core, so the RCAPA is an
-`SWC-NNN` in swarm-routing/swarm-adapter-ns3, opened from the consumer's
+`SWC-NNN` in swarm-routing/swarm-core (amended 2026-11-29, swarm-routing/.github#1057:
+was swarm-adapter-ns3; that repository's prefix is now `SAN`), opened from the consumer's
 finding and verified with the consumer's failing check on the new release
 against the old one.
 
