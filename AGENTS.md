@@ -351,7 +351,7 @@ changing what the row names.
 | Change how security alerts are ticketed or fixed (the tickets, the SLA, the agent, its rules, the guard) | `cmd/security-alerts`, `reusable-security-autofix.yml`, `templates/security-autofix/prompt.md`, `cmd/security-autofix`; CONTRIBUTING "Security alerts" (#629) |
 | Check that every release is on Zenodo, or archive a missed one | `tools/zenodo/zenodo.py`, `zenodo.yml` |
 | Register a repository for the OpenSSF Best Practices badge, or check its entry | `cmd/bestpractices` (Go), `bestpractices.yml`, org-bot task `bestpractices` |
-| Hold a repo's README, AI files and docs/ to the org standard | `tools/docs-review/check_docs.py`, `ai_files_review.py`, `ai-files-review.yml` |
+| Write a README or docs/ page, or hold a repo's to the standard | `docs/documentation-standard.md`; `tools/docs-review/check_docs.py`, `ai_files_review.py` |
 | Check a diff against the org golden rules before review | `tools/protocol-review/check_invariants.py` |
 | See open PRs' CI and review threads, wait for CI, or merge PRs that fall behind | `tools/pr-status/pr_status.py` |
 | Confirm a reference, or find newer, citing, cited or related papers | `tools/lit-search/lit_search.py` |
