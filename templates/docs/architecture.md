@@ -6,7 +6,7 @@
 
 # Architecture
 
-How <Title> is built: its layers, the ports between them, and which class
+How {title} is built: its layers, the ports between them, and which class
 does what. For someone about to read or change the code. Where it sits in
 the org: [the org's architecture](https://github.com/swarm-routing/.github/blob/main/docs/architecture.md).
 

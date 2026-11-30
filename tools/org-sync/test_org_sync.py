@@ -233,6 +233,49 @@ for bad in ('"../Doxyfile"', '"/etc/Doxyfile"', '"a b"', "3"):
         refused = "doxyfile must be" in str(e.code)
     check(refused, f"doxyfile = {bad} is refused")
     edit(dx, ".github/org-sync.toml", f"\ndoxyfile = {bad}\n# was ", "\ndoxyfile = ")
+# the documentation standard (#1043, ADR-0007): the docs map and the profile's
+# pages seeded, the README seed with the profile's skeleton, own pages kept
+da_readme = read(os.path.join(da, "README.md"))
+check(
+    read(os.path.join(da, "docs/README.md")).startswith("<!-- docs/README.md stub")
+    and read(os.path.join(da, "docs/architecture.md")).startswith("<!-- docs/architecture.md stub")
+    and "Every parameter of ARA:" in read(os.path.join(da, "docs/configuration.md")),
+    "a protocol repo is seeded with docs/README.md, docs/architecture.md, docs/configuration.md",
+)
+heads = [x for x in da_readme.splitlines() if x.startswith("## ")]
+check(
+    heads[:5]
+    == ["## Status", "## Quick start", "## How it works", "## Configuration", "## Documentation"]
+    and "<!-- README skeleton, `protocol` profile" in da_readme
+    and "<!-- Below:" not in da_readme
+    and "<!-- org-sync:begin develop -->" in da_readme,
+    "a protocol repo's README seed carries the protocol skeleton before the managed sections",
+)
+dp = fresh()
+run("init", dp, "--kind", "python")
+check(
+    os.path.isfile(os.path.join(dp, "docs/README.md"))
+    and not os.path.exists(os.path.join(dp, "docs/architecture.md"))
+    and not os.path.exists(os.path.join(dp, "docs/configuration.md"))
+    and "## Configuration" not in read(os.path.join(dp, "README.md"))
+    and "`tooling` profile" in read(os.path.join(dp, "README.md")),
+    "a python repo (tooling profile) gets the docs map and the tooling skeleton only",
+)
+edit(dp, ".github/org-sync.toml", "[docs]\n", '[docs]\nprofile = "adapter"\n')
+write(os.path.join(dp, "docs/README.md"), "# Own map\n")
+run("apply", dp)
+check(
+    os.path.isfile(os.path.join(dp, "docs/architecture.md"))
+    and os.path.isfile(os.path.join(dp, "docs/configuration.md"))
+    and read(os.path.join(dp, "docs/README.md")) == "# Own map\n",
+    "[docs] profile = adapter seeds the adapter's pages; an own docs/README.md is kept",
+)
+edit(dp, ".github/org-sync.toml", 'profile = "adapter"', 'profile = "daemon"')
+try:
+    refused = "[docs] profile must be one of" in str(run("check", dp))
+except SystemExit as e:
+    refused = "[docs] profile must be one of" in str(e.code)
+check(refused, "an unknown [docs] profile is refused")
 # the install guide (#884): a seed with the generated known-bugs table in its section
 ia = read(os.path.join(da, "docs/install.md"))
 kb = read(os.path.join(org_sync.TEMPLATES, "install/known-bugs.md"))

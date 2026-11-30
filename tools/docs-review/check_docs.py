@@ -548,7 +548,8 @@ def check(repo, online=False, fetch=None):
         *(p for p in pages if not p.endswith("0000-template.md")),
     ]:
         text = read(repo, rel)
-        if not text:
+        # an unwritten org-sync stub's links are placeholders too; `standard` reports it
+        if not text or is_stub(rel, text):
             continue
         text = re.sub(r"```.*?```", "", text, flags=re.S)
         # the badge row is checked on its own; its nested image links are URLs
@@ -742,6 +743,14 @@ def ns3_attributes(repo):
     return names
 
 
+def is_stub(rel, text):
+    """Whether a file is still what org-sync seeded from templates/docs/ or the
+    README skeleton (#1043): its stub comment is there, so its text is placeholders."""
+    if rel == "README.md":
+        return "<!-- README skeleton" in text
+    return text.startswith(f"<!-- {rel} stub")
+
+
 def check_standard(repo, cfg, readme, context, pages, r):
     """The documentation standard: README skeleton, docs/ names, the configuration table, figures."""
     area, level = "standard", STANDARD_LEVEL
@@ -786,9 +795,11 @@ def check_standard(repo, cfg, readme, context, pages, r):
         opening = body.split("\n## ", 1)[0]
         if re.search(r"\*\*(?:Release )?[Ss]tatus:?\*\*", opening):
             r.add(level, area, "README states its status in the opening: move it to `## Status`")
-        if cfg["kind"] in ("protocol", "c-cpp") and not API_DOCS.search(
-            readme + (read(repo, "docs/README.md") or "")
-        ):
+        dmap = read(repo, "docs/README.md") or ""
+        if is_stub("docs/README.md", dmap):
+            dmap = ""  # the stub's link is a placeholder
+        text = "" if is_stub("README.md", readme) else readme  # so is the skeleton's
+        if cfg["kind"] in ("protocol", "c-cpp") and not API_DOCS.search(text + dmap):
             r.add(
                 level,
                 area,
@@ -800,6 +811,15 @@ def check_standard(repo, cfg, readme, context, pages, r):
     lack = [p for p in DOCS_REQUIRED.get(profile, ()) if not os.path.isfile(os.path.join(repo, p))]
     if lack:
         r.add(level, area, f"missing pages of the `{profile}` profile", lack)
+    # org-sync seeds the stubs and the README skeleton (#1043); one still opening
+    # with its stub comment is unwritten
+    stubs = [
+        p
+        for p in ("README.md", "docs/README.md", *DOCS_REQUIRED.get(profile, ()))
+        if is_stub(p, read(repo, p) or "")
+    ]
+    if stubs:
+        r.add(level, area, "still the org-sync stub: replace the placeholders", stubs)
     other = [
         f"{p} -> {std}" for p, std in DOCS_SYNONYMS.items() if os.path.exists(os.path.join(repo, p))
     ]
@@ -1630,6 +1650,28 @@ def self_test():
     expect("no class documentation link is reported", std(r, "class documentation"))
     r = repo(drop=("docs/configuration.md",))
     expect("a missing profile page is reported", std(r, "missing pages", "docs/configuration.md"))
+    r = repo({"docs/architecture.md": "<!-- docs/architecture.md stub. Replace -->\n# A\n"})
+    expect(
+        "an unwritten stub is reported", std(r, "still the org-sync stub", "docs/architecture.md")
+    )
+    r = repo({"README.md": readme_ok + "<!-- README skeleton, `protocol` profile -->\n"})
+    expect(
+        "an unwritten README skeleton is reported", std(r, "still the org-sync stub", "README.md")
+    )
+    expect("a written page is not a stub", not std(repo(), "still the org-sync stub"))
+    r = repo(
+        {"docs/architecture.md": "<!-- docs/architecture.md stub -->\n[x](../<path/to/file.h>)\n"}
+    )
+    expect("a stub's placeholder links are not broken links", not has(r, "FAIL", "relative links"))
+    r = repo(
+        {
+            "README.md": readme_ok.replace(
+                "https://swarm-routing.github.io/ARA/api/", "docs/fidelity.md"
+            ),
+            "docs/README.md": "<!-- docs/README.md stub -->\n(https://swarm-routing.github.io/ARA/api/)\n",
+        }
+    )
+    expect("the stub map's class documentation link does not count", std(r, "class documentation"))
     r = repo({"docs/design.md": "# D\n", "docs/images/a.txt": "x\n"})
     expect(
         "replaced names are reported with the standard's",

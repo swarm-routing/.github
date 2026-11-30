@@ -179,10 +179,19 @@ question per page, the 40-line limit of an own section.
 
 ## Adopting it
 
+org-sync seeds the stubs (ADR-0007 item 9): `docs/README.md` in every
+repository with a profile, `docs/architecture.md` and
+`docs/configuration.md` in the protocol, adapter and core profiles, from
+`templates/docs/`, each only where the file is missing; org-bot's refresh
+PRs carry them out. A new repository's README seed carries its profile's
+skeleton from `templates/readme/`. A seed never overwrites a file, so an
+existing README or page stays as it is.
+
 A repository adopts the standard through its own gap issue (one per
-repository, listed on #1043): copy the profile's skeleton from
-`templates/readme/` into the README's own part, start the missing pages
-from `templates/docs/`, set `[docs] profile` where the kind is not the
-profile, and run `check_docs.py` until the `standard` area passes. The
-skeletons and stubs are copied by hand, not rendered by org-sync: a
-README's own text and a configuration table cannot be generated.
+repository, listed on #1043): set `[docs] profile` where the kind is not
+the profile (before the refresh, so the right stubs arrive), copy the
+profile's skeleton from `templates/readme/` into the README's own part,
+replace every placeholder of the seeded stubs and delete their stub
+comment, and run `check_docs.py` until the `standard` area passes. A page
+that still opens with its stub comment is reported as an unwritten stub:
+a README's own text and a configuration table cannot be generated.

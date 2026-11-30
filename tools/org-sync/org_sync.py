@@ -102,6 +102,18 @@ The class documentation (#881, #883): every C++ kind gets a Doxyfile seed at
 the org's `.github/workflows/api-docs.yml`, which builds it with
 reusable-doxygen.yml on every PR.
 
+The documentation standard (docs/documentation-standard.md, ADR-0007,
+#1043): the repository's profile is `[docs] profile` (protocol, adapter,
+core, tooling, site, data), else its kind's (DOCS_PROFILES). Every profile
+gets the docs map seed `docs/README.md` (templates/docs/README.md); the
+protocol, adapter and core profiles also `docs/architecture.md` and
+`docs/configuration.md`. A new repository's README seed carries its
+profile's skeleton (templates/readme/<profile>.md, the part between the
+badge table and the managed sections). Seeds are written only where the
+file is missing, so an existing README or page is never touched; a stub
+still starting with its `<!-- ... stub` comment is reported by
+tools/docs-review/check_docs.py as not written yet.
+
 The backstop tick (`backstop_tick = MINUTE`, an integer 1-59): a few active
 repositories carry `.github/workflows/backstop-tick.yml`, an hourly cron at
 that minute that sends repository_dispatch `backstop-tick` to
@@ -199,6 +211,22 @@ RELEASE = ".github/workflows/release.yml"  # the release caller, its push gate t
 LOCK_LINE = re.compile(r'^commit = "([0-9a-f]{40})"[ \t]*$', re.M)
 KINDS = ("protocol", "c-cpp", "python", "container", "data", "site", "skills")
 CXX_KINDS = ("protocol", "c-cpp")
+# The documentation standard's profile per kind (ADR-0007); `[docs] profile`
+# overrides it. tools/docs-review/check_docs.py PROFILES is the same table.
+DOCS_PROFILES = {
+    "protocol": "protocol",
+    "c-cpp": "core",
+    "python": "tooling",
+    "container": "tooling",
+    "skills": "tooling",
+    "site": "site",
+    "data": "data",
+}
+PROFILE_NAMES = ("protocol", "adapter", "core", "tooling", "site", "data")
+# the pages a profile's repository is seeded with, beside the docs map
+PROFILE_PAGES = {
+    p: ("docs/architecture.md", "docs/configuration.md") for p in ("protocol", "adapter", "core")
+}
 # The hosts a protocol core runs on (#260): the `hosts` key's values, each the
 # repository directory of that host's module (decision 13: each protocol keeps
 # its ns3/), and the column docs/architecture.md's hosts table gives it, in order
@@ -924,6 +952,11 @@ def load_config(repo_dir, slug=None):
             f"org-sync: {CONFIG}: doxyfile must be a relative path in the repository "
             "(default docs/api/Doxyfile)"
         )
+    docs = cfg.get("docs", {})
+    profile = docs.get("profile", DOCS_PROFILES[cfg["kind"]]) if isinstance(docs, dict) else None
+    if profile not in PROFILE_NAMES:
+        sys.exit(f"org-sync: {CONFIG}: [docs] profile must be one of {', '.join(PROFILE_NAMES)}")
+    cfg["docs_profile"] = profile
     cfg["extra_badges"] = check_extra_badges(cfg.get("extra_badges", []))
     cfg["indexes"] = check_indexes(cfg.get("indexes", {}))
     # whether the repository builds on ns-3 (#961): every protocol does; a
@@ -1956,8 +1989,27 @@ def values(cfg):
         verifying=cfg.get(
             "verifying", "Nothing is released yet, so there is nothing to verify."
         ).strip(),
+        readme_skeleton=readme_skeleton(cfg),
     )
     return v
+
+
+def readme_skeleton(cfg):
+    """The README seed's own sections (#1043): the profile's skeleton from its
+    `## Status` to the comment before the managed sections, under one comment
+    that marks it unwritten until the placeholders are replaced."""
+    profile = cfg.get("docs_profile") or DOCS_PROFILES[cfg["kind"]]
+    text = template(f"readme/{profile}.md")
+    i, j = text.find("\n## Status"), text.find("<!-- Below:")
+    if i < 0 or j < i:
+        sys.exit(f"org-sync: templates/readme/{profile}.md lost its `## Status` or `Below:` line")
+    return (
+        f"<!-- README skeleton, `{profile}` profile: replace every <...> and delete these\n"
+        "     comments. The standard:\n"
+        "     https://github.com/swarm-routing/.github/blob/main/docs/documentation-standard.md -->\n"
+        + text[i:j].rstrip()
+        + "\n"
+    )
 
 
 # --- managed items -----------------------------------------------------------
@@ -2038,7 +2090,12 @@ def items(cfg):
         # the project's RCAPA flow and index, and the document template (ADR-0003)
         ("seed", "docs/rcapa/README.md", "rcapa/README.md", None),
         ("seed", "docs/rcapa/_template.md", "rcapa/_template.md", None),
+        # the documentation standard (ADR-0007, #1043): the docs map, and the
+        # profile's pages, seeded where missing; check_docs.py reports a stub
+        ("seed", "docs/README.md", "docs/README.md", None),
     ]
+    profile = cfg.get("docs_profile") or DOCS_PROFILES[cfg["kind"]]
+    out += [("seed", p, p, None) for p in PROFILE_PAGES.get(profile, ())]
     if cfg["dual"]:
         out.insert(12, ("seed", "LICENSE-MIT", "LICENSE-MIT.in", None))
     if cfg.get("swarm_core_mode"):
