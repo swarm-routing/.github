@@ -1025,10 +1025,13 @@ developer finds the same things in the same places (#1043,
 
 A repository's profile (`protocol`, `adapter`, `core`, `tooling`, `site`,
 `data`) follows its org-sync kind; `[docs] profile` in
-`.github/org-sync.toml` overrides it. Start from
-[`templates/readme/`](templates/readme/) and
-[`templates/docs/`](templates/docs/): they are copied by hand, org-sync
-does not render them. `tools/docs-review/check_docs.py` reports the
+`.github/org-sync.toml` overrides it. org-sync seeds the stubs of
+[`templates/docs/`](templates/docs/) where they are missing (the docs map
+everywhere, architecture and configuration for protocol, adapter and core)
+and a new repository's README from its profile's skeleton in
+[`templates/readme/`](templates/readme/); an existing README takes the
+skeleton by hand. A page still opening with its stub comment is reported
+as unwritten. `tools/docs-review/check_docs.py` reports the
 standard in its `standard` area, every finding a warning; a check becomes
 a failure only by its own PR, after every repository's gap issue for it is
 closed.

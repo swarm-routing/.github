@@ -4,6 +4,9 @@
   recommendations of #1043; no question of that issue was answered
   otherwise)
 - **Date:** 2026-11-29
+- **Amended:** 2026-11-29 (maintainer decision, #1043): the templates reach
+  every repository through org-sync; item 9 was "copied by hand, org-sync
+  does not seed them"
 - **Issue:** #1043
 
 ## Context
@@ -71,11 +74,19 @@ org-sync cannot generate a repository's own prose.
 8. **Report-only.** `check_docs.py` reports the standard as WARN
    (`STANDARD_LEVEL`). A check becomes a FAIL only by its own PR, after
    every repository's gap issue for it is closed, as #490 and ADR-0003 did.
-9. **Adoption is by gap issue, by hand.** One issue per repository lists
-   its findings; its own session copies the skeleton
-   (`templates/readme/`) and the stubs (`templates/docs/`). org-sync does
-   not seed them: a stub full of placeholders in 22 repositories is worse
-   than a missing page that the check names.
+9. **org-sync seeds the stubs; the gap issues write them** (amended
+   2026-11-29). org-sync seeds `docs/README.md` in every repository with a
+   profile, and `docs/architecture.md` and `docs/configuration.md` in the
+   protocol, adapter and core profiles, from `templates/docs/`, where the
+   file is missing; a new repository's README seed carries its profile's
+   skeleton (`templates/readme/`). A seed never overwrites an existing
+   file, so an existing README takes its skeleton by hand, in its gap
+   issue. The objection of the first version (a placeholder page looks
+   written) is met by the check: a page still opening with its stub
+   comment, or a README with the skeleton's comment, is reported as an
+   unwritten stub, and its placeholder links are not reported as broken.
+   One issue per repository lists its findings; its own session writes the
+   pages.
 
 ## Consequences
 

@@ -6,7 +6,7 @@
 
 # Configuration
 
-Every parameter of <Title>: its default, its unit, where the default comes
+Every parameter of {title}: its default, its unit, where the default comes
 from and how to change it. For someone reproducing a result or tuning a
 scenario.
 
