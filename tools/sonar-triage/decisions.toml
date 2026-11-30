@@ -641,7 +641,7 @@ line = 218
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/swarm-routing.github.io (29)
+# ---- swarm-routing/swarm-routing.github.io (39)
 
 [[issue]]
 project = "swarm-routing_swarm-routing.github.io"
@@ -900,6 +900,96 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaIo4qbsYxlEUu82d3oQ"
 rule = "javascript:S2187"
 file = "site/ara/test/module.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaIsXE44318PRw_kKyRT"
+rule = "javascript:S2187"
+file = "site/hopnet/test/module.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaIroOe3gK3L5FjAlghc"
+rule = "javascript:S2187"
+file = "site/termite/test/module.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaIqC6-695cdixmRAV6N"
+rule = "javascript:S2187"
+file = "site/beeadhoc/test/module.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaInhIITvcVldxuqGyiW"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/inspect.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaIDsvgyqUT4ce_tZH0W"
+rule = "javascript:S2187"
+file = "test/shell-search.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaHT_nZDj-dY_5OfWMme"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/ants.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaHTxzGGjq6bq6pSFr4F"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/experiment.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaHCpUvwdsVbiEti3VgW"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/bench.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaHCpUwAdsVbiEti3Vgf"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/quest.test.mjs"
+line = 0
+decision = "falsepositive"
+reason = "FP-nodescript"
+
+[[issue]]
+project = "swarm-routing_swarm-routing.github.io"
+key = "AaHCpUvydsVbiEti3VgY"
+rule = "javascript:S2187"
+file = "site/anthocnet/test/xray.test.mjs"
 line = 0
 decision = "falsepositive"
 reason = "FP-nodescript"
