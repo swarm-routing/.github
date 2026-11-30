@@ -279,7 +279,7 @@ The rules stay in every AGENTS.md; these sentences, cut for size, are their
 detail.
 
 - **Conventions:** the shared release labels are `release:v0.1.0` to
-  `release:v0.4.0` and `release:v1.0.0`; `.github`'s `labels` workflow applies
+  `release:v0.5.0` and `release:v1.0.0`; `.github`'s `labels` workflow applies
   `labels.json` to every repository, private ones included. An issue change
   that moves the epic lists is an `epic` label, an epic opened, edited,
   closed or reopened, or a sub-issue closed or reopened; `epics-changed.yml`
