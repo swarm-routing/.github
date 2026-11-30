@@ -176,23 +176,14 @@ line = 918
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/sim-containers (3; its SonarQube Cloud key is still the old slug, swarm-routing/.github#690)
-
-[[issue]]
-project = "swarm-routing_ns3-containers"
-key = "AaHCpRUw_FA1jxz_VUWM"
-rule = "docker:S6471"
-file = "docker/Dockerfile"
-line = 34
-decision = "wontfix"
-reason = "FP-root"
+# ---- swarm-routing/sim-containers (2; its SonarQube Cloud key is still the old slug, swarm-routing/.github#690)
 
 [[issue]]
 project = "swarm-routing_ns3-containers"
 key = "AaHCpRUy_FA1jxz_VUWN"
 rule = "pythonsecurity:S8707"
 file = "tools/ns3_matrix.py"
-line = 343
+line = 375
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -201,27 +192,18 @@ project = "swarm-routing_ns3-containers"
 key = "AaHT8Uo5QzGMKbFHRcEm"
 rule = "pythonsecurity:S8707"
 file = "tools/ns3_matrix.py"
-line = 373
+line = 405
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/swarm-adapter-ns3 (4; Sonar project key swarm-routing_ns3-swarm-core until the 2026-11-22 rename, #672)
-
-[[issue]]
-project = "swarm-routing_swarm-adapter-ns3"
-key = "AaHd1Si4C7n5zOm-Rrrp"
-rule = "pythonsecurity:S2083"
-file = "tools/checks/check-api-surface.py"
-line = 840
-decision = "falsepositive"
-reason = "FP-stub"
+# ---- swarm-routing/swarm-adapter-ns3 (3; Sonar project key swarm-routing_ns3-swarm-core until the 2026-11-22 rename, #672)
 
 [[issue]]
 project = "swarm-routing_swarm-adapter-ns3"
 key = "AaHd1Si4C7n5zOm-Rrrr"
 rule = "pythonsecurity:S8707"
 file = "tools/checks/check-api-surface.py"
-line = 979
+line = 980
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -230,7 +212,7 @@ project = "swarm-routing_swarm-adapter-ns3"
 key = "AaHd1Si4C7n5zOm-Rrrq"
 rule = "pythonsecurity:S8707"
 file = "tools/checks/check-api-surface.py"
-line = 984
+line = 985
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -239,7 +221,7 @@ project = "swarm-routing_swarm-adapter-ns3"
 key = "AaHd1Si4C7n5zOm-Rrrs"
 rule = "pythonsecurity:S8707"
 file = "tools/checks/check-api-surface.py"
-line = 988
+line = 989
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -286,7 +268,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNu"
 rule = "pythonsecurity:S6350"
 file = "python/ns3_tool/campaign.py"
-line = 469
+line = 489
 decision = "falsepositive"
 reason = "FP-display"
 
@@ -295,7 +277,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNt"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 909
+line = 929
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -304,7 +286,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNp"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1165
+line = 1185
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -313,7 +295,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNq"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1171
+line = 1191
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -322,7 +304,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNr"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1186
+line = 1206
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -331,7 +313,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNs"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1218
+line = 1238
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -340,7 +322,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHUGiVmDmX-dPNy"
 rule = "pythonsecurity:S7044"
 file = "python/ns3_tool/change_plan.py"
-line = 629
+line = 640
 decision = "falsepositive"
 reason = "FP-image"
 
@@ -648,7 +630,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwqdsVbiEti3VhG"
 rule = "githubactions:S8541"
 file = ".github/workflows/pages.yml"
-line = 127
+line = 128
 decision = "falsepositive"
 reason = "FP-hash"
 
@@ -657,7 +639,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwqdsVbiEti3VhH"
 rule = "githubactions:S8541"
 file = ".github/workflows/pages.yml"
-line = 147
+line = 148
 decision = "falsepositive"
 reason = "FP-hash"
 
@@ -675,7 +657,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhE"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
-line = 33
+line = 37
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -684,7 +666,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhC"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
-line = 44
+line = 50
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -693,7 +675,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhD"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
-line = 53
+line = 62
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -702,7 +684,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhB"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
-line = 57
+line = 67
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -711,7 +693,7 @@ project = "swarm-routing_swarm-routing.github.io"
 key = "AaHCpUwldsVbiEti3VhF"
 rule = "pythonsecurity:S8707"
 file = "site/anthocnet/site-manifest.py"
-line = 63
+line = 75
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1001,7 +983,7 @@ project = "swarm-routing_.github"
 key = "AaHCpQEWeDe7xtNTqKf8"
 rule = "pythonsecurity:S8707"
 file = "tools/docs-review/check_docs.py"
-line = 135
+line = 140
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1154,7 +1136,7 @@ project = "swarm-routing_.github"
 key = "AaHCpQEKeDe7xtNTqKf1"
 rule = "pythonsecurity:S8705"
 file = "tools/org-bot/org_bot.py"
-line = 373
+line = 418
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1181,7 +1163,7 @@ project = "swarm-routing_.github"
 key = "AaHCpQEGeDe7xtNTqKfx"
 rule = "pythonsecurity:S8705"
 file = "tools/zenodo/zenodo.py"
-line = 194
+line = 201
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1190,7 +1172,7 @@ project = "swarm-routing_.github"
 key = "AaHM7J-QOc4YV0WnKwNW"
 rule = "pythonsecurity:S8707"
 file = "tools/zenodo/zenodo.py"
-line = 1565
+line = 1642
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1199,7 +1181,7 @@ project = "swarm-routing_.github"
 key = "AaHd0kr7GhjC-EaUGIcw"
 rule = "pythonsecurity:S8705"
 file = "tools/release/release_check.py"
-line = 101
+line = 133
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1208,7 +1190,7 @@ project = "swarm-routing_.github"
 key = "AaHd0kr7GhjC-EaUGIcx"
 rule = "pythonsecurity:S8707"
 file = "tools/release/release_check.py"
-line = 151
+line = 183
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1244,7 +1226,7 @@ project = "swarm-routing_.github"
 key = "AaHfb1eXvoWSTACzM-dd"
 rule = "pythonsecurity:S8707"
 file = "tools/zenodo/zenodo.py"
-line = 1307
+line = 1384
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1253,7 +1235,7 @@ project = "swarm-routing_.github"
 key = "AaHfb1eXvoWSTACzM-dc"
 rule = "pythonsecurity:S8707"
 file = "tools/zenodo/zenodo.py"
-line = 1330
+line = 1407
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1262,7 +1244,7 @@ project = "swarm-routing_.github"
 key = "AaHftWA0voWSTACzP2Ns"
 rule = "pythonsecurity:S8707"
 file = "tools/zenodo/zenodo.py"
-line = 1453
+line = 1530
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1271,7 +1253,7 @@ project = "swarm-routing_.github"
 key = "AaHftWA0voWSTACzP2Nr"
 rule = "pythonsecurity:S8707"
 file = "tools/zenodo/zenodo.py"
-line = 1467
+line = 1544
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1280,7 +1262,7 @@ project = "swarm-routing_.github"
 key = "AaHknGW6p52a_rpX19wy"
 rule = "pythonsecurity:S8707"
 file = "tools/release/release_notes.py"
-line = 96
+line = 102
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1289,7 +1271,7 @@ project = "swarm-routing_.github"
 key = "AaHknGW6p52a_rpX19wz"
 rule = "pythonsecurity:S8707"
 file = "tools/release/release_notes.py"
-line = 101
+line = 107
 decision = "falsepositive"
 reason = "FP-cli"
 
