@@ -16,3 +16,6 @@ required_checks = ["lint", "python / python", "title / title", "review / coderab
 # Merge through a merge queue (swarm-routing/.github#130); every workflow behind a required
 # check also runs on merge_group.
 merge_queue = true
+# The squash commit on main is built from the branch commit messages, so their Claude-Session:
+# trailer survives a PR tool that rewrites the body (#1090, option (c), trial here first).
+squash_merge_commit_message = "COMMIT_MESSAGES"
