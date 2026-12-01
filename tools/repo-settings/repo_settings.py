@@ -31,9 +31,9 @@ DIR/<repo>/.github/):
                                         # allow_*_merge and the main ruleset's allowed_merge_methods);
                                         # absent: the profile's (squash only). For a one-time
                                         # history-preserving merge, reverted after it (swarm-core#6)
-    squash_merge_commit_message = "COMMIT_MESSAGES"   # the squash commit's body: PR_BODY (the
-                                        # profile's), COMMIT_MESSAGES (keeps the branch commits'
-                                        # trailers, as Claude-Session, .github#1090) or BLANK
+    squash_merge_commit_message = "PR_BODY"   # the squash commit's body: COMMIT_MESSAGES (the
+                                        # profile's: keeps the branch commits' trailers, as
+                                        # Claude-Session, .github#1090), PR_BODY or BLANK
     features = { has_wiki = true }      # overrides the profile's repository features
     security = { codeql_default_setup = false }   # false: leave that feature alone
     release_environment = true          # create the `release` environment here; false: strip
@@ -55,7 +55,7 @@ excluded; matched without case, then used with the org's spelling). The
 `.github/org-sync.toml`, #569), so the event can only name an org repository.
 
 A profile (`templates/rulesets/<profile>.json`) holds the merge settings
-(squash only, PR title and body as the squash commit, delete the branch on
+(squash only, PR title and commit messages as the squash commit, delete the branch on
 merge) and the `main` branch ruleset in the REST API shape, and takes the
 parts it does not hold itself from `templates/rulesets/defaults.json` (a key
 set to null there or in the profile: that part is not managed):
@@ -2684,18 +2684,18 @@ def self_test():
     ):
         check(f"merge_methods refused: {name}", any(want in e for e in validate(s)))
 
-    # squash_merge_commit_message: the squash body from the commits, not the PR body (#1090)
-    sm_s = {**ok_s, "squash_merge_commit_message": "COMMIT_MESSAGES"}
+    # squash_merge_commit_message: overrides the profile's COMMIT_MESSAGES (#1090, #1106)
+    sm_s = {**ok_s, "squash_merge_commit_message": "PR_BODY"}
     check("squash_merge_commit_message valid", validate(sm_s) == [])
     sm_repo = desired(sm_s)["repo"]
     check(
         "squash_merge_commit_message overrides the profile, title kept",
-        sm_repo["squash_merge_commit_message"] == "COMMIT_MESSAGES"
+        sm_repo["squash_merge_commit_message"] == "PR_BODY"
         and sm_repo["squash_merge_commit_title"] == "PR_TITLE",
     )
     check(
-        "no squash_merge_commit_message: the profile's PR_BODY",
-        desired(ok_s)["repo"]["squash_merge_commit_message"] == "PR_BODY",
+        "no squash_merge_commit_message: the profile's COMMIT_MESSAGES",
+        desired(ok_s)["repo"]["squash_merge_commit_message"] == "COMMIT_MESSAGES",
     )
     for name, s in (
         ("unknown", {**ok_s, "squash_merge_commit_message": "PR_TITLE"}),
