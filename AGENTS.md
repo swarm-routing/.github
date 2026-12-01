@@ -47,7 +47,7 @@ pip install actionlint-py==1.7.12.25 shellcheck-py==0.10.0.1   # once, as ci.yml
 actionlint .github/workflows/*.yml            # also shellchecks run: blocks
 python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('ISSUE_TEMPLATE/*.yml')]"
 python3 -m json.tool labels.json >/dev/null
-tools/checks/check-headers.sh --self-test && tools/checks/check-headers.sh --dual '' .   # the Go gate: docker, or go
+tools/checks/check-headers.sh --self-test && tools/checks/check-headers-repo.sh   # the Go gate, as ci.yml runs it: docker, or go
 # and the --self-test of every tool you changed: the exact commands are in docs/tools.md
 pip install "ruff==$(sed -n 's/^RUFF_VERSION=//p' tools/versions.env)" && ruff check tools && ruff format --check tools   # as reusable-python-ci.yml; tools/doctor/doctor.sh . compares every tool with CI
 ```

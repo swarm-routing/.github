@@ -129,7 +129,7 @@ There is no `.devcontainer/`.
 actionlint .github/workflows/*.yml            # also shellchecks run: blocks
 ruff check tools && ruff format --check tools # as reusable-python-ci.yml, with this repository's ruff.toml
 ruff format tools                             # fix formatting
-tools/checks/check-headers.sh --dual '' .   # licence headers (everything here is dual-licensed tooling); the Go gate in docker, or built with go
+tools/checks/check-headers-repo.sh   # licence headers, as ci.yml runs them (dual-licensed tooling; the ns-3 fixture is GPL-2.0-only); the Go gate in docker, or built with go
 ```
 
 ## CI map
