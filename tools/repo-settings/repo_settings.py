@@ -31,6 +31,9 @@ DIR/<repo>/.github/):
                                         # allow_*_merge and the main ruleset's allowed_merge_methods);
                                         # absent: the profile's (squash only). For a one-time
                                         # history-preserving merge, reverted after it (swarm-core#6)
+    squash_merge_commit_message = "COMMIT_MESSAGES"   # the squash commit's body: PR_BODY (the
+                                        # profile's), COMMIT_MESSAGES (keeps the branch commits'
+                                        # trailers, as Claude-Session, .github#1090) or BLANK
     features = { has_wiki = true }      # overrides the profile's repository features
     security = { codeql_default_setup = false }   # false: leave that feature alone
     release_environment = true          # create the `release` environment here; false: strip
@@ -192,6 +195,8 @@ MERGE_METHODS = {
     "merge": "allow_merge_commit",
     "rebase": "allow_rebase_merge",
 }
+# [settings] squash_merge_commit_message: GitHub's values that pair with the title PR_TITLE
+SQUASH_MESSAGES = ("PR_BODY", "COMMIT_MESSAGES", "BLANK")
 MERGE_QUEUE_ENUMS = {
     "merge_method": ("MERGE", "SQUASH", "REBASE"),
     "grouping_strategy": ("ALLGREEN", "HEADGREEN"),
@@ -438,6 +443,12 @@ def validate(s, private=False):
             method = {**MERGE_QUEUE, **(mq if isinstance(mq, dict) else {})}["merge_method"]
             if isinstance(method, str) and method.lower() not in mm:
                 errors.append(f"merge_queue.merge_method {method} is not in merge_methods")
+    sm = s.get("squash_merge_commit_message")
+    if sm is not None:
+        if not isinstance(sm, str) or sm not in SQUASH_MESSAGES:
+            errors.append(f"squash_merge_commit_message is not one of {', '.join(SQUASH_MESSAGES)}")
+        elif not s.get("ruleset"):
+            errors.append("squash_merge_commit_message without a ruleset profile")
     for table, allowed in (("features", FEATURES), ("security", SECURITY)):
         t = s.get(table, {})
         if not isinstance(t, dict):
@@ -650,6 +661,8 @@ def desired(s):
     want["repo"].update(prof["repo"])
     if s.get("merge_methods"):
         want["repo"].update({flag: m in s["merge_methods"] for m, flag in MERGE_METHODS.items()})
+    if s.get("squash_merge_commit_message"):
+        want["repo"]["squash_merge_commit_message"] = s["squash_merge_commit_message"]
     if prof["features"] is not None:
         want["repo"].update(prof["features"])
         want["repo"].update(s.get("features", {}))
@@ -2670,6 +2683,29 @@ def self_test():
         ("queue method not allowed", {**ok_s, "merge_methods": ["merge"]}, "SQUASH is not in"),
     ):
         check(f"merge_methods refused: {name}", any(want in e for e in validate(s)))
+
+    # squash_merge_commit_message: the squash body from the commits, not the PR body (#1090)
+    sm_s = {**ok_s, "squash_merge_commit_message": "COMMIT_MESSAGES"}
+    check("squash_merge_commit_message valid", validate(sm_s) == [])
+    sm_repo = desired(sm_s)["repo"]
+    check(
+        "squash_merge_commit_message overrides the profile, title kept",
+        sm_repo["squash_merge_commit_message"] == "COMMIT_MESSAGES"
+        and sm_repo["squash_merge_commit_title"] == "PR_TITLE",
+    )
+    check(
+        "no squash_merge_commit_message: the profile's PR_BODY",
+        desired(ok_s)["repo"]["squash_merge_commit_message"] == "PR_BODY",
+    )
+    for name, s in (
+        ("unknown", {**ok_s, "squash_merge_commit_message": "PR_TITLE"}),
+        ("not a string", {**ok_s, "squash_merge_commit_message": ["BLANK"]}),
+        ("no profile", {"squash_merge_commit_message": "BLANK"}),
+    ):
+        check(
+            f"squash_merge_commit_message refused: {name}",
+            any("squash_merge_commit_message" in e for e in validate(s)),
+        )
 
     # covers(): GitHub's added defaults are ignored, a list must match exactly
     check("covers ignores added keys", covers({"a": 1}, {"a": 1, "b": 2}))
