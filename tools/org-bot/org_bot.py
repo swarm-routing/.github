@@ -918,18 +918,19 @@ def branch_only(clone, branch, env):
 def branch_extra(clone, branch, env):
     """The files the bot's one commit on `branch` changes beyond this run's change
     (#1119: a pin PR that carried a template refresh); the branch is rebuilt then.
-    Its own commit, not a diff against today's main, so main moving rebuilds nothing."""
+    Its own commit, not a diff against today's main, so main moving rebuilds nothing.
+    None when the branch cannot be read: rebuilt too, never kept unseen."""
     if sh(
         ["git", "-C", clone, "fetch", "-q", "--depth", "2", "origin", branch], env=env, check=False
     ).returncode:
-        return set()
+        return None
     r = sh(
         ["git", "-C", clone, "diff", "--name-only", "FETCH_HEAD~1", "FETCH_HEAD"],
         env=env,
         check=False,
     )
     if r.returncode:
-        return set()
+        return None
     ours = set(sh(["git", "-C", clone, "diff", "--name-only"]).stdout.split())
     ours |= set(
         sh(["git", "-C", clone, "ls-files", "--others", "--exclude-standard"]).stdout.split()
@@ -989,7 +990,7 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle=None):
                 and (not branch_only(clone, branch, env) or stale_red(gh, full, base, same[0]))
             )
             # a pin PR that took more than the pin files (a template refresh, #1119)
-            and not (task == "swarm-core-pin" and branch_extra(clone, branch, env))
+            and not (task == "swarm-core-pin" and branch_extra(clone, branch, env) != set())
         ):
             note = queue(gh, full, base, same[0])
             print(f"{repo} {task}: already proposed in #{same[0]['number']}; {note}")
