@@ -24,8 +24,8 @@ run-name: >-
 #   repository whose pin is stale after a swarm-core core/ change, on one PR
 #   per repository (org-bot/swarm-core-pin) updated in place (#208). Every
 #   three hours on its own as well: a stale pin blocks every PR there.
-#   When the same repository also needs a template refresh, both go in that
-#   one PR, so neither waits on the other's required check (#429).
+#   The PR holds the pin files only; a template refresh keeps org-sync's own
+#   PR, neither waiting on the other's required check (#586, #1119).
 # - release-lock (daily, and hourly with `release`): every other root
 #   `<name>.lock` (AntHocNet's ns3-tools.lock) moved to its dependency's newest
 #   release by `release_lock.py bump --write`, one PR per repository on
@@ -193,8 +193,7 @@ permissions:
 # Now every job takes the group of the state it writes:
 # - refresh (tools/org-bot/org_bot.py): `org-bot-refresh`, one for every task
 #   it runs, because they write the same bot branches: org-sync's
-#   org-bot/org-sync-*, which swarm-core-pin closes and carries on
-#   org-bot/swarm-core-pin (#429) and release-lock carries on
+#   org-bot/org-sync-*, which release-lock carries on
 #   org-bot/release-lock (#478); all, hourly, release, a push and an
 #   org-release dispatch each run some of org-sync, swarm-core-pin and
 #   release-lock. A pending refresh another replaces is caught up by the
