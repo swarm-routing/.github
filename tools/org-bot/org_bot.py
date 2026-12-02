@@ -45,7 +45,10 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             With vcpkg.json (#489, vcpkg mode) the same PR also moves the
             swarm-core override and the swarm-routing/vcpkg-registry
             baseline, once the registry's main holds the new release (until
-            its port PR merges the task proposes nothing).
+            its port PR merges the task proposes nothing). A release the
+            task leaves out (no swarm-adapter-ns3 release ships it yet,
+            #930, or the registry lacks its port) is logged with the reason,
+            never as "up to date" (#1120).
             ORG_BOT_SWARM_CORE overrides swarm-core's URL,
             ORG_BOT_VCPKG_REGISTRY the registry's.
   release-lock  tools/checks/release_lock.py bump --write, in each repository
@@ -917,6 +920,20 @@ def branch_only(clone, branch, env):
     return theirs <= ours
 
 
+def held(notes):
+    """Why check-swarm-core-pin.py --bump left a newer swarm-core out, or "": a hold
+    (#930: no swarm-adapter-ns3 release ships it yet) or a wait for the registry's
+    port (#489). Logged in place of "up to date", which hid HOPNET's hold (#1120)."""
+    why = [
+        ln.split(": ", 1)[1]
+        for n in notes
+        if n
+        for ln in n.splitlines()
+        if ln.startswith("swarm-core pin") and (": held, " in ln or "waiting for its port PR" in ln)
+    ]
+    return "; ".join(why)
+
+
 def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), throttle=None):
     """One PR for the change in `clone`, unless the same change is already open.
     `also`: other tasks whose open bot PRs this one carries, closed as superseded (#429).
@@ -926,7 +943,7 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), thrott
     if not status.strip():
         if task == "release-lock":
             return close_stale(gh, repo, task, notes, dry_run)
-        print(f"{repo} {task}: up to date")
+        print(f"{repo} {task}: {held(notes) or 'up to date'}")
         return None
     stat = sh(["git", "-C", clone, "diff", "--stat"]).stdout.strip().splitlines()
     branch = branch_for(task, diff + status)
@@ -2485,6 +2502,36 @@ def self_test():
         "zeta swarm-core-pin: up to date" in out
         and not [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")],
     )
+    # #1120: a newer swarm-core that no swarm-adapter-ns3 release ships yet is held
+    # (#930; check-swarm-core-pin.py's own self-test covers the hold): org-bot logs the
+    # hold, never "up to date", and opens no PR
+    hold = (
+        "swarm-core pin (lock): held, swarm-core v2.2.1 is released but no "
+        "swarm-routing/swarm-adapter-ns3 release ships it yet; swarm-core.lock stays on "
+        "v2.2.0, so core/ and ns3/ build on one swarm-core release"
+    )
+
+    def held_generate(task, repo, clone, data_, out):
+        return (
+            out + [hold]
+            if task == "swarm-core-pin"
+            else real_generate(task, repo, clone, data_, out)
+        )
+
+    globals()["generate"] = held_generate
+    try:
+        gh = FakeGitHub()
+        res, out = go(gh, task="swarm-core-pin", data=ldata)
+    finally:
+        globals()["generate"] = real_generate
+    check(
+        "#1120: a held swarm-core release is logged as held, not up to date, and opens no PR",
+        "zeta swarm-core-pin: held, swarm-core v2.2.1 is released but no "
+        "swarm-routing/swarm-adapter-ns3 release ships it yet"
+        in out
+        and "up to date" not in out
+        and not [c for c in gh.calls if c[0] == "POST"],
+    )
     _, v4 = release_lock.make_release(
         rel, sc_repo, "v0.4.0", {"swarm-core-0.4.0.tar.gz": b"4"}, env
     )
@@ -2526,9 +2573,11 @@ def self_test():
     gh = FakeGitHub()
     res, out = go(gh, task="swarm-core-pin", data=vdata)
     check(
-        "swarm-core-pin, vcpkg: a release the registry lacks yet gets no PR",
-        "zeta-vcpkg swarm-core-pin: up to date" in out
-        and "zeta-root swarm-core-pin: up to date" in out
+        "swarm-core-pin, vcpkg: a release the registry lacks yet gets no PR, the wait logged",
+        "zeta-vcpkg swarm-core-pin: swarm-core v0.4.0 is released, the registry's main" in out
+        and "zeta-root swarm-core-pin: swarm-core v0.4.0 is released, the registry's main" in out
+        and "waiting for its port PR, nothing bumped" in out
+        and "up to date" not in out
         and not [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")],
     )
     v4_base = vreg_port("0.4.0")
