@@ -10,6 +10,8 @@
 | `.github/actions/` | the composite actions this repo's and other repositories' workflows use (the bot token, setup-vcpkg, the docs-only test) | `MIT OR GPL-2.0-only` |
 | `tools/` | the licence-header checker and other org CI scripts | `MIT OR GPL-2.0-only` |
 | `tools/checks/fixtures/ns3-ci/` | the ns-3 contrib module `ns3-ci-selftest.yml` builds (its `.h`/`.cc` listed with `--gpl-only`) | `GPL-2.0-only` |
+| `tools/checks/fixtures/ns3-image/sibling/ns3/` | the ns-3 contrib module `ns3-image-selftest.yml` builds as a `:subdir` dependency (its `.h`/`.cc` listed with `--gpl-only`) | `GPL-2.0-only` |
+| `tools/checks/fixtures/ns3-image/sibling/core/` | that module's simulator-free sibling `core/`, reached as `../core` | `MIT OR GPL-2.0-only` |
 | `cmd/`, `internal/`, `go.mod`, `docker/` | the org's Go pipeline tools and the `ci-tools` image that ships them (ADR-0002) | `MIT OR GPL-2.0-only` |
 | `templates/` | what `tools/org-sync` renders into each repo (AGENTS.md/CLAUDE.md sections, SECURITY, ADR, Makefile, README) | `MIT OR GPL-2.0-only` |
 | `.clang-format`, `.hadolint.yaml` | the org C++ style; the hadolint settings of the `ci-tools` Dockerfile | `MIT OR GPL-2.0-only` |
