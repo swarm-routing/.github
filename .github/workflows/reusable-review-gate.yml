@@ -5,18 +5,26 @@ name: Reusable review gate
 # A required check that waits for CodeRabbit's review (#294). CodeRabbit is
 # not a required check (a required check has no time-out, so an outage would
 # stop every merge: #238), so without this a PR whose checks finish first,
-# org-bot's included, merges unreviewed. This job passes only once CodeRabbit
-# has reviewed the PR's head commit (a review on it, or its summary comment
-# marking it reviewed, "No actionable comments" included), for a PR one of
-# `bot-authors` opened from a branch under one of `bot-branches` (org-bot's
-# refresh PRs, rendered from templates reviewed here), or for a draft (it runs
-# again when the PR is marked ready). A rate limit or a skipped review is no
-# pass (#507; until 2026-12-02 it was, #294): the job waits `timeout-minutes`,
-# then fails with CodeRabbit's reason and one comment per head asking for the
-# review (`@coderabbitai review`) and a re-run of the failed job. Unresolved
-# threads are held by the ruleset (`required_review_thread_resolution`), not
-# here. In a merge group it passes at once: the PR passed this gate before it
-# was queued.
+# org-bot's included, merges unreviewed.
+#
+# With `require-head-review: true` (#507, the org-sync caller's setting) this
+# job passes only once CodeRabbit has reviewed the PR's head commit (a review
+# on it, or its summary comment marking it reviewed, "No actionable comments"
+# included), for a PR one of `bot-authors` opened from a branch under one of
+# `bot-branches` (org-bot's refresh PRs, rendered from templates reviewed
+# here), or for a draft (it runs again when the PR is marked ready). A rate
+# limit or a skipped review is no pass: the job waits `timeout-minutes` from
+# its start, then fails with CodeRabbit's reason and one comment per head
+# asking for the review (`@coderabbitai review`) and a re-run of the failed job.
+#
+# With the default `false`, the contract from before #507 (#294): it passes
+# once CodeRabbit has reviewed the PR, once it said it will not (a skipped
+# review, a rate limit, a used-up quota), for a draft, or `timeout-minutes`
+# after the PR opened, leaving one comment then.
+#
+# Unresolved threads are held by the ruleset
+# (`required_review_thread_resolution`), not here. In a merge group it passes
+# at once: the PR passed this gate before it was queued.
 #
 # The wait is `tools/pr-status/pr_status.py gate`, read-only; its self-test
 # covers every outcome (`python3 -I tools/pr-status/pr_status.py --self-test`).
@@ -31,25 +39,31 @@ name: Reusable review gate
 #   jobs:
 #     review:
 #       uses: swarm-routing/.github/.github/workflows/reusable-review-gate.yml@main
+#       with:
+#         require-head-review: true   # #507
 #       permissions:
 #         contents: read
 #         checks: read          # CodeRabbit's check run
-#         pull-requests: write   # the comment on an unreviewed head (read-only on a fork's PR: skipped)
+#         pull-requests: write   # the one comment (read-only on a fork's PR: skipped)
 #
 # A public contract (AGENTS.md rule 10): inputs are only ever added.
 on:
   workflow_call:
     inputs:
       timeout-minutes:
-        description: 'Minutes to wait for CodeRabbit to review the head, then fail with a comment (#507; was: pass, #294; at most 40, the job time-out)'
+        description: 'Minutes to wait for CodeRabbit: after the PR opened, then pass with a comment (maintainer decision on #294: 30); with require-head-review, after the job started, then fail with a comment (#507). At most 40, the job time-out'
         type: number
         default: 30
+      require-head-review:
+        description: 'Pass only on CodeRabbit''s review of the head commit (or an exempt bot''s PR); a rate limit or a skipped review fails after timeout-minutes (#507). false keeps the contract of #294'
+        type: boolean
+        default: false
       org-ref:
         description: 'swarm-routing/.github ref whose tools/pr-status to run'
         type: string
         default: main
       bot-authors:
-        description: 'Comma-separated PR authors whose PRs from bot-branches pass without a review (#507: org-bot, whose PRs CodeRabbit skips as a bot''s)'
+        description: 'With require-head-review: comma-separated PR authors whose PRs from bot-branches pass without a review (#507: org-bot, whose PRs CodeRabbit skips as a bot''s)'
         type: string
         default: 'swarm-routing-bot[bot]'
       bot-branches:
@@ -62,7 +76,7 @@ permissions: {}
 jobs:
   coderabbit:
     runs-on: ubuntu-24.04
-    # the wait ends at most `timeout-minutes` (<= 40) after it starts
+    # the wait ends at most `timeout-minutes` (<= 40) after the job starts
     timeout-minutes: 50
     permissions:
       contents: read
@@ -98,35 +112,44 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BOTS: ${{ inputs.bot-authors }}
           BOT_BRANCHES: ${{ inputs.bot-branches }}
+          REQUIRE_HEAD: ${{ inputs.require-head-review }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # seconds from the input, which may be fractional (2.5 minutes is 150 s)
           secs=$(awk -v m="$MINUTES" 'BEGIN { if (m + 0 <= 0) exit 1; printf "%d", m * 60 }') || {
             echo "::error::timeout-minutes must be a positive number, got '$MINUTES'"; exit 1; }
-          # exit 0: reviewed, exempt or draft; 1: unreviewed (one line either way); 2: an error
+          args=(--timeout "$secs" --interval 30)
+          if [ "$REQUIRE_HEAD" = true ]; then
+            args+=(--require-head --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES")
+          fi
+          # one line; exit 0: passed (a `timeout:` too, without --require-head), 1: unreviewed, 2: an error
           rc=0
-          result=$(python3 -I org/tools/pr-status/pr_status.py --min-rate 50 gate "$REF" \
-            --timeout "$secs" --interval 30 --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES") || rc=$?
+          result=$(python3 -I org/tools/pr-status/pr_status.py --min-rate 50 gate "$REF" "${args[@]}") || rc=$?
           echo "$result"
           echo "review gate: ${result:-error (exit $rc)}" >> "$GITHUB_STEP_SUMMARY"
+          # one comment per marker: only this gate's own earlier ones count (the Actions token posts as github-actions[bot])
+          comment_once() {
+            if [ "$FORK" = true ]; then
+              echo "a fork's PR: the token cannot comment; the summary records it"
+            elif ! posted=$(gh api "repos/$REPO/issues/$N/comments?per_page=100" --paginate \
+                  --jq '.[] | select(.user.login == "github-actions[bot]") | .body'); then
+              echo "::warning::could not read the PR's comments; the summary records it"
+            elif ! grep -qF "$1" <<< "$posted"; then
+              # a failed post (a 502) is a warning: the gate's verdict stands either way
+              gh api -X POST "repos/$REPO/issues/$N/comments" -f body="$1
+          $2" > /dev/null || echo "::warning::could not post the comment; the summary records it"
+            fi
+          }
           case "$result" in
-            unreviewed:*) ;;
+            timeout:*)
+              echo "::warning::$result; passing so an absent CodeRabbit never holds the PR"
+              comment_once '<!-- review-gate: timeout -->' "CodeRabbit had not reviewed this PR ${MINUTES} minutes after it opened, so the review gate passed without it (swarm-routing/.github#294). Ask for the review with \`@coderabbitai review\`; if the PR has merged, fix what it finds in a follow-up PR."
+              ;;
+            unreviewed:*)
+              echo "::error::$result (swarm-routing/.github#507)"
+              comment_once "<!-- review-gate: unreviewed $HEAD_SHA -->" "CodeRabbit has not reviewed ${HEAD_SHA:0:7}, the head of this PR, so \`review / coderabbit\` failed (swarm-routing/.github#507): ${result#unreviewed: }.
+          A rate limit or a skipped review is no pass. Comment \`@coderabbitai review\` (after a rate limit, once it resets), then re-run the failed job of $RUN_URL once CodeRabbit has reviewed this head."
+              exit 1
+              ;;
             *) exit "$rc" ;;
           esac
-          echo "::error::$result (swarm-routing/.github#507)"
-          marker="<!-- review-gate: unreviewed $HEAD_SHA -->"
-          if [ "$FORK" = true ]; then
-            echo "a fork's PR: the token cannot comment; the summary records it"
-          # only this gate's own earlier notice for this head counts (the Actions token posts as github-actions[bot])
-          elif ! posted=$(gh api "repos/$REPO/issues/$N/comments?per_page=100" --paginate \
-                --jq '.[] | select(.user.login == "github-actions[bot]") | .body'); then
-            echo "::warning::could not read the PR's comments; the summary records the failure"
-          elif ! grep -qF "$marker" <<< "$posted"; then
-            body="$marker
-          CodeRabbit has not reviewed ${HEAD_SHA:0:7}, the head of this PR, so \`review / coderabbit\` failed (swarm-routing/.github#507): ${result#unreviewed: }.
-          A rate limit or a skipped review is no pass. Comment \`@coderabbitai review\` (after a rate limit, once it resets), then re-run the failed job of $RUN_URL once CodeRabbit has reviewed this head."
-            # a failed post (a 502) is a warning: the failure stands either way
-            gh api -X POST "repos/$REPO/issues/$N/comments" -f body="$body" > /dev/null \
-              || echo "::warning::could not post the comment; the summary records the failure"
-          fi
-          exit 1

@@ -610,7 +610,8 @@ defaults in `templates/agents/agent-defaults.md`).
   org's own **review gate** (#294) is the check that waits: the
   `review / coderabbit` job (`templates/workflows/review-gate.yml` in every
   adopting repository, on `reusable-review-gate.yml` and `pr_status.py
-  gate`) passes only once CodeRabbit has reviewed the PR's head commit (a
+  gate`, with `require-head-review: true` as the template sets it) passes
+  only once CodeRabbit has reviewed the PR's head commit (a
   review on it, or its summary comment marking it reviewed, "No actionable
   comments" included), for a draft, or for org-bot's PRs (opened by
   `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
