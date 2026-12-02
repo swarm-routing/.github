@@ -8,6 +8,7 @@ name: Reusable ns-3 image
 #
 #   FROM ghcr.io/swarm-routing/ns3-dev@sha256:...   (resolved once, per profile)
 #   COPY the caller's modules and their dependencies to /src/<name>
+#        (a `:subdir` dependency: its checkout at /src/.<name>, /src/<name> a link)
 #   RUN  ns3-build-contrib <name>=/src/<name> ...   (the warm tree, incremental)
 #
 # and is published as ghcr.io/swarm-routing/<image>:<tag>-<profile>.
@@ -331,7 +332,7 @@ jobs:
             fi
             commit=$(git -C "$dest" rev-parse HEAD)
             [ -d "$dest${sub:+/$sub}" ] || { echo "::error::$repo@$ref has no directory '$sub'"; exit 1; }
-            echo "$name $dest${sub:+/$sub} $repo $commit" >> "$RUNNER_TEMP/deps"
+            echo "$name $dest${sub:+/$sub} $repo $commit $dest $sub" >> "$RUNNER_TEMP/deps"
             echo "dependency $name: $repo@$ref ($commit)"
           done <<< "$DEPS"
       - name: Stage
@@ -358,16 +359,28 @@ jobs:
           rm -rf "$ctx"; mkdir -p "$ctx/src"
           printf '**/.git\n' > "$ctx/.dockerignore"
           names=(); own=(); deps=()
-          add() {  # add <name> <dir>: copy a module into the build context
+          # add <name> <dir> [<checkout> <subdir>]: copy a module into the build
+          # context as src/<name>. A `:subdir` dependency keeps its whole
+          # checkout as src/.<name> (no module name starts with a dot) and
+          # src/<name> is a relative link to .<name>/<subdir>, so a CMakeLists
+          # that resolves REALPATH(<module dir>)/../<sibling> finds it (#1127);
+          # COPY keeps the link and ns3-build-contrib links contrib/<name> to
+          # the logical /src/<name>.
+          add() {
             [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "::error::invalid module name '$1'"; exit 1; }
             [ -f "$2/CMakeLists.txt" ] || { echo "::error::module $1: $2 has no CMakeLists.txt"; exit 1; }
             [ ! -e "$ctx/src/$1" ] || { echo "::error::module $1 given twice"; exit 1; }
-            cp -a "$2" "$ctx/src/$1"
+            if [ -n "${4:-}" ]; then
+              cp -a "$3" "$ctx/src/.$1"
+              ln -s ".$1/$4" "$ctx/src/$1"
+            else
+              cp -a "$2" "$ctx/src/$1"
+            fi
             names+=("$1")
           }
           if [ -f "$RUNNER_TEMP/deps" ]; then
-            while read -r name dir repo commit; do
-              add "$name" "$dir"
+            while read -r name dir repo commit root sub; do
+              add "$name" "$dir" "$root" "$sub"
               deps+=("$name=$repo@$commit")
             done < "$RUNNER_TEMP/deps"
           fi

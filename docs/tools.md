@@ -272,7 +272,8 @@ protocol's core job (swarm-routing/ARA, the pilot of #489) proves it in use. A c
 draft PR in a caller that touches only a `.md` file: every heavy job reports
 green with its steps skipped (#581). A change to
 `reusable-ns3-image.yml` runs `ns3-image-selftest.yml` on its PR (build and
-test only); its push, sign and attest steps are proven by a `push: true`
+test only: sim-containers' `swarm-hello`, and `tools/checks/fixtures/ns3-image/sibling/ns3`,
+a `:subdir` dependency whose CMake fails without its checkout's `../core`, #1127); its push, sign and attest steps are proven by a `push: true`
 caller after merge. A change to `reusable-release.yml` runs `release-selftest.yml`
 on its PR: a dry run on `tools/release/fixture/` (bump to v0.1.0, `make dist`,
 checksums, SBOM, real attestations and their verification, nothing pushed),
