@@ -64,13 +64,20 @@ check, and an absent or failing CodeRabbit never holds a PR.
 `gate REPO#N` is that wait as a check of its own (#294): the reusable
 `reusable-review-gate.yml` runs it on every PR, so auto-merge and the merge
 queue wait for CodeRabbit too. It polls one PR every `--interval` seconds and
-prints one line, then exits 0: `reviewed` (as above), `declined: <reason>`
-(CodeRabbit said in a comment that it will not review: a skipped review, a
-rate limit, a used-up review quota), `draft` (CodeRabbit does not review
-drafts; the gate runs again when the PR is marked ready) or `timeout: ...`
-once `--timeout` seconds (default 1800) have passed since the PR opened. It
-exits non-zero only when it cannot read the PR. It is read-only; the caller
-comments on the PR after a `timeout`.
+prints one line. It passes (exit 0) only on `reviewed <sha7>`: CodeRabbit has
+reviewed the PR's head commit, by a review on that commit or by its summary
+comment marking that commit reviewed ("No actionable comments" included); a
+review of an older head does not count (#507). Its check run does not count
+either: it completes `neutral` on a rate limit and `skipped` on a skipped
+review. It also passes on `exempt: ...` (a PR opened by one of `--bot-authors`
+from a branch under one of `--bot-branches`: org-bot's refresh PRs, rendered
+from templates reviewed here, which CodeRabbit skips as a bot's) and `draft`
+(CodeRabbit does not review drafts; the gate runs again when the PR is marked
+ready). While CodeRabbit has only said it will not review (a rate limit, a
+skipped review, a used-up quota) it keeps waiting, and `--timeout` seconds
+(default 1800) after it started it prints `unreviewed: ...` with CodeRabbit's
+last reason and exits 1, so the required check fails (#507; it passed before,
+#294). It is read-only; the caller comments on the PR after `unreviewed`.
 
 `merge` squash-merges PRs one at a time per repository, in the order given;
 repositories run independently of each other. For each PR it polls every
@@ -801,7 +808,7 @@ REVIEW_WAIT = {"reviewing": "CodeRabbit review in progress", "none": "no CodeRab
 # (draft, ignored paths or branches, auto review off), a rate limit, a used-up
 # review allowance. Matched on its comments' visible text only.
 DECLINED = re.compile(
-    r"review(?:s)? (?:skipped|paused)|rate limit(?:ed| exceeded)?\b"
+    r"review(?:s)? (?:skipped|paused)|review limit reached|rate limit(?:ed| exceeded)?\b"
     r"|used (?:up )?all (?:of )?(?:the |your |its )?(?:\d+ )?(?:included )?reviews"
     r"|auto reviews? (?:is |are )?disabled",
     re.I,
@@ -833,50 +840,117 @@ def coderabbit_declined(gh, repo, number, since=""):
     return ""
 
 
-def gate_poll(gh, repo, n, args, wall, elapsed):
-    """One look at the PR: (the line to print, or None to poll again; the PR's
-    age). Raises Failure when a read fails (the caller retries), LookupError
-    when the PR is missing."""
+# The record CodeRabbit's summary comment keeps of the commit it last reviewed
+# (#507): `final_review_risk_coverage:{..."coveredCommitId":"<sha>","kind":"reviewed"}`,
+# and `change_assessment_commit:"<sha>"`. Its rate-limit and skip notices name the
+# head too ("Reviewing files ... between <base> and <head>"), so only these count,
+# and the change assessment only in a comment that carries no such notice.
+COVERAGE = re.compile(r"final_review_risk_coverage:(\{.*?\})\s*-->")
+ASSESSED = re.compile(r'change_assessment_commit:"([0-9a-f]{40})"')
+NOTICE = re.compile(r"auto-generated comment: (?:rate limited|skip review) by coderabbit", re.I)
+
+
+def is_coderabbit_user(item):
+    return ((item.get("user") or {}).get("login") or "").startswith("coderabbitai")
+
+
+def summary_reviewed(body, sha):
+    """Whether a CodeRabbit summary comment marks `sha` reviewed (#507)."""
+    for m in COVERAGE.finditer(body or ""):
+        try:
+            cov = json.loads(m.group(1))
+        except ValueError:
+            continue
+        if cov.get("coveredCommitId") == sha and cov.get("kind") == "reviewed":
+            return True
+    return not NOTICE.search(body or "") and sha in ASSESSED.findall(body or "")
+
+
+def coderabbit_reviewed_head(gh, repo, number, sha):
+    """Whether CodeRabbit reviewed the commit `sha` itself (#507): a review on
+    it, or its summary comment marking it reviewed. A review of an older head,
+    a rate-limit or skip notice and its check run (`neutral` on a rate limit,
+    `skipped` on a skip) are not that review."""
+    for r in gh.paged(f"repos/{repo}/pulls/{number}/reviews"):
+        if is_coderabbit_user(r) and r.get("commit_id") == sha:
+            return True
+    return any(
+        is_coderabbit_user(c) and summary_reviewed(c.get("body"), sha)
+        for c in gh.paged(f"repos/{repo}/issues/{number}/comments")
+    )
+
+
+def split_list(text):
+    return [x.strip() for x in (text or "").split(",") if x.strip()]
+
+
+def bot_exempt(pr, args):
+    """`exempt: ...` for a PR one of the named bots opened from one of the named
+    branch prefixes, else "" (#507). Both must match: a bot's PR from another
+    branch (an agent's fix under `claude/`) is reviewed like anyone's."""
+    login = (pr.get("user") or {}).get("login") or ""
+    branch = (pr.get("head") or {}).get("ref") or ""
+    if login not in split_list(args.bot_authors):
+        return ""
+    if not any(branch.startswith(p) for p in split_list(args.bot_branches)):
+        return ""
+    return (
+        f"exempt: {login}'s PR from {branch}, rendered from reviewed templates; not reviewed (#507)"
+    )
+
+
+def gate_poll(gh, repo, n, args):
+    """One look at the PR: (the line that ends the gate, or None to poll again;
+    CodeRabbit's last reason for not reviewing, or ""). Raises Failure when a
+    read fails (the caller retries), LookupError when the PR is missing."""
     pr = gh.get(f"repos/{repo}/pulls/{n}")
     if pr is None:
         raise LookupError(f"pr_status: {short_repo(repo)}#{n} not found")
     if pr.get("draft"):
-        return "draft: CodeRabbit does not review drafts; the gate runs again when it is ready", 0
-    ready = last_ready(gh, repo, n)
-    if coderabbit_review(gh, repo, n, pr["head"]["sha"], ready) == "reviewed":
-        return "reviewed: CodeRabbit reviewed", 0
-    why = coderabbit_declined(gh, repo, n, ready)
-    if why:
-        return f"declined: {why}", 0
-    age = pr_age(pr, wall, elapsed)
-    if age >= args.timeout:
-        return f"timeout: no CodeRabbit review {age:.0f}s after the PR opened", age
-    return None, age
+        return "draft: CodeRabbit does not review drafts; the gate runs again when it is ready", ""
+    exempt = bot_exempt(pr, args)
+    if exempt:
+        return exempt, ""
+    sha = pr["head"]["sha"]
+    if coderabbit_reviewed_head(gh, repo, n, sha):
+        return f"reviewed {sha[:7]}: CodeRabbit reviewed the head commit", ""
+    return None, coderabbit_declined(gh, repo, n, last_ready(gh, repo, n))
 
 
-def cmd_gate(args, gh, sleep=time.sleep, clock=time.monotonic, wall=time.time):
-    """Wait for CodeRabbit on one PR, then print one line and exit 0 (#294).
+def cmd_gate(args, gh, sleep=time.sleep, clock=time.monotonic):
+    """Wait for CodeRabbit's review of one PR's head; print one line (#294, #507).
 
-    A failed GitHub read (a 502, a rate limit) is retried at the next poll, so a
-    passing blip never turns the required check red; if reads keep failing
-    until the time-out, the gate passes as a timeout. A missing PR fails."""
+    Exit 0 on `reviewed`, `exempt` or `draft`; 1 on `unreviewed` once
+    `--timeout` seconds have passed since the gate started (a rate limit or a
+    skipped review is waited out, never a pass). A failed GitHub read (a 502, a
+    rate limit) is retried at the next poll; reads failing until the time-out
+    are `unreviewed` too. A missing PR raises Failure."""
     repo, n = parse_ref(args.ref)
     repo, start = full_repo(repo), clock()
+    why = ""
     while True:
         elapsed = clock() - start
         try:
-            line, age = gate_poll(gh, repo, n, args, wall, elapsed)
+            line, why = gate_poll(gh, repo, n, args)
         except LookupError as e:
             raise Failure(str(e)) from None
         except Failure as e:
             print(f"retrying after a failed read: {e}", file=sys.stderr)
-            line, age = None, elapsed
-            if elapsed >= args.timeout:
-                line = f"timeout: GitHub reads kept failing for {elapsed:.0f}s"
+            line, why = None, f"GitHub reads failing ({e})"
         if line:
             print(line)
             return 0
-        sleep(max(1.0, min(args.interval, args.timeout - age)))
+        if elapsed >= args.timeout:
+            line = (
+                f"unreviewed: CodeRabbit has not reviewed the head {elapsed:.0f}s after the gate "
+                f"started ({why or 'no review yet'}); ask with `@coderabbitai review`, "
+                "then re-run this check"
+            )
+            print(line)
+            # a caller that captures stdout (the pinned reusable workflows) still logs why
+            print(f"review gate: {line}", file=sys.stderr)
+            return 1
+        sleep(max(1.0, min(args.interval, args.timeout - elapsed)))
 
 
 class Job:
@@ -1114,7 +1188,17 @@ def parser():
         "--timeout",
         type=float,
         default=1800,
-        help="seconds after the PR opened to wait (default %(default)s)",
+        help="seconds to wait for the head's review, then fail (default %(default)s)",
+    )
+    g.add_argument(
+        "--bot-authors",
+        default="swarm-routing-bot[bot]",
+        help="comma-separated PR authors exempt from review on --bot-branches (default %(default)s)",
+    )
+    g.add_argument(
+        "--bot-branches",
+        default="org-bot/,bot/",
+        help="comma-separated branch prefixes of the exempt bots' PRs (default %(default)s)",
     )
     m = sub.add_parser("merge", help="wait for green, squash-merge in order")
     m.add_argument("refs", nargs="+", metavar="REPO#N")
@@ -2376,91 +2460,133 @@ def self_test():
             except Failure as e:
                 return None, gh.slept, str(e)
 
-    # gate (#294): reviewed, declined, draft, timeout, and waiting until the review lands
-    def gate(prfields, reviews, comments=(), checks=None, age=0, timeout=1800, events=()):
+    # gate (#294, #507): only a review of the head passes; a rate limit or a
+    # skipped review is waited out and then fails; org-bot's PRs are exempt by name
+    tip, old = "a" * 40, "0" * 40  # the head and an older commit
+
+    def gate(prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=()):
         data = {}
-        pr = {"number": 7, "head": {"sha": "a" * 40}, "created_at": "2026-11-12T00:00:00Z"}
+        pr = {"number": 7, "head": {"sha": tip, "ref": "claude/x"}, "user": {"login": "alice"}}
         pr.update(prfields)
         data["repos/swarm-routing/ARA/pulls/7"] = pr
         rv = list(reviews)
         data["repos/swarm-routing/ARA/pulls/7/reviews?per_page=100&page=1"] = lambda: (
             rv.pop(0) if len(rv) > 1 else rv[0]
         )
-        data["repos/swarm-routing/ARA/commits/" + "a" * 40 + "/check-runs?per_page=100&page=1"] = {
+        data["repos/swarm-routing/ARA/commits/" + tip + "/check-runs?per_page=100&page=1"] = {
             "check_runs": checks or []
         }
         data["repos/swarm-routing/ARA/issues/7/comments?per_page=100&page=1"] = list(comments)
         data["repos/swarm-routing/ARA/issues/7/events?per_page=100&page=1"] = list(events)
-        gh, slept = FakeGitHub(data), []
-        t0 = datetime.datetime(2026, 11, 12, tzinfo=datetime.timezone.utc).timestamp()
-        out = io.StringIO()
-        args = parser().parse_args(["gate", "ARA#7", "--timeout", str(timeout), "--interval", "30"])
+        gh, slept, out, err = FakeGitHub(data), [], io.StringIO(), io.StringIO()
+        argv = ["gate", "ARA#7", "--timeout", str(timeout), "--interval", "30", *extra]
         clock = iter(range(0, 100000, 30))
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cmd_gate(
-                args, gh, sleep=slept.append, clock=lambda: next(clock), wall=lambda: t0 + age
+                parser().parse_args(argv), gh, sleep=slept.append, clock=lambda: next(clock)
             )
         return rc, out.getvalue().strip(), slept
 
-    cr_comment = {"user": {"login": "coderabbitai[bot]"}, "body": ""}
-    rc, out, slept = gate({}, [[CR_REVIEW]])
+    def cr(body, **kw):
+        return dict({"user": {"login": "coderabbitai[bot]"}, "body": body}, **kw)
+
+    def summary(notice, text, reviewed=None):
+        """CodeRabbit's summary comment as it posts it (PRs #1102, #1123, #1124, #1134)."""
+        body = "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        if notice:
+            body += f"<!-- This is an auto-generated comment: {notice} by coderabbit.ai -->\n"
+        body += text + f"\n> Reviewing files that changed between {'b' * 40} and {tip}.\n"
+        if notice:
+            body += f"<!-- end of auto-generated comment: {notice} by coderabbit.ai -->\n"
+        if reviewed:
+            body += f'<!-- walkthrough_start -->\n<!-- change_assessment_commit:"{reviewed}" -->\n'
+            cov = {"sourceCommitId": reviewed, "coveredCommitId": reviewed, "kind": "reviewed"}
+            body += (
+                f"<!-- final_review_risk_coverage:{json.dumps(cov, separators=(',', ':'))} -->\n"
+            )
+        return cr(body)
+
+    on_head = dict(CR_REVIEW, commit_id=tip)
+    rate_limited = summary(
+        "rate limited",
+        "> [!WARNING]\n> ## Review limit reached\n> You've used all free OSS reviews for now.",
+    )
+    incremental = summary(
+        "skip review",
+        "> [!IMPORTANT]\n> ## Review skipped\n> Auto incremental reviews are disabled on this repository.",
+        reviewed=old,
+    )
+    bot_skip = summary("skip review", "> [!IMPORTANT]\n> ## Review skipped\n> Bot user detected.")
+    no_findings = summary(
+        "", "No actionable comments were generated in the recent review.", reviewed=tip
+    )
+    rc, out, slept = gate({}, [[on_head]])
     check(
-        "gate: reviewed passes at once",
-        rc == 0 and out == "reviewed: CodeRabbit reviewed" and slept == [],
+        "gate: a review of the head passes at once",
+        rc == 0 and out.startswith("reviewed aaaaaaa") and slept == [],
     )
-    rc, out, slept = gate({}, [[], [], [CR_REVIEW]])
-    check("gate: waits until the review lands", out.startswith("reviewed") and len(slept) == 2)
-    rc, out, _ = gate(
-        {},
-        [[]],
-        comments=[dict(cr_comment, body="> [!IMPORTANT]\n> ## Review skipped\n> Draft detected.")],
-    )
-    check("gate: a skipped review passes with the reason", out == "declined: Review skipped")
-    rc, out, _ = gate(
-        {},
-        [[]],
-        comments=[dict(cr_comment, body="You have used all 10 included reviews this month.")],
-    )
+    rc, out, slept = gate({}, [[], [], [on_head]])
+    check("gate: waits until the review lands", rc == 0 and len(slept) == 2)
+    rc, out, slept = gate({}, [[]], comments=[no_findings])
     check(
-        "gate: a used-up quota passes with the reason",
-        out.startswith("declined: used all 10 included reviews"),
+        "gate: a summary marking the head reviewed (no actionable comments) passes",
+        rc == 0 and out.startswith("reviewed aaaaaaa") and slept == [],
     )
-    rc, out, _ = gate(
-        {}, [[]], comments=[{"user": {"login": "dave"}, "body": "rate limit exceeded"}], age=2000
-    )
-    check("gate: another author's words do not count", out.startswith("timeout"))
-    rc, out, _ = gate({}, [[]], age=2000)
+    rc, out, _ = gate({}, [[]], comments=[cr(f'<!-- change_assessment_commit:"{tip}" -->')])
+    check("gate: the change assessment of the head, with no notice, passes", rc == 0)
+    neutral = [{"name": "CodeRabbit", "status": "completed", "conclusion": "neutral"}]
+    rc, out, slept = gate({}, [[]], comments=[rate_limited], checks=neutral)
     check(
-        "gate: past the time-out passes with timeout",
-        rc == 0 and out.startswith("timeout: no CodeRabbit review"),
+        "gate: a rate limit (check run neutral, head named in the notice) waits, then fails",
+        rc == 1
+        and out.startswith("unreviewed: CodeRabbit has not reviewed the head 1800s")
+        and "(Review limit reached)" in out
+        and len(slept) == 59,  # the fake clock moves 30 s at each read, the first included
     )
-    rc, out, slept = gate({}, [[]], age=1790)
-    check("gate: sleeps only up to the time-out", slept and abs(slept[0] - 10.0) < 1e-9)
-    stale = dict(
-        cr_comment, body="## Review skipped\nDraft detected.", updated_at="2026-11-12T00:01:00Z"
+    skipped = [{"name": "CodeRabbit", "status": "completed", "conclusion": "skipped"}]
+    rc, out, _ = gate({}, [[CR_REVIEW]], comments=[incremental], checks=skipped)
+    check(
+        "gate: an incremental skip after a review of an older head fails",
+        rc == 1 and "(Review skipped)" in out,
     )
+    rc, out, _ = gate({}, [[CR_REVIEW]], comments=[summary("", "", reviewed=old)])
+    check(
+        "gate: a review and a summary of an older head fail",
+        rc == 1 and "(no review yet)" in out,
+    )
+    org_bot = {"user": {"login": "swarm-routing-bot[bot]"}}
+    org_bot["head"] = {"sha": tip, "ref": "org-bot/epics-04a85c00"}
+    rc, out, slept = gate(org_bot, [[]], comments=[bot_skip], checks=skipped)
+    check(
+        "gate: org-bot's refresh PR passes by name, not by CodeRabbit's skip",
+        rc == 0
+        and out.startswith("exempt: swarm-routing-bot[bot]'s PR from org-bot/")
+        and slept == [],
+    )
+    agent = dict(org_bot, head={"sha": tip, "ref": "claude/security-fix-code-scanning-3"})
+    rc, out, _ = gate(agent, [[]], comments=[bot_skip], checks=skipped, timeout=60)
+    check("gate: the bot's PR from another branch is not exempt", rc == 1)
+    dependabot = {"user": {"login": "dependabot[bot]"}, "head": {"sha": tip, "ref": "dependabot/x"}}
+    rc, out, _ = gate(dependabot, [[]], comments=[bot_skip], checks=skipped, timeout=60)
+    check("gate: another bot is not exempt", rc == 1 and "(Review skipped)" in out)
+    rc, out, _ = gate(org_bot, [[]], timeout=60, extra=["--bot-authors", ""])
+    check("gate: no exemption with --bot-authors ''", rc == 1)
+    rc, out, _ = gate({}, [[]], comments=[cr("You have used all 10 included reviews this month.")])
+    check("gate: a used-up quota fails with the reason", "(used all 10 included reviews)" in out)
+    rc, out, _ = gate(
+        {}, [[]], comments=[{"user": {"login": "dave"}, "body": "rate limit exceeded"}]
+    )
+    check("gate: another author's words are not the reason", "(no review yet)" in out)
+    rc, out, slept = gate({}, [[]], timeout=50)
+    check("gate: sleeps only up to the time-out", rc == 1 and slept == [20])
+    stale = cr("## Review skipped\nDraft detected.", updated_at="2026-11-12T00:01:00Z")
     ready = [{"event": "ready_for_review", "created_at": "2026-11-12T00:05:00Z"}]
-    rc, out, _ = gate({}, [[]], comments=[stale], events=ready, age=2000)
-    check("gate: a decline from before ready_for_review does not count", out.startswith("timeout"))
-    rc, out, _ = gate({}, [[]], comments=[stale])
-    check("gate: a decline with no ready_for_review after it counts", out.startswith("declined"))
-    draft_run = {"name": "CodeRabbit", "status": "completed", "conclusion": "skipped"}
-    draft_run["started_at"] = "2026-11-12T00:01:00Z"
-    rc, out, _ = gate({}, [[]], checks=[draft_run], events=ready, age=2000)
+    rc, out, _ = gate({}, [[]], comments=[stale], events=ready)
     check(
-        "gate: a check run from before ready_for_review is not the review",
-        out.startswith("timeout"),
+        "gate: a decline from before ready_for_review is not the reason", "(no review yet)" in out
     )
-    rc, out, _ = gate(
-        {}, [[]], checks=[dict(draft_run, started_at="2026-11-12T00:06:00Z")], events=ready
-    )
-    check("gate: a check run after ready_for_review counts", out.startswith("reviewed"))
     rc, out, _ = gate({"draft": True}, [[]])
-    check("gate: a draft passes", out.startswith("draft:"))
-    rc, out, _ = gate(
-        {}, [[]], checks=[{"name": "CodeRabbit", "status": "completed", "conclusion": "skipped"}]
-    )
-    check("gate: CodeRabbit's completed check counts as reviewed", out.startswith("reviewed"))
+    check("gate: a draft passes", rc == 0 and out.startswith("draft:"))
 
     class FlakyGitHub(FakeGitHub):
         def __init__(self, data, fails):
@@ -2476,7 +2602,9 @@ def self_test():
     def gate_flaky(fails, timeout):
         data = {
             "repos/swarm-routing/ARA/pulls/7": {"number": 7, "head": {"sha": "b" * 40}},
-            "repos/swarm-routing/ARA/pulls/7/reviews?per_page=100&page=1": [CR_REVIEW],
+            "repos/swarm-routing/ARA/pulls/7/reviews?per_page=100&page=1": [
+                dict(CR_REVIEW, commit_id="b" * 40)
+            ],
         }
         slept, out, err = [], io.StringIO(), io.StringIO()
         clock = iter(range(0, 100000, 30))
@@ -2494,8 +2622,8 @@ def self_test():
     )
     rc, out, _ = gate_flaky(10**6, 60)
     check(
-        "gate: reads failing until the time-out pass as a timeout",
-        rc == 0 and out.startswith("timeout: GitHub reads kept failing"),
+        "gate: reads failing until the time-out fail",
+        rc == 1 and out.startswith("unreviewed:") and "GitHub reads failing" in out,
     )
     gh_missing = FakeGitHub({})
     try:
