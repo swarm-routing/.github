@@ -610,10 +610,19 @@ defaults in `templates/agents/agent-defaults.md`).
   org's own **review gate** (#294) is the check that waits: the
   `review / coderabbit` job (`templates/workflows/review-gate.yml` in every
   adopting repository, on `reusable-review-gate.yml` and `pr_status.py
-  gate`) passes once CodeRabbit has reviewed the PR, once it says it will not
-  (a skipped review, a rate limit, a used-up quota), for a draft, or 30
-  minutes after the PR opened, leaving one comment then (maintainer
-  decisions on #294); in a merge group it passes at once. Where
+  gate`, with `require-head-review: true` as the template sets it) passes
+  only once CodeRabbit has reviewed the PR's head commit (a
+  review on it, or its summary comment marking it reviewed, "No actionable
+  comments" included), for a draft, or for org-bot's PRs (opened by
+  `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
+  templates reviewed here, and skipped by CodeRabbit as a bot's). A rate
+  limit, a skipped review ("Auto incremental reviews are disabled" after a
+  new push) or a review of an older head is no pass: the gate waits 30
+  minutes, then fails with CodeRabbit's reason and one comment on the head;
+  comment `@coderabbitai review` (after a rate limit, once it resets) and,
+  once the head is reviewed, re-run the failed job (maintainer decision on
+  #507, 2026-12-02; until then it passed, #294). In a merge group it passes
+  at once. Where
   `review / coderabbit` is in `[settings]` `required_checks`, auto-merge and
   the queue wait for the review by themselves, org-bot's PRs included. Since
   2026-11-12 it is required in every adopting repository (applied by
