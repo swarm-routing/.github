@@ -314,6 +314,8 @@ AGENTS.md line is the short form of the first six.
   (swarm-routing/HOPNET#291, swarm-routing/Termite#275,
   swarm-routing/benchmarks#201, swarm-routing/BeeAdHoc#326) were all normal
   PRs (correction of 2026-12-03 to the draft first recorded on #1140).
+  Once it is open, comment `@coderabbitai review` on it, so the review is
+  requested rather than left to CodeRabbit's own start.
 - **`auto_merge` reads `null` while a PR sits in the merge queue**: that is
   not "auto-merge off". Disabling auto-merge does not take the PR out of the
   queue. Read the queue with `pr_status.py queued REPO#N`.

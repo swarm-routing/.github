@@ -314,9 +314,9 @@ chat, not the record.
   swarm-routing/ns3-upstream-report; `git tag --contains` decides, never
   memory (CONTRIBUTING "RCAPA"; swarm-routing/.github#952).
 - Coordination (swarm-routing/.github#1140): no tags (the maintainer
-  dispatches `campaign-tag.yml`), no `git/refs` write (`git push`); say
-  "needs <repo>" first; reply to `@parent`; tick boxes before closing; a
-  post-merge review is a normal "do not merge" PR.
+  dispatches `campaign-tag.yml`), no REST `git/refs` write (use `git
+  push`); say "needs <repo>" first; reply to `@parent`; tick boxes, then
+  close; a post-merge review: a normal "do not merge" PR.
 
 ## Where to look
 
