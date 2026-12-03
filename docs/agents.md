@@ -271,7 +271,88 @@ the story; CONTRIBUTING holds the procedures it names.
   None for a bug that never reached a published version, for changes in
   .github, the site, skills, benchmarks or ns3-upstream-report, or for a
   typo with no behaviour; the pins and `git tag --contains <commit>` decide,
-  never memory (CONTRIBUTING "RCAPA").
+  never memory (CONTRIBUTING "RCAPA"). The API sets no form labels, so open
+  the ticket with `tools/rcapa/rcapa.py open`, which sets them (ns-3:
+  `rcapa`, `ns3-upstream`, `verification`, `ns3`; a regression: `rcapa`,
+  `bug`), and log each step on it with `rcapa.py log`: the doc and the
+  register row are written from the ticket (swarm-routing/.github#952).
+
+### Coordinated work (#1140)
+
+Observed coordinating about 15 workers on 2026-12-02 and 2026-12-03. The
+AGENTS.md line is the short form of the first six.
+
+- **Agent sessions cannot create tags**: the proxy answers HTTP 403. A frozen
+  campaign's tags come from each repository's `campaign-tag.yml`, which the
+  maintainer dispatches; a release's tag from its bump PR's merge
+  (CONTRIBUTING "Cutting a release"). Report the tag that is needed.
+- **The REST `git/refs` write is refused through the proxy.** Create a
+  branch with `git push -u origin <branch>`, which is what the proxy's
+  refusal points to.
+- **Say "needs <repo>" as the first blocker.** A worker whose task needs
+  another repository's data (run artifacts, an issue, a file) reports it at
+  once: swarm-routing/benchmarks#194 sat blocked for hours because its worker
+  could not read swarm-routing/sim-tools' run artifacts, which the
+  coordinator, holding every repository, fetched in minutes. The
+  cross-repository read is the coordinator's (Worker access across
+  repositories, above).
+- **Reply to the coordinator with `@parent`**, never a typed session id. A
+  worker sent its report to its own id, which looks much like the
+  coordinator's, and the report was lost until resent.
+- **Close an issue only with its boxes ticked.** Tick each acceptance box with
+  its evidence (a PR, a run, a line of output), then close. Six issues
+  (swarm-routing/BeeSensor#53, swarm-routing/POSANT#46,
+  swarm-routing/Q-Swarm#48, swarm-routing/swarm-adapter-omnet#42,
+  swarm-routing/sim-tools#367, #1075) were closed with every box unticked;
+  each criterion was met, and they were ticked afterwards with evidence. A
+  scheduled check could flag a closed issue whose boxes are all unticked.
+- **An after-the-fact review is a normal PR titled "do not merge".**
+  CodeRabbit will not review a closed PR, so to review merged work open a PR
+  from the merge's parent to the merged commit (two branches pushed with
+  `git push`; #507's procedure) and never merge it. Open it as a normal PR,
+  not a draft: CodeRabbit can skip drafts. The reviews that worked
+  (swarm-routing/HOPNET#291, swarm-routing/Termite#275,
+  swarm-routing/benchmarks#201, swarm-routing/BeeAdHoc#326) were all normal
+  PRs (correction of 2026-12-03 to the draft first recorded on #1140).
+- **`auto_merge` reads `null` while a PR sits in the merge queue**: that is
+  not "auto-merge off". Disabling auto-merge does not take the PR out of the
+  queue. Read the queue with `pr_status.py queued REPO#N`.
+- **A green `review / coderabbit` is not proof of a review** where the
+  repository's `.github/org-sync.lock` still pins the old gate. Look for a
+  CodeRabbit review, or its summary comment, that covers the head commit.
+- **The PR-posting layer can rewrite the closing lines.** The "Generated with
+  Claude Code" line and the session link can come out as the plain footer,
+  and re-reading or patching the body does not always restore them. Check
+  the posted body once; report a rewrite that stays rather than patching in
+  a loop.
+- **A command that fetches and runs a tool is refused by the auto-mode
+  classifier.** On swarm-routing/HOPNET#288 a step with `go run
+  github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` was refused twice
+  ("Undermining Oversight"), while the repository's own `make lint headers
+  org-sync-check` passed. Run the repository's make targets (or the pinned
+  tools its "Build & verify" installs) and leave fetched linters to CI. After
+  a refusal, change the command only with the maintainer's say-so: the
+  "never retry it another way" pitfall holds.
+- **A maintainer decision relayed by the coordinator goes on the issue
+  itself.** The Termite worker found no maintainer comment for an approval
+  the coordinator had relayed (swarm-routing/Termite#59). The coordinator
+  posts the decision, quoted and dated, on the issue it applies to (as on
+  #1139), and the worker links it.
+- **`pr_status.py` is not reachable from a single-repository worker.** A
+  worker attached to one repository has no `swarm-routing/.github` checkout
+  and cannot add one under its write scope; the swarm-routing.github.io
+  worker (swarm-routing/swarm-routing.github.io#500) fell back to polling
+  `check-runs` by hand. Until the org tools reach a worker without attaching
+  `.github` (a vendored copy, the plugin's snapshot cache or an MCP tool),
+  poll `commits/<head>/check-runs` with a `--jq` that prints one line per
+  check.
+- **The editor-tool rule is not enforced.** The same worker edited files with
+  shell Python instead of the editor tools (swarm-routing/.github#578); no
+  check catches it yet (a hook, or a `protocol-review` check of the session
+  transcript, could).
+
+The state of `ns3-campaign`'s dispatches, lost when its worker is archived,
+is a tool gap: swarm-routing/sim-tools#459.
 
 ## Detail cut from the other org sections (#793)
 
