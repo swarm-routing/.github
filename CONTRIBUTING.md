@@ -2356,6 +2356,9 @@ examples and the verify commands (`cosign verify`, `gh attestation verify`).
   `<repo>-dev:<commit7>-<base7>-<profile>` (the caller passes `image:
   <repo>-dev` and `tag: <commit7>-{base7}`), with `skip-existing: true`, so a second call with
   the same pair pushes nothing; every cell pulls it by digest. A campaign on a released version uses the release image.
+  A plan that pins its base (`base = "<version>-<profile>@sha256:…"`,
+  swarm-routing/sim-tools#458) passes the pin as `base-digest` (one profile),
+  so the image is built FROM it whatever the tag points to by then (#1152).
 - **Version tags never move.** A release tag that exists fails the build;
   only the `latest…` tags move. Anything that produces a published number
   pins a version tag or a digest, never `latest` (benchmarks rule 11). A

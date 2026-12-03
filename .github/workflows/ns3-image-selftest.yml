@@ -7,7 +7,8 @@ name: ns-3 image self-test
 # build FROM that digest with sim-containers' swarm-hello fixture module and
 # tools/checks/fixtures/ns3-image/sibling/ns3 (a `:subdir` dependency whose
 # CMake needs its checkout's ../core, #1127), run their test suites on the
-# built image. push: false, so the caller grants read
+# built image; then again FROM a pinned `base-digest` (#1152), checked by the
+# `{base7}` of its tag. push: false, so the caller grants read
 # only, as any PR caller would; publishing is proven by a push: true caller.
 on:
   push:
@@ -35,3 +36,53 @@ jobs:
       tag: selftest-{base7}
       test-suites: swarm-hello sibling-hello
       push: false
+
+  # base-digest (#1152): pin the linux/amd64 manifest of ns3-dev:latest-debug,
+  # a digest the tag (an index) never resolves to, so a build FROM the tag
+  # instead of the pin shows as a different {base7}.
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      digest: ${{ steps.pin.outputs.digest }}
+    steps:
+      - name: Pin a digest the tag does not resolve to
+        id: pin
+        run: |
+          set -euo pipefail
+          ref=ghcr.io/swarm-routing/ns3-dev:latest-debug
+          index=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          pin=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          print(next(d["digest"] for d in m["manifests"] if d.get("platform", {}).get("architecture") == "amd64"))')
+          [ "$pin" != "$index" ] || { echo "::error::$ref is not an index: no second digest to pin"; exit 1; }
+          echo "tag $index, pinned $pin"
+          echo "digest=$pin" >> "$GITHUB_OUTPUT"
+  image-pinned:
+    needs: pin
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-ns3-image.yml
+    with:
+      dependencies: swarm-hello=swarm-routing/sim-containers@main:test/fixtures/swarm-hello
+      profiles: '["debug"]'
+      base-digest: ${{ needs.pin.outputs.digest }}
+      tag: selftest-pinned-{base7}
+      test-suites: swarm-hello
+      push: false
+  pinned-check:
+    needs: [pin, image-pinned]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: The image was built FROM the pin
+        env:
+          PIN: ${{ needs.pin.outputs.digest }}
+          TAG: ${{ needs.image-pinned.outputs.tag }}
+        run: |
+          set -euo pipefail
+          want="selftest-pinned-${PIN:7:7}-debug"
+          [ "$TAG" = "$want" ] || { echo "::error::tag '$TAG', want '$want': not built FROM the pin"; exit 1; }
+          echo "built FROM $PIN ($TAG)"
