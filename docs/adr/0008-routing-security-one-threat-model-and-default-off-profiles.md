@@ -1,10 +1,12 @@
 # 0008. Hold routing security to one threat model, with default-off profiles and a major release for any wire change
 
-- **Status:** proposed. Two parts are already decided and only recorded
-  here: the wire question W (maintainer, 2026-12-04: no header room, a wire
-  change is a major) and items 1 to 8 of #273 (accepted on 2026-11-12 as
-  one-line answers, stated here in full for confirmation). The threat model T,
-  the details of the key model K and the release plan R are open.
+- **Status:** accepted by the maintainer on 2026-12-04, relayed by the
+  coordinating session ("Do all": the ADR as drafted, with
+  swarm-routing/ARA#9 as a separate sim-tools comparator;
+  [#273 comment](https://github.com/swarm-routing/.github/issues/273#issuecomment-7426236533)).
+  The wire question W was decided earlier the same day
+  ([#273 comment](https://github.com/swarm-routing/.github/issues/273#issuecomment-7413192240)),
+  and items 1 to 8 were first accepted on 2026-11-12 as one-line answers.
 - **Date:** 2026-12-04
 - **Issue:** #273 (step 1 of the routing-security epic #272; started by the
   maintainer on 2026-12-04,
@@ -99,7 +101,8 @@ could never be measured.
 
 Each question lists the options, the evidence and one recommendation with its
 reason. **W** comes first because it had the only deadline; it is decided and
-recorded as decided. **T** and the details of **K** are open. Items 1 to 8
+recorded as decided. **T**, **K** and **R** were accepted with the rest on
+2026-12-04 (see Status). Items 1 to 8
 restate what was accepted on 2026-11-12, with the detail an implementer needs.
 
 ### W. Room for authentication in a header frozen at 1.0.0 (decided 2026-12-04)
@@ -150,7 +153,7 @@ unchanged. AntHocNet is on its own ladder and already plans its
 our own (#252) puts authentication into its wire format v1, as #265 lists,
 is #265's to decide under T and K; W covers the four protocols in wave E.
 
-### T. The threat model (open: item 1 fixed only where attackers live)
+### T. The threat model (accepted 2026-12-04: T-C)
 
 - **T-A. AntHocNet's phase-0 list** (blackhole, grayhole, forgery, replay;
   wormhole, rushing and Sybil out). Too narrow: sim-tools#37 and
@@ -197,7 +200,7 @@ switch, so the attack grid's flags stay arm-agnostic (sim-tools rule 12);
 swarm-routing/sim-tools#314 holds the hooks. The scenario IR's adversary
 block (swarm-routing/sim-tools#279) uses these names.
 
-### K. The key model (item 2 accepted; the details are open)
+### K. The key model (item 2 accepted 2026-11-12; details K-C accepted 2026-12-04)
 
 Accepted 2026-11-12: one key per node identity, which covers a compromised
 member.
@@ -250,8 +253,9 @@ an org protocol* is a profile in that protocol, and it still clears the three
 gates as a comparator does (golden rule 6). A published secure protocol whose
 base is *not* an org protocol is a comparator arm in sim-tools
 (`ns3/arms/<name>/`: SAODV, SEAD, TAODV). swarm-routing/ARA#9's paper is
-AODV-based (its comment of 2026-11-23), so it falls on the arm side unless the
-maintainer chooses an ARA-based design of our own. Under W, a profile that
+AODV-based (its comment of 2026-11-23), so it falls on the arm side: the
+maintainer decided on 2026-12-04 that it becomes a separate comparator arm in
+sim-tools, outside this ADR. Under W, a profile that
 changes the wire is a major of its protocol; one that does not (a trust layer
 or a watchdog alone) is a minor.
 
@@ -276,7 +280,7 @@ other regresses", and it adds the benign case those issues lack.
 
 ### 5. Default-off as an org rule (accepted 2026-11-12)
 
-**Rule text proposed for CONTRIBUTING's invariants:** "A mechanism a
+**Rule text for CONTRIBUTING's invariants:** "A mechanism a
 protocol's source papers do not describe, a defence included, ships
 default-off behind a runtime attribute. With it off, output is byte-identical
 to the build before it, proven by a determinism check in CI. No fidelity claim
@@ -311,7 +315,7 @@ One definition: the `attack-grid` suite in `benchmarks`
 grid" in the comparator issues means that suite, and each arm states which of
 T's attacks it is judged on.
 
-### R. Which release of each protocol carries its secure profile (proposed)
+### R. Which release of each protocol carries its secure profile (accepted 2026-12-04)
 
 Under W, a profile that changes a protocol's wire format is that protocol's
 next major; one that leaves the wire alone (trust from overheard forwarding,
@@ -324,7 +328,7 @@ those of 2026-12-04.
 |----------|---------------------------|-------------------|-------------------------|-------------|
 | AntHocNet (own ladder) | trust layer, then authenticated ants and a replay window (swarm-routing/AntHocNet#302 phases 2–3); then wormhole, rushing, Sybil and poisoning defences (swarm-routing/AntHocNet#564) | yes (authenticated ants) | **v3.0.0**, already a major on its ladder (ADR-0020); the #564 defences in **v3.3.0** as planned, a minor where they leave the wire alone, otherwise its next major | the phase-0 design ADR swarm-routing/AntHocNet#1078; swarm-routing/sim-tools#127 (droppers, for the trust layer's pair); swarm-routing/sim-tools#16 (cost model, for the authenticated ants); for #564: swarm-routing/sim-tools#37 and swarm-routing/sim-tools#314 |
 | ARA | ACO + watchdog (swarm-routing/ARA#10) | no, as a watchdog reads overheard forwarding; its paper is not in hand, so unconfirmed | a **1.x minor**; **v2.0.0** only if its design authenticates | swarm-routing/sim-tools#127 (the watchdog's attack), swarm-routing/sim-tools#37 (ARA#10 also cites it) |
-| ARA | trust-weighted ACO (swarm-routing/ARA#9) | no (trust from forwarded/received counts) | none in ARA if item 3 puts it on the arm side (an AODV-based arm in sim-tools); otherwise a **1.x minor** | item 3's answer for ARA#9; swarm-routing/sim-tools#307 (the flooding attack its paper measures) and swarm-routing/sim-tools#127 |
+| ARA | trust-weighted ACO (swarm-routing/ARA#9) | no (trust from forwarded/received counts) | none in ARA: a separate AODV-based comparator arm in sim-tools (decided 2026-12-04), released with sim-tools | swarm-routing/sim-tools#307 (the flooding attack its paper measures) and swarm-routing/sim-tools#127 |
 | BeeAdHoc | BeeSec (per-hop DSA signatures on scouts and foragers; swarm-routing/BeeAdHoc#9) | yes | **v2.0.0** | swarm-routing/sim-tools#16 (BeeSec signs at every hop, so its cost is the result); swarm-routing/BeeAdHoc#219 (attackers in BeeAdHoc's formats) and swarm-routing/BeeAdHoc#220 (verdict hooks in `core/`) |
 | BeeAdHoc | iBeeAIS, optionally BeeAIS static-only (swarm-routing/BeeAdHoc#9) | no (detectors read the agents they already receive) | a **1.x minor**, before or after BeeSec | swarm-routing/BeeAdHoc#219, swarm-routing/BeeAdHoc#220; the detection metrics swarm-routing/sim-tools#316 |
 | Termite | none filed (only its decoder as the trust boundary, swarm-routing/Termite#71) | — | none planned. Termite runs in the attack grid's ungated table as an unprotected arm (decision 1 of 2026-11-16) | — |
@@ -346,10 +350,10 @@ the plan can be fixed now without fixing any dates.
 
 ## Decision
 
-W is decided (W-C, 2026-12-04). Proposed, for the maintainer: T-C and K-C as
-recommended above, the release plan R, and items 1 and 3 to 8 as written,
-which restate the answers of 2026-11-12. Nothing in this record beyond W is in force until the
-maintainer accepts it on #273.
+Accepted on 2026-12-04: W-C (no header room; a wire-changing profile is a
+major), T-C, K-C, the release plan R, and items 1 and 3 to 8 as written,
+which restate the answers of 2026-11-12. swarm-routing/ARA#9 is a separate
+comparator arm in sim-tools.
 
 ## Consequences
 
@@ -363,14 +367,15 @@ Of W, already:
   holds only for a profile that leaves the wire alone, and is corrected to
   say so with the ROADMAP reordering below.
 
-If the rest is accepted:
+Of the rest, to do (tracked in #1179):
 
 - The default-off rule of item 5 becomes a CONTRIBUTING invariant, and
   AGENTS.md's golden rules follow through org-sync.
 - The issues #273's acceptance criteria name are reworded to match (one
   issue per repository lists the edits): AntHocNet#302's group key becomes
   K-C, AntHocNet#598 to AntHocNet#601 take item 4, and the "own ns-3 module"
-  criterion of ARA#9, ARA#10 and BeeAdHoc#9 becomes item 3's boundary.
+  criterion of ARA#10 and BeeAdHoc#9 becomes item 3's boundary, and
+  ARA#9 moves to a sim-tools comparator arm.
   ROADMAP's lines 1.1 and 2.0 are reordered to #272's dependency order.
 - Harder: every secure profile that authenticates carries a new wire version
   with its own roundtrip and fuzz tests, and a model authenticator in its
