@@ -408,7 +408,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yH5GiVmDmX-dPOJ"
 rule = "pythonsecurity:S8707"
 file = "python/ns3_tool/diagnose.py"
-line = 156
+line = 202
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -480,7 +480,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN2"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 1939
+line = 2053
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -489,7 +489,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN3"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 1959
+line = 2073
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -498,7 +498,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN4"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 1971
+line = 2085
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -507,7 +507,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN6"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2255
+line = 2463
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -516,7 +516,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN7"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2271
+line = 2479
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -525,7 +525,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN8"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2433
+line = 2641
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -534,7 +534,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN9"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2571
+line = 2779
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -543,7 +543,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN-"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2606
+line = 2814
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -552,7 +552,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPN_"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2710
+line = 2918
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -561,7 +561,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOB"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2960
+line = 3169
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -570,7 +570,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOC"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 2988
+line = 3197
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -579,7 +579,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOD"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 3123
+line = 3334
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -588,7 +588,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOE"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 3167
+line = 3378
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -597,7 +597,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOF"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 3196
+line = 3407
 decision = "falsepositive"
 reason = "FP-float"
 
@@ -606,7 +606,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHtGiVmDmX-dPOG"
 rule = "python:S1244"
 file = "python/ns3_tool/scenario_check.py"
-line = 3333
+line = 3544
 decision = "falsepositive"
 reason = "FP-float"
 
