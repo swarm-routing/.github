@@ -1916,6 +1916,7 @@ rate limit and was archived from its tag by `zenodo.py create` on 2026-11-11
 | benchmarks | [10.5281/zenodo.24145189](https://doi.org/10.5281/zenodo.24145189) | v0.1.0 [10.5281/zenodo.24145190](https://doi.org/10.5281/zenodo.24145190) |
 | HOPNET | [10.5281/zenodo.24125265](https://doi.org/10.5281/zenodo.24125265) | v0.3.0 [10.5281/zenodo.24651030](https://doi.org/10.5281/zenodo.24651030) |
 | POSANT | [10.5281/zenodo.24834159](https://doi.org/10.5281/zenodo.24834159) | v0.1.0 [10.5281/zenodo.24834160](https://doi.org/10.5281/zenodo.24834160) |
+| Q-Swarm | [10.5281/zenodo.24835947](https://doi.org/10.5281/zenodo.24835947) | v0.1.0 [10.5281/zenodo.24835948](https://doi.org/10.5281/zenodo.24835948) |
 | sim-containers | [10.5281/zenodo.24202109](https://doi.org/10.5281/zenodo.24202109) | v1.1.0 [10.5281/zenodo.24542596](https://doi.org/10.5281/zenodo.24542596) |
 | sim-tools | [10.5281/zenodo.24136068](https://doi.org/10.5281/zenodo.24136068) | v1.2.0 [10.5281/zenodo.24639894](https://doi.org/10.5281/zenodo.24639894) |
 | swarm-adapter-ns3 | [10.5281/zenodo.24138628](https://doi.org/10.5281/zenodo.24138628) | v2.2.4 [10.5281/zenodo.24772927](https://doi.org/10.5281/zenodo.24772927) |
