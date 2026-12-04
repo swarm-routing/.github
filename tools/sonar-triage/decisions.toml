@@ -284,7 +284,7 @@ line = 989
 decision = "falsepositive"
 reason = "FP-cli"
 
-# ---- swarm-routing/ns3-tools (44)
+# ---- swarm-routing/ns3-tools (45)
 
 [[issue]]
 project = "swarm-routing_ns3-tools"
@@ -679,6 +679,15 @@ key = "AaIklNIjaqLzH6o7R51N"
 rule = "pythonsecurity:S8707"
 file = "python/ns3_tool/disaster_scene.py"
 line = 218
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ns3-tools"
+key = "AaI8kl3pluvDjlO-fw90"
+rule = "pythonsecurity:S8707"
+file = "python/ns3_tool/cost.py"
+line = 517
 decision = "falsepositive"
 reason = "FP-cli"
 
