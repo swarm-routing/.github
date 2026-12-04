@@ -193,9 +193,11 @@ is #265's to decide under T and K; W covers the four protocols in wave E.
 
 **Recommendation: T-C.** Both classes are what the issues already measure,
 and labelling each attack lets a defence say which adversary it claims
-against: authentication alone answers outsider forgery and replay, a trust
-layer or a watchdog answers an insider dropper, and neither answers a
-wormhole. A protocol-specific attacker sits behind a protocol-neutral harness
+against: authentication answers outsider forgery; replay needs freshness on
+top of it (an authenticated sequence number with a replay window, as
+swarm-routing/AntHocNet#302 phase 3 plans, or another freshness check),
+because a captured message still carries a valid tag; a trust layer or a
+watchdog answers an insider dropper; and none of them answers a wormhole. A protocol-specific attacker sits behind a protocol-neutral harness
 switch, so the attack grid's flags stay arm-agnostic (sim-tools rule 12);
 swarm-routing/sim-tools#314 holds the hooks. The scenario IR's adversary
 block (swarm-routing/sim-tools#279) uses these names.
