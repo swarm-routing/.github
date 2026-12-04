@@ -319,6 +319,24 @@ AGENTS.md line is the short form of the first six.
 - **`auto_merge` reads `null` while a PR sits in the merge queue**: that is
   not "auto-merge off". Disabling auto-merge does not take the PR out of the
   queue. Read the queue with `pr_status.py queued REPO#N`.
+- **A repository without a merge queue whose `review / coderabbit` gate is
+  required and checks the head (`require-head-review: true`, the current
+  template; not a repository whose `.github/org-sync.lock` still pins the
+  old gate, below): enable auto-merge (squash) as soon as the PR is
+  opened.** GitHub refuses to enable auto-merge on a PR that is already
+  green and clean (HTTP 422, "clean status"), and a direct merge may be
+  refused by the session's permissions, so a PR that waited until green
+  needs the maintainer's hand merge (swarm-routing/POSANT#90,
+  swarm-routing/POSANT#92). That gate is what holds the merge for
+  CodeRabbit's review of the head. Worker briefs for such repositories
+  (POSANT today) say "enable auto-merge at PR open", not "do not merge".
+  Elsewhere the rules of CONTRIBUTING "Merge when CI is green" stand:
+  auto-merge only after CodeRabbit's review of the head and its threads.
+  In every repository without a queue, auto-merge at open included, a PR
+  whose base changed what it touches is updated first, and such PRs merge
+  one at a time, each after CI on the updated branch (`pr_status.py
+  merge`); auto-merge does not waive that. An after-the-fact review PR
+  (above) never gets auto-merge: it must never merge.
 - **A green `review / coderabbit` is not proof of a review** where the
   repository's `.github/org-sync.lock` still pins the old gate. Look for a
   CodeRabbit review, or its summary comment, that covers the head commit.
