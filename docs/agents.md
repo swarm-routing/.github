@@ -325,7 +325,9 @@ AGENTS.md line is the short form of the first six.
   be refused by the session's permissions, so a PR that waited until green
   needs the maintainer's hand merge (swarm-routing/POSANT#90,
   swarm-routing/POSANT#92). Worker briefs for such repositories (POSANT
-  today) say "enable auto-merge at PR open", not "do not merge".
+  today) say "enable auto-merge at PR open", not "do not merge". The one
+  exception is an after-the-fact review PR (above): it must never merge, so
+  it never gets auto-merge.
 - **A green `review / coderabbit` is not proof of a review** where the
   repository's `.github/org-sync.lock` still pins the old gate. Look for a
   CodeRabbit review, or its summary comment, that covers the head commit.
