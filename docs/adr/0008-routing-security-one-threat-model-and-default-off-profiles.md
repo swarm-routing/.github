@@ -3,8 +3,8 @@
 - **Status:** proposed. Two parts are already decided and only recorded
   here: the wire question W (maintainer, 2026-12-04: no header room, a wire
   change is a major) and items 1 to 8 of #273 (accepted on 2026-11-12 as
-  one-line answers, stated here in full for confirmation). The threat model T
-  and the details of the key model K are open.
+  one-line answers, stated here in full for confirmation). The threat model T,
+  the details of the key model K and the release plan R are open.
 - **Date:** 2026-12-04
 - **Issue:** #273 (step 1 of the routing-security epic #272; started by the
   maintainer on 2026-12-04,
@@ -311,11 +311,44 @@ One definition: the `attack-grid` suite in `benchmarks`
 grid" in the comparator issues means that suite, and each arm states which of
 T's attacks it is judged on.
 
+### R. Which release of each protocol carries its secure profile (proposed)
+
+Under W, a profile that changes a protocol's wire format is that protocol's
+next major; one that leaves the wire alone (trust from overheard forwarding,
+a watchdog, an immune-system detector) is a minor. Every profile also needs
+T and K accepted, and the attack grid suite (swarm-routing/benchmarks#117) to
+judge it. The other things each needs first are below; the issue numbers are
+those of 2026-12-04.
+
+| Protocol | Secure profile(s) planned | Changes the wire? | Release that carries it | Needs first |
+|----------|---------------------------|-------------------|-------------------------|-------------|
+| AntHocNet (own ladder) | trust layer, then authenticated ants and a replay window (swarm-routing/AntHocNet#302 phases 2–3); then wormhole, rushing, Sybil and poisoning defences (swarm-routing/AntHocNet#564) | yes (authenticated ants) | **v3.0.0**, already a major on its ladder (ADR-0020); the #564 defences in **v3.3.0** as planned, a minor where they leave the wire alone, otherwise its next major | the phase-0 design ADR swarm-routing/AntHocNet#1078; swarm-routing/sim-tools#127 (droppers, for the trust layer's pair); swarm-routing/sim-tools#16 (cost model, for the authenticated ants); for #564: swarm-routing/sim-tools#37 and swarm-routing/sim-tools#314 |
+| ARA | ACO + watchdog (swarm-routing/ARA#10) | no, as a watchdog reads overheard forwarding; its paper is not in hand, so unconfirmed | a **1.x minor**; **v2.0.0** only if its design authenticates | swarm-routing/sim-tools#127 (the watchdog's attack), swarm-routing/sim-tools#37 (ARA#10 also cites it) |
+| ARA | trust-weighted ACO (swarm-routing/ARA#9) | no (trust from forwarded/received counts) | none in ARA if item 3 puts it on the arm side (an AODV-based arm in sim-tools); otherwise a **1.x minor** | item 3's answer for ARA#9; swarm-routing/sim-tools#307 (the flooding attack its paper measures) and swarm-routing/sim-tools#127 |
+| BeeAdHoc | BeeSec (per-hop DSA signatures on scouts and foragers; swarm-routing/BeeAdHoc#9) | yes | **v2.0.0** | swarm-routing/sim-tools#16 (BeeSec signs at every hop, so its cost is the result); swarm-routing/BeeAdHoc#219 (attackers in BeeAdHoc's formats) and swarm-routing/BeeAdHoc#220 (verdict hooks in `core/`) |
+| BeeAdHoc | iBeeAIS, optionally BeeAIS static-only (swarm-routing/BeeAdHoc#9) | no (detectors read the agents they already receive) | a **1.x minor**, before or after BeeSec | swarm-routing/BeeAdHoc#219, swarm-routing/BeeAdHoc#220; the detection metrics swarm-routing/sim-tools#316 |
+| Termite | none filed (only its decoder as the trust boundary, swarm-routing/Termite#71) | — | none planned. Termite runs in the attack grid's ungated table as an unprotected arm (decision 1 of 2026-11-16) | — |
+| HOPNET | none filed (only its `SECURITY.md` trust boundary, swarm-routing/HOPNET#66) | — | none planned. HOPNET runs in the same table, unprotected | — |
+
+The order of work follows #272's dependency order. Attackers come first
+(sim-tools#127, then sim-tools#37), with the cost model (sim-tools#16) in
+parallel. AntHocNet's v3.0.0 comes next, because its phase-0 ADR designs the
+ports a second protocol reuses (item 7). The BeeAdHoc and ARA profiles follow
+on their own ladders. A protocol that should get a profile later (Termite,
+HOPNET) needs an issue first, filed under #272 when the maintainer asks for
+one.
+
+**Recommendation:** adopt this table as the plan of record, and give each
+version a `release:` label in its repository only when that repository
+schedules it ("After 1.0": no security line gates a release before 1.0).
+Reason: under W the version number follows from whether the wire changes, so
+the plan can be fixed now without fixing any dates.
+
 ## Decision
 
 W is decided (W-C, 2026-12-04). Proposed, for the maintainer: T-C and K-C as
-recommended above, and items 1 and 3 to 8 as written, which restate the
-answers of 2026-11-12. Nothing in this record beyond W is in force until the
+recommended above, the release plan R, and items 1 and 3 to 8 as written,
+which restate the answers of 2026-11-12. Nothing in this record beyond W is in force until the
 maintainer accepts it on #273.
 
 ## Consequences
