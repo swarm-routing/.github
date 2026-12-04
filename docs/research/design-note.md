@@ -86,12 +86,15 @@ HOPNET's pilots ran beside AntHocNet.
 | Hypothesis | Cells | Arms | Rule |
 |---|---|---|---|
 | S1: C1 lowers idle control cost | F3's two cells (idle `static-mesh`, RT-7 `mesh-25`), 20 paired seeds | P0 gate on, P0 gate off, AntHocNet | control bytes per node per second, P0 gate on − AntHocNet: CI wholly below −50 % of AntHocNet's; gate on − gate off: CI wholly below 0 |
-| S2: without losing delivery where nodes move | `manet` and `vanet` presets, 20 paired seeds | P0 gate on, AntHocNet | dPDR CI lower bound ≥ −5 pp in both |
-| S3: the slice delivers at all | `static-mesh` with flows, RT-1 to RT-4 of #268 | P0 | every scene's expected outcome |
+| S2: without losing delivery where nodes move | `manet` and `vanet` presets, 20 paired seeds | P0 gate on, P0 gate off, AntHocNet | dPDR, P0 gate on − AntHocNet: CI lower bound ≥ −5 pp in both; dPDR, gate on − gate off, reported in both, so a shortfall can be attributed |
+| S3: the slice delivers at all | (a) `static-mesh` with flows, 20 paired seeds; (b) #268's RT-1 to RT-4 | (a) P0 gate off, AntHocNet; (b) P0 | (a) dPDR, P0 − AntHocNet: CI lower bound ≥ −5 pp; (b) every scene's expected outcome. (b) is a conformance check of fixed scenes with expected outcomes, not a comparative claim, so G3's seed count and comparison arm do not apply to it |
 
 If S1 fails, C1 is recorded as failed (G3) and the design note returns to
-the candidate list; if S2 fails, C1's gate is too slow to follow mobility
-and that is the finding. Either outcome is written on #265.
+the candidate list. If S2 fails, the gate-on − gate-off delta decides what
+failed: a shortfall that the gate-off arm shares belongs to the base
+protocol (C2–C5), not to C1; one the gate-off arm does not share means C1's
+gate is too slow to follow mobility. An inconclusive interval is recorded
+as inconclusive, not as a pass. Every outcome is written on #265.
 
 ## Constraints from the first version
 
@@ -126,6 +129,12 @@ from their papers and specs, never copied.
   gates (#264) are accepted, so the spec (G1) is its first commit.
 - **Version 0's scope**: recommendation, the slice above (C1–C6 layout, C1
   behind a switch).
-- **Defaults**: recommendation, C2, C3, C4 and C5 on from the start (the
-  evidence or the deployment goal decides them); C1 on only after S1 and
-  S2 pass; authentication off until #273 decides.
+- **Defaults**: recommendation, in two steps.
+  - *Prototype settings* (the slice, not a release): C2, C3, C4 and C5 on,
+    C1 behind its switch, authentication off.
+  - *Release defaults* (G5): a mechanism with a switch (in the slice, C1) is
+    on by default only after its paired A/B in every design family of G4
+    shows it not worse in any; S1 and S2 cover only part of that for C1.
+    C2 to C5 have no off-variant in the slice, so they are judged with the
+    protocol as a whole against AntHocNet in every design family; any of
+    them the spec later puts behind a switch needs its own G5 A/B first. Authentication stays off until #273 decides.
