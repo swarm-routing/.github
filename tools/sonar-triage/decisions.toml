@@ -327,7 +327,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNu"
 rule = "pythonsecurity:S6350"
 file = "python/ns3_tool/campaign.py"
-line = 527
+line = 567
 decision = "falsepositive"
 reason = "FP-display"
 
@@ -336,7 +336,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNt"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 993
+line = 1051
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -345,7 +345,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNp"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1253
+line = 1444
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -354,7 +354,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNq"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1259
+line = 1450
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -363,7 +363,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNr"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1274
+line = 1465
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -372,7 +372,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yG9GiVmDmX-dPNs"
 rule = "pythonsecurity:S2083"
 file = "python/ns3_tool/campaign.py"
-line = 1308
+line = 1499
 decision = "falsepositive"
 reason = "FP-validated"
 
@@ -381,7 +381,7 @@ project = "swarm-routing_ns3-tools"
 key = "AaHc9yHUGiVmDmX-dPNy"
 rule = "pythonsecurity:S7044"
 file = "python/ns3_tool/change_plan.py"
-line = 640
+line = 656
 decision = "falsepositive"
 reason = "FP-image"
 
