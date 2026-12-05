@@ -188,6 +188,19 @@ is the long form.
    swarm-routing/ns3-upstream-report's
    [ADR-0002](https://github.com/swarm-routing/ns3-upstream-report/blob/main/docs/adr/0002-a-zero-manual-pipeline-to-ns-3s-gitlab.md),
    a zero-manual pipeline to ns-3's GitLab.
+9. **Default-off, byte-identical when off**
+   ([ADR-0008](docs/adr/0008-routing-security-one-threat-model-and-default-off-profiles.md),
+   item 5; AntHocNet golden rule 8 and its ADR-0020, stated once for every
+   protocol). A mechanism a protocol's source papers do not describe, a
+   defence included, ships default-off behind a runtime attribute. With it
+   off, output is byte-identical to the build before it, proven by a
+   determinism check in CI. No fidelity claim cites a run with it on. A
+   defence is accepted only when, on paired runs of at least 20 seeds, it
+   recovers delivery under the attacks it claims, reads NOISE on delivery
+   with no attacker in every network family the protocol runs in, and is
+   byte-identical when off (ADR-0008, item 4). A secure profile that changes
+   a protocol's wire format takes a new version byte and a major release of
+   that protocol (ADR-0008, W).
 
 ## Issues
 
