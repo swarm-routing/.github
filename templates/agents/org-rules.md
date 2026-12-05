@@ -46,7 +46,7 @@
    comparator arm (a protocol we did not design) counts only after its three
    gates: a fidelity sheet from its paper, the per-PR delivery smoke, and an
    anchor reproducing the paper's own trend. Non-paper mechanisms ship
-   default-off (invariant 9).
+   default-off (CONTRIBUTING invariant 9).
 7. **Keep bounded structures bounded** (visited paths, dedup histories, queues
    carry a configured cap).
 8. **CI hygiene.** Actions pinned by full commit SHA with a `# vX.Y.Z` comment;
