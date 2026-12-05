@@ -23,6 +23,20 @@ Rules for any server:
   deferred until used.
 - Its PR states its effect, measured with `token_audit.py` (below).
 
+## Worker permission rules
+
+`templates/claude-settings.json` puts the same rules in every repository's
+`.claude/settings.json` (#1174): allow `make check` and `make pre-push`; deny
+force-push, remote branch deletion, `gh pr merge`, `gh release create` and
+edits to `.claude/settings.json`. org-sync unions `permissions.allow` and
+`permissions.deny` with the repository's own lists (the org's rules first).
+A rule names a tool and a command prefix, not its arguments, so two things
+cannot be written as rules: read-only `add_repo` attaches, and comments
+posted for the maintainer. They stay allowed and are governed by the worker
+briefs and the AGENTS.md pitfalls (attach only what the task needs; comments
+end with the Claude Code footer). Nothing pre-approves a merge, a release,
+archiving a session or writing settings.
+
 ## Habits that save the most
 
 In the order the 2026-11-22 audit ranked them:
