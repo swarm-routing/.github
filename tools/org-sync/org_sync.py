@@ -2400,7 +2400,17 @@ def evaluate(cfg, repo_dir, item):
         new = json.loads(json.dumps(doc))
         tmpl = json.loads(want)
         for top, sub in tmpl.items():
-            new.setdefault(top, {}).update(sub)
+            have = new.setdefault(top, {})
+            have.update(sub)
+            # permission rule lists are a union, the org's first, then the
+            # repository's own (stable, deduplicated): a shallow update would
+            # replace the repository's list with the template's (#1174)
+            if top == "permissions":
+                for rule in ("allow", "deny"):
+                    if rule in sub:
+                        mine = doc.get(top, {}).get(rule, [])
+                        mine = mine if isinstance(mine, list) else []
+                        have[rule] = list(dict.fromkeys([*sub[rule], *mine]))
         # A plugin the org's own marketplace no longer ships is dropped (a
         # rename, e.g. org-repo -> swarm-routing); other marketplaces' plugins
         # and the repo's own keys are left alone.

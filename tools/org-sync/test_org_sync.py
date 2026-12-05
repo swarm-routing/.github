@@ -6,6 +6,7 @@ the first failure; no pytest dependency."""
 
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -1707,6 +1708,22 @@ check(
     "a plugin the org marketplace no longer ships is dropped; others are kept",
 )
 check(run("check", d)[0] == 0, "settings.json in sync after the rename")
+write(
+    p,
+    '{"permissions": {"allow": ["Bash(ls)", "Bash(make check)"], "deny": ["Bash(rm:*)"]}}\n',
+)
+run("apply", d)
+perms = json.loads(read(p))["permissions"]
+check(
+    perms["allow"][0] == "Bash(make check)"
+    and perms["allow"].count("Bash(make check)") == 1
+    and "Bash(ls)" in perms["allow"]
+    and "Bash(rm:*)" in perms["deny"]
+    and "Bash(gh pr merge:*)" in perms["deny"]
+    and "Edit(.claude/settings.json)" in perms["deny"]
+    and run("check", d)[0] == 0,
+    "permissions.allow/deny are a union: the org's rules first, the repo's kept, no duplicate",
+)
 
 
 # 7. Header-check flags: dual roots normalized, the core include check whenever core/ is dual.
