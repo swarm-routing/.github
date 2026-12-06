@@ -1,0 +1,88 @@
+% docs/references.bib: the works this repository relies on, one entry each
+% (swarm-routing/.github CONTRIBUTING "References"; checked in CI by
+% `fidelity.py bib check` once the file has an entry).
+%
+% Roles, in `keywords`: implemented (the work this repository implements),
+% restates, compared, dataset, tool, background, adapter (a work built on this
+% repository, such as its ns-3 adapter). Where org-sync manages the
+% citation (`citation = true` in .github/org-sync.toml), the implemented, tool
+% and dataset entries are rendered into the README's "Releases & citing"
+% section on the next `org_sync.py apply` (adapter entries under "Works that
+% build on it"), and `org_sync.py citation-refs .`
+% rewrites CITATION.cff's `references:` from them (that block alone; review
+% the diff): edit them here, never there.
+%
+% Every entry gives its DOI; a url only for a work that has none. Never this
+% repository's own DOI: CITATION.cff carries it. Public sources only: a work is
+% cited by its DOI link, never by where a copy of it is kept.
+%
+% Never type an entry or a field: take it from Crossref, DataCite or Zenodo,
+% or, for a work with no DOI (a thesis, a report), from its publisher's or
+% institution's record, URL being that record's landing page (its url, no doi):
+%   python3 -I tools/fidelity/fidelity.py bib entry DOI --key K --role R
+%   python3 -I tools/fidelity/fidelity.py bib entry --url URL --key K --role R
+%   python3 -I tools/zenodo/zenodo.py bibtex OWNER/REPO --key K --role tool
+% (all in swarm-routing/.github). One exception, for a thesis whose record
+% names neither its degree nor its grantor: its type (@phdthesis,
+% @mastersthesis) and `school` may come from the thesis's own title page, and
+% its `note` then says so. Only two fields are the repository's own,
+% added by hand after pasting: `note`, one line on why the work is cited, and
+% `notdoi`, a DOI `bib check --online` matched to another work of the same
+% title. With nothing to cite yet, the file stays
+% this header alone.
+
+@inproceedings{G02,
+  author    = {Gunes, M. and Sorges, U. and Bouazizi, I.},
+  title     = {ARA-the ant-colony based routing algorithm for MANETs},
+  booktitle = {Proceedings. International Conference on Parallel Processing Workshop},
+  pages     = {79--85},
+  publisher = {IEEE},
+  year      = {2002},
+  doi       = {10.1109/icppw.2002.1039715},
+  keywords  = {compared}
+}
+
+@incollection{GS03,
+  author    = {Günes, Mesut and Spaniol, Otto},
+  title     = {Ant-Routing-Algorithm for Mobile Multi-Hop Ad-Hoc Networks},
+  booktitle = {Network Control and Engineering for QoS, Security and Mobility II},
+  series    = {IFIP Advances in Information and Communication Technology},
+  pages     = {120--138},
+  publisher = {Springer US},
+  year      = {2003},
+  doi       = {10.1007/978-0-387-35703-4_9},
+  keywords  = {compared}
+}
+
+@techreport{PG460,
+  author      = {Farooq, Muddassar and Wedde, Horst F.},
+  title       = {BeeAdHoc},
+  institution = {Technische Universität Dortmund},
+  year        = {2006},
+  doi         = {10.17877/de290r-14312},
+  keywords  = {compared}
+}
+
+@inproceedings{KO07,
+  author    = {Kamali, Shahab and Opatrny, Jaroslav},
+  title     = {POSANT: A Position Based Ant Colony Routing Algorithm for Mobile Ad-hoc Networks},
+  booktitle = {2007 Third International Conference on Wireless and Mobile Communications (ICWMC'07)},
+  pages     = {21--21},
+  publisher = {IEEE},
+  year      = {2007},
+  doi       = {10.1109/icwmc.2007.68},
+  keywords  = {compared}
+}
+
+@article{SUF12,
+  author    = {Saleem, Muhammad and Ullah, Israr and Farooq, Muddassar},
+  title     = {BeeSensor: An energy-efficient and scalable routing protocol for wireless sensor networks},
+  journal   = {Information Sciences},
+  volume    = {200},
+  pages     = {38--56},
+  publisher = {Elsevier BV},
+  year      = {2012},
+  doi       = {10.1016/j.ins.2012.02.024},
+  keywords  = {compared}
+}
+
