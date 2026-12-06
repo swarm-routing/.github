@@ -1719,11 +1719,132 @@ check(
     and perms["allow"].count("Bash(make check)") == 1
     and "Bash(ls)" in perms["allow"]
     and "Bash(rm:*)" in perms["deny"]
-    and "Bash(gh pr merge:*)" in perms["deny"]
+    and "Bash(gh release create:*)" in perms["deny"]
     and "Edit(.claude/settings.json)" in perms["deny"]
     and run("check", d)[0] == 0,
     "permissions.allow/deny are a union: the org's rules first, the repo's kept, no duplicate",
 )
+
+
+# the template's Bash rules, read as Claude Code reads them: a `*` is any text, a
+# trailing ` *` or `:*` also matches the bare command
+def rule_matches(rule, command):
+    pat = rule[len("Bash(") : -1]
+    if pat.endswith(":*"):
+        pat = pat[:-2] + " *"
+    if pat.endswith(" *") and "*" not in pat[:-2]:
+        return command == pat[:-2] or command.startswith(pat[:-1])
+    return re.fullmatch(".*".join(re.escape(x) for x in pat.split("*")), command) is not None
+
+
+tmpl_deny = json.loads(read(os.path.join(ORG, "templates", "claude-settings.json")))["permissions"][
+    "deny"
+]
+
+
+def denied(command):
+    return any(r.startswith("Bash(") and rule_matches(r, command) for r in tmpl_deny)
+
+
+check(
+    all(
+        denied(c)
+        for c in (
+            "git push --force",
+            "git push -f origin topic",
+            "git push origin --force topic",
+            "git push origin -f topic",
+            "git push origin --force-with-lease topic",
+            "git push upstream --delete topic",
+            "git push --delete origin topic",
+            "git push origin -d topic",
+            "git push origin +topic",
+            "gh pr merge",
+            "gh pr merge 12 --admin --squash",
+            "gh release create v1",
+        )
+    )
+    and not any(
+        denied(c)
+        for c in (
+            "git push origin main",
+            "git push -u origin claude/fix-force-push",
+            "git push origin HEAD:topic",
+            "gh pr merge 12 --auto --squash",
+            "gh pr merge --auto --squash",
+        )
+    ),
+    "the deny rules catch force/delete in any argument position, not ordinary pushes or --auto",
+)
+
+# a rule the template retires leaves with the refresh; the repository's own stay
+pinr = tempfile.mkdtemp()
+subprocess.run(["git", "init", "-q", pinr], check=True)
+os.makedirs(os.path.join(pinr, "templates"))
+oldtmpl = {
+    "permissions": {"allow": ["Bash(old org)"], "deny": ["Bash(gh pr merge:*)", "Bash(org gone)"]}
+}
+write(os.path.join(pinr, "templates", "claude-settings.json"), json.dumps(oldtmpl))
+genv = {
+    **os.environ,
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+}
+subprocess.run(["git", "-C", pinr, "add", "-A"], check=True)
+subprocess.run(["git", "-C", pinr, "commit", "-qm", "old"], check=True, env=genv)
+sha1 = subprocess.run(
+    ["git", "-C", pinr, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+).stdout.strip()
+shutil.copyfile(
+    os.path.join(ORG, "templates", "claude-settings.json"),
+    os.path.join(pinr, "templates", "claude-settings.json"),
+)
+subprocess.run(["git", "-C", pinr, "commit", "-qam", "new"], check=True, env=genv)
+sha2 = subprocess.run(
+    ["git", "-C", pinr, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+).stdout.strip()
+saved_pin = org_sync.PIN_ORG
+org_sync.PIN_ORG = pinr
+try:
+    d = fresh()
+    run("init", d, "--kind", "data", "--title", "demo")
+    p = os.path.join(d, ".claude/settings.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    os.makedirs(os.path.join(d, ".github"), exist_ok=True)
+    write(
+        p,
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": ["Bash(old org)", "Bash(ls)"],
+                    "deny": ["Bash(gh pr merge:*)", "Bash(org gone)", "Bash(rm:*)"],
+                }
+            }
+        ),
+    )
+    write(os.path.join(d, ".github", "org-sync.lock"), f'commit = "{sha1}"\n')
+    run("apply", d)  # refresh 1: from the old pin to today's templates
+    perms = json.loads(read(p))["permissions"]
+    check(
+        "Bash(gh pr merge:*)" not in perms["deny"]
+        and "Bash(org gone)" not in perms["deny"]
+        and "Bash(old org)" not in perms["allow"]
+        and "Bash(ls)" in perms["allow"]
+        and "Bash(rm:*)" in perms["deny"]
+        and "Bash(make check)" in perms["allow"],
+        "a refresh drops the rules the previous template carried, keeps the repository's",
+    )
+    write(os.path.join(d, ".github", "org-sync.lock"), f'commit = "{sha2}"\n')
+    before = read(p)
+    run("apply", d)  # refresh 2: the pin is today's templates
+    check(
+        read(p) == before and run("check", d)[0] == 0,
+        "a second refresh changes nothing and check accepts it",
+    )
+finally:
+    org_sync.PIN_ORG = saved_pin
 
 
 # 7. Header-check flags: dual roots normalized, the core include check whenever core/ is dual.
