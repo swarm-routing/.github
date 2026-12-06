@@ -47,7 +47,8 @@ These are not reproduction failures, but they change what an anchor must use.
   with the least energy among bee algorithms. The Information Sciences 2012
   paper (https://doi.org/10.1016/j.ins.2012.02.024) compares no other bee
   algorithm, so that claim is the secondary source's, not the authors'. The
-  sheet's correction is in progress (swarm-routing/BeeSensor#120).
+  sheet withdraws it and now cites the paper row by row (swarm-routing/BeeSensor#121);
+  its anchor candidate is the paper's own evaluation, the maintainer's to accept.
 
 ## Next step
 
