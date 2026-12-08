@@ -175,14 +175,21 @@ jobs:
         with:
           python-version: '3.12'
       - name: sim-tools at the lock's harness commit
-        timeout-minutes: 5  # one pip install from git, no dependencies
+        timeout-minutes: 5  # one shallow fetch of one commit
         run: |
           set -euo pipefail
+          # no install: sim-tools' package is stdlib only (no dependencies, JSON plans need
+          # no PyYAML), so ns3-campaign runs from the fetched commit, no setup script runs
+          st="$RUNNER_TEMP/sim-tools"
+          git init -q "$st"
           for i in 1 2 3; do
-            pip install -q "swarm-sim-tools @ git+https://github.com/swarm-routing/sim-tools@$HARNESS#subdirectory=python" && break
+            git -C "$st" fetch -q --depth 1 https://github.com/swarm-routing/sim-tools "$HARNESS" && break
             [ "$i" = 3 ] && exit 1; sleep $((i * 15))
           done
-          ns3-campaign --help > /dev/null
+          git -C "$st" checkout -q --detach FETCH_HEAD
+          [ "$(git -C "$st" rev-parse HEAD)" = "$HARNESS" ]
+          echo "PYTHONPATH=$st/python" >> "$GITHUB_ENV"
+          PYTHONPATH="$st/python" python3 -m ns3_tool.campaign --help > /dev/null
       - name: The protocol at its main, and the image-control plan
         timeout-minutes: 3
         run: |
@@ -201,7 +208,7 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          ns3-campaign plan "$OUT/plan.json" > "$OUT/plan.txt" 2>&1
+          python3 -m ns3_tool.campaign plan "$OUT/plan.json" > "$OUT/plan.txt" 2>&1
           cat "$OUT/plan.txt"
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
             ns3-image-check budget --minutes "$BUDGET_MINUTES" /out/plan.txt | tee "$OUT/budget.txt"
@@ -219,9 +226,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$OUT"
-          ns3-campaign dispatch plan.json --wait
-          ns3-campaign collect plan.json --out cells
-          ns3-campaign verdicts plan.json --dir cells > verdicts.txt
+          python3 -m ns3_tool.campaign dispatch plan.json --wait
+          python3 -m ns3_tool.campaign collect plan.json --out cells
+          python3 -m ns3_tool.campaign verdicts plan.json --dir cells > verdicts.txt
           cat verdicts.txt
       - name: Judge
         run: |
