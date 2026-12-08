@@ -345,6 +345,7 @@ changing what the row names.
 | Bring a repo onto the templates | `tools/org-sync/org_sync.py init` (new repo) or `plan` → `apply` → `check` |
 | Change the org security policy | `SECURITY.md`, `templates/SECURITY.md.in`; write no claim a repo cannot back |
 | Record an ns-3 bug, or look one up (RCAPA) | swarm-routing/sim-tools `docs/ns3-bugs.md`, `docs/ns3-rcapa/`; form `ISSUE_TEMPLATE/rcapa.yml` |
+| Record an OMNeT++ or INET bug, or look one up (RCAPA) | swarm-routing/sim-tools `docs/omnet-bugs.md`, `docs/omnet-rcapa/`; form `ISSUE_TEMPLATE/rcapa-omnet.yml` |
 | Record a regression in a published library (RCAPA), or change the rule | CONTRIBUTING "RCAPA", ADR-0003, `templates/rcapa/` (seeded into each repo's `docs/rcapa/`), form `ISSUE_TEMPLATE/rcapa-regression.yml` |
 | Change the C++ style | `.clang-format` |
 | Change the org landing page | `profile/README.md` |

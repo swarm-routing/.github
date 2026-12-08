@@ -358,8 +358,9 @@ An **RCAPA** (root cause analysis with corrective and preventive actions) is
 a ticket first, then a document: five whys, each cited; a reproducer;
 diagrams; the corrective and preventive actions, linked; a timeline
 ([ADR-0003](docs/adr/0003-rcapa-for-ns3-bugs-and-released-regressions.md);
-maintainer decisions 2026-11-16). It is required for upstream ns-3 bugs and
-for **regressions in a published library**, and for nothing else.
+maintainer decisions 2026-11-16, 2026-12-08). It is required for upstream ns-3
+bugs, upstream OMNeT++ and INET bugs, and **regressions in a published
+library**, and for nothing else.
 
 **Published** means a library another project consumes at a specific
 version: a swarm-core release (the protocols' `swarm-core.lock`, the vcpkg
@@ -371,6 +372,7 @@ is something that worked in such a version and broke in a later one.
 | Defect | RCAPA |
 |--------|-------|
 | A bug in upstream ns-3, or an investigation of one | **always**: `NS3-NNN` in swarm-routing/sim-tools ("ns-3 bugs (RCAPA)" below) |
+| A bug in upstream OMNeT++ or INET, or an investigation of one | **always**: `OMNET-NNN` in swarm-routing/sim-tools ("OMNeT++ and INET bugs (RCAPA)" below) |
 | A defect in how we carry an ns-3 report upstream | **always**: `PROC-NNN` in swarm-routing/sim-tools |
 | A regression in a published library (above) | **yes**: `<PREFIX>-NNN` in that library's repository |
 | A bug in a Docker image (the `ns3-dev` images, `ci-tools`, any image) | **no** by default; **yes** only when it is traced to the image's composition (its Dockerfile, `build-contrib.sh`, the configure line, the base image): then in the repository that owns that Dockerfile (`CNT-NNN` for swarm-routing/sim-containers) |
@@ -396,11 +398,12 @@ the fix is an ordinary bug in AntHocNet.
 
 **The ticket comes first, and the investigation is recorded on it**
 (maintainer decision 2026-11-26, #952). The moment a bug is suspected (an
-ns-3 bug, or a regression in a published release), its RCAPA ticket is
+ns-3, OMNeT++ or INET bug, or a regression in a published release), its RCAPA ticket is
 opened, before any investigation; a bug met during other work pauses that
 work long enough to open it. An issue opened through the API gets none of
 the form's labels, so whoever opens it that way sets them: `rcapa`,
 `ns3-upstream`, `verification` and `ns3` for ns-3 (`ISSUE_TEMPLATE/rcapa.yml`),
+`rcapa` and `verification` for OMNeT++ and INET (`ISSUE_TEMPLATE/rcapa-omnet.yml`),
 `rcapa` and `bug` for a regression (`ISSUE_TEMPLATE/rcapa-regression.yml`).
 `tools/rcapa/rcapa.py open` does it: the next free ID, the form's title,
 labels and sections, read from the form. Each investigation step is posted
@@ -441,7 +444,7 @@ adds its row here):
 |------------|--------|--------------|
 | swarm-routing/swarm-core | `SWC` (maintainer decision, 2026-11-29; was swarm-adapter-ns3's, no ticket renamed) | releases: `swarm-core.lock` in consumers, the `swarm-core` vcpkg port |
 | swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases and the commit consumers pin |
-| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
+| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
 | swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port, once published |
 | swarm-routing/ARA | `ARA` | the `ara-core` vcpkg port |
 | swarm-routing/BeeAdHoc | `BAH` | the `beeadhoc-core` vcpkg port |
@@ -656,6 +659,27 @@ defaults in `templates/agents/agent-defaults.md`).
   checking (#586).
 - `Closes #N` in a PR body closes the issue on merge; write `Part of #N` while
   acceptance criteria remain open.
+
+
+### OMNeT++ and INET bugs (RCAPA)
+
+A defect in upstream OMNeT++ or INET (the simulator and its model framework,
+not our code), or an investigation of one, gets an **RCAPA ticket** as an
+ns-3 bug does (maintainer decision 2026-12-08, swarm-routing/.github#1197;
+swarm-routing/sim-tools#487), in **swarm-routing/sim-tools** first, before
+investigating: `[rcapa] OMNET-NNN ...`, opened from the form *OMNeT++/INET bug
+(RCAPA)* (`ISSUE_TEMPLATE/rcapa-omnet.yml`: labels `rcapa`, `verification`;
+there is no `ns3-upstream` or `ns3` label on it, and the ns-3 bugs badge does
+not count it) or, through the API, with `python3 -I tools/rcapa/rcapa.py open
+--repo sim-tools auto "<short description>" --kind omnet`. `rcapa.py log`,
+`steps` and `doc` work on it as on an `NS3-NNN`. The register is sim-tools'
+`docs/omnet-bugs.md` (the index, one row per `OMNET-NNN`) and
+`docs/omnet-rcapa/` (one RCAPA per bug); a patch to OMNeT++ or INET lives in
+sim-tools' `omnetpp/patches/`. Every workaround links its `OMNET-NNN` ID. No
+upstream route is decided for OMNeT++ or INET: a session drafts the report on
+the ticket and never posts upstream, and the maintainer files it (the ns-3
+bridge, swarm-routing/ns3-upstream-report, carries ns-3 reports only). The
+ticket stays open until a release we run carries the fix.
 
 ### Tests
 
