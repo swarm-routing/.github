@@ -92,8 +92,11 @@ jobs:
             done < <(git diff --name-only --diff-filter=A "$BASE" HEAD -- "$ROOT/tools/bench/campaigns/")
           else
             args+=(--stale bump-pr)
-            if gh api "repos/$REPO/branches/org-bot/ns3-image-pin" --silent 2> /dev/null; then
+            # only a 404 means no bump PR: any other failure is the check's, never a pass
+            if err=$(gh api "repos/$REPO/branches/org-bot/ns3-image-pin" --silent 2>&1); then
               args+=(--bump-open)
+            elif ! grep -q "HTTP 404" <<< "$err"; then
+              echo "::error::cannot tell whether org-bot/ns3-image-pin exists: $err"; exit 1
             fi
           fi
           docker run --rm --user "$(id -u):$(id -g)" \

@@ -153,21 +153,95 @@ func TestAddedPlans(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, out)
 	}
 	for _, want := range []string{
-		"tag.yaml:4: a new plan on image ghcr.io/swarm-routing/ns3-dev:latest-optimized",
-		"none.yaml: a new plan with no top-level `image:`",
-		"ok.yml: a new plan whose cells build routing-bench off the lock",
+		"tag.yaml: arm (plan) of a new plan runs image ghcr.io/swarm-routing/ns3-dev:latest-optimized",
+		"none.yaml: arm (plan) of a new plan has no image",
+		"ok.yml: a new plan whose cells build routing-bench swarm-routing/ns3-tools@1111111",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
 	}
-	if strings.Contains(out, "gone.yaml") || strings.Contains(out, "ok.yml:4") {
+	if strings.Contains(out, "gone.yaml") || strings.Contains(out, "ok.yml: arm") {
 		t.Errorf("a removed plan or the right image reported: %q", out)
 	}
 	// with the harness current, the plan on the lock's image passes
 	put(t, root, CellWorkflow, cell(l.BenchRepo+"@"+l.BenchCommit))
 	if code, out, _ := run("--lock", lockFile, "--root", root, "--stale", "warn", "--added", PlanDir+"ok.yml"); code != 0 {
 		t.Fatalf("a good plan on a current harness: %d %q", code, out)
+	}
+}
+
+// What sim-tools' change_plan.py would run is what is checked (CodeRabbit on
+// #1222): a quoted image, an arm's `pins.<arm>.image`, JSON and TOML change
+// plans, the caller workflow the plan names; a TOML release plan is a warning.
+func TestAddedPlanShapes(t *testing.T) {
+	l := lock(t)
+	root := t.TempDir()
+	put(t, root, CellWorkflow, cell(l.BenchRepo+"@"+l.BenchCommit))
+	put(t, root, SmokePlan, plan(l.Image()))
+	put(t, root, ".github/workflows/old-cell.yml", cell("swarm-routing/sim-tools@"+oldCommit))
+	debug := "ghcr.io/swarm-routing/ns3-dev@sha256:fe8b5b6103452c734f41725ef4dc314178d8bdf1fea8435c189126b45c4e6cfb"
+	cases := map[string]struct {
+		text, want string // want "": passes
+	}{
+		"quoted.yaml":   {"generation: g\nimage: \"" + l.Image() + "\"  # the shared pin\n", ""},
+		"override.yaml": {"generation: g\nimage: " + l.Image() + "\narms: {base: \"\", head: \"\"}\npins:\n  head: {image: " + debug + "}\n", "arm head of a new plan runs image " + debug},
+		"repeat.yaml":   {"generation: g\nimage: " + l.Image() + "\narms: {base: \"\"}\npins:\n  base: {image: " + l.Image() + ", source_sha: " + oldCommit + "}\n", ""},
+		"plan.json":     {`{"generation": "g", "image": "` + debug + `"}`, "arm (plan) of a new plan runs image " + debug},
+		"change.toml":   {"generation = \"g\"\nimage = \"" + debug + "\"\n", "arm (plan) of a new plan runs image " + debug},
+		"other.yaml":    {"generation: g\nworkflow: old-cell.yml\nimage: " + l.Image() + "\n", "build routing-bench swarm-routing/sim-tools@1111111"},
+		"nowhere.yaml":  {"generation: g\nworkflow: gone-cell.yml\nimage: " + l.Image() + "\n", "dispatched through .github/workflows/gone-cell.yml, which does not exist"},
+		"broken.json":   {`{"generation": `, "a new plan that does not parse"},
+	}
+	for name, c := range cases {
+		put(t, root, PlanDir+name, c.text)
+		code, out, _ := run("--lock", lockFile, "--root", root, "--added", PlanDir+name)
+		switch {
+		case c.want == "" && code != 0:
+			t.Errorf("%s: %d %q", name, code, out)
+		case c.want != "" && (code != 1 || !strings.Contains(out, c.want)):
+			t.Errorf("%s: %d %q, want %q", name, code, out, c.want)
+		}
+	}
+	put(t, root, PlanDir+"release.toml", "name = \"r\"\nbase = \"3.48-optimized\"\n")
+	if code, out, _ := run("--lock", lockFile, "--root", root, "--added", PlanDir+"release.toml"); code != 0 || !strings.Contains(out, "::warning::") || !strings.Contains(out, "release plan") {
+		t.Errorf("a TOML release plan: %d %q", code, out)
+	}
+}
+
+// The smoke plan's image with quotes and a trailing comment is read, and a bump
+// keeps both; a smoke plan with no image line it can read is a hard finding.
+func TestSmokeImageForms(t *testing.T) {
+	l := lock(t)
+	root := t.TempDir()
+	put(t, root, CellWorkflow, cell(l.BenchRepo+"@"+l.BenchCommit))
+	put(t, root, SmokePlan, "generation: s\nimage: 'ghcr.io/swarm-routing/ns3-dev@"+oldDigest+"'  # the shared pin\n")
+	if code, out, _ := run("--lock", lockFile, "--root", root, "--stale", "warn"); code != 0 || !strings.Contains(out, "1 stale pin(s)") {
+		t.Fatalf("a quoted, commented smoke image: %d %q", code, out)
+	}
+	if code, _, _ := run("--lock", lockFile, "--root", root, "--bump", "--write"); code != 0 {
+		t.Fatal("bump")
+	}
+	if got := get(t, root, SmokePlan); got != "generation: s\nimage: '"+l.Image()+"' # the shared pin\n" {
+		t.Errorf("bumped smoke plan: %q", got)
+	}
+	put(t, root, SmokePlan, "generation: s\nimage:\n  ghcr.io/x\n")
+	if code, out, _ := run("--lock", lockFile, "--root", root, "--stale", "warn"); code != 1 || !strings.Contains(out, "no top-level `image: <image>` line") {
+		t.Errorf("an unreadable smoke image: %d %q", code, out)
+	}
+}
+
+// A cell workflow or ns3-tools.lock that exists but cannot be read is an error
+// (exit 2), never "nothing to pin".
+func TestReadErrors(t *testing.T) {
+	for _, rel := range []string{CellWorkflow, ToolsLock} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil { // a directory: read fails
+			t.Fatal(err)
+		}
+		if code, out, errs := run("--lock", lockFile, "--root", root); code != 2 {
+			t.Errorf("%s unreadable: %d %q %q", rel, code, out, errs)
+		}
 	}
 }
 

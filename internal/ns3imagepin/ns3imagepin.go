@@ -32,6 +32,7 @@ package ns3imagepin
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -40,6 +41,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/BurntSushi/toml"
+	"gopkg.in/yaml.v3"
 )
 
 // The pin sites, relative to the repository's root.
@@ -70,8 +74,8 @@ var (
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	// a cell workflow's routing-bench dependency line
 	benchRe = regexp.MustCompile(`^(\s*)routing-bench=([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})(:\S*)?(\s*)$`)
-	// a plan's top-level image line
-	imageRe = regexp.MustCompile(`^image:\s*(\S+)\s*$`)
+	// a plan's top-level image line: the value plain or quoted, a trailing comment kept
+	imageRe = regexp.MustCompile(`^image:[ \t]*(["']?)([^"'#\s]+)(["']?)[ \t]*(#.*)?$`)
 )
 
 // ParseLock reads ns3-image.lock (KEY=VALUE, `#` comments) and checks the
@@ -125,6 +129,9 @@ type Repo struct {
 	// the template plan's image line (0: no smoke.yaml or no image line)
 	SmokeLine  int
 	SmokeImage string
+	smokeQuote string // the quote around the value, kept by a bump
+	smokeTail  string // a trailing comment, kept by a bump
+	smokeFound bool   // the repository has a smoke plan
 }
 
 func read(root, rel string) (string, bool, error) {
@@ -138,13 +145,105 @@ func read(root, rel string) (string, bool, error) {
 	return string(b), true, nil
 }
 
-func planImage(text string) (int, string) {
+// templateImage finds the smoke plan's top-level `image:` line: its number,
+// value, quote and trailing comment (0: none).
+func templateImage(text string) (int, string, string, string) {
 	for i, line := range strings.Split(text, "\n") {
-		if m := imageRe.FindStringSubmatch(line); m != nil {
-			return i + 1, m[1]
+		if m := imageRe.FindStringSubmatch(line); m != nil && m[1] == m[3] {
+			return i + 1, m[2], m[1], m[4]
 		}
 	}
-	return 0, ""
+	return 0, "", "", ""
+}
+
+// benchLines reads a cell workflow's routing-bench lines: repo@commit per line number.
+func benchLines(text string) map[int]string {
+	out := map[int]string{}
+	for i, line := range strings.Split(text, "\n") {
+		if m := benchRe.FindStringSubmatch(line); m != nil {
+			out[i+1] = m[2] + "@" + m[3]
+		}
+	}
+	return out
+}
+
+// DefaultCaller is the cell workflow a change-test plan dispatches when it names none
+// (sim-tools change_plan.py's WORKFLOW).
+const DefaultCaller = "benchmark-cell.yml"
+
+// Plan is what a campaign plan pins, as sim-tools' change_plan.py reads it: each
+// arm's effective image (its `pins.<arm>.image`, else the plan's `image`) and
+// the caller workflow its cells are dispatched through.
+type Plan struct {
+	Images  map[string]string // arm -> image ("" when it has none)
+	Caller  string
+	Release bool // a TOML plan with no `generation`: a release plan (campaign.py), not a change test
+}
+
+// ParsePlan reads a plan by its extension: YAML (.yaml, .yml), JSON or TOML.
+func ParsePlan(path, text string) (Plan, error) {
+	var p map[string]any
+	var err error
+	switch {
+	case strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml"):
+		err = yaml.Unmarshal([]byte(text), &p)
+	case strings.HasSuffix(path, ".json"):
+		err = json.Unmarshal([]byte(text), &p)
+	case strings.HasSuffix(path, ".toml"):
+		_, err = toml.Decode(text, &p)
+	default:
+		return Plan{}, fmt.Errorf("not a plan format (.yaml, .yml, .json, .toml)")
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	if p == nil {
+		p = map[string]any{}
+	}
+	if _, ok := p["generation"]; !ok && strings.HasSuffix(path, ".toml") {
+		return Plan{Release: true}, nil
+	}
+	str := func(v any) string { s, _ := v.(string); return s }
+	pl := Plan{Images: map[string]string{}, Caller: DefaultCaller}
+	if w := str(p["workflow"]); w != "" {
+		pl.Caller = w
+	}
+	top := str(p["image"])
+	pins, _ := p["pins"].(map[string]any)
+	arms := map[string]bool{}
+	if a, ok := p["arms"].(map[string]any); ok {
+		for k := range a {
+			arms[k] = true
+		}
+	}
+	for k := range pins {
+		arms[k] = true
+	}
+	if len(arms) == 0 {
+		pl.Images["(plan)"] = top
+	}
+	for arm := range arms {
+		img := top
+		if pin, ok := pins[arm].(map[string]any); ok {
+			if v := str(pin["image"]); v != "" {
+				img = v
+			}
+		}
+		pl.Images[arm] = img
+	}
+	return pl, nil
+}
+
+func isPlan(p string) bool {
+	if !strings.HasPrefix(p, PlanDir) {
+		return false
+	}
+	for _, ext := range []string{".yaml", ".yml", ".json", ".toml"} {
+		if strings.HasSuffix(p, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // Scan reads a repository's pins.
@@ -154,17 +253,14 @@ func Scan(root string) (Repo, error) {
 	if err != nil || !ok {
 		return r, err
 	}
-	for i, line := range strings.Split(text, "\n") {
-		if m := benchRe.FindStringSubmatch(line); m != nil {
-			r.Bench[i+1] = m[2] + "@" + m[3]
-		}
-	}
+	r.Bench = benchLines(text)
 	smoke, ok, err := read(root, SmokePlan)
 	if err != nil {
 		return r, err
 	}
 	if ok {
-		r.SmokeLine, r.SmokeImage = planImage(smoke)
+		r.smokeFound = true
+		r.SmokeLine, r.SmokeImage, r.smokeQuote, r.smokeTail = templateImage(smoke)
 	}
 	return r, nil
 }
@@ -190,7 +286,7 @@ func sameHarness(got, want string) bool {
 
 // Findings of a check: hard ones fail on every event, stale ones per --stale.
 type Findings struct {
-	Hard, Stale []string
+	Hard, Stale, Warn []string
 }
 
 func lines(m map[int]string) []int {
@@ -209,19 +305,20 @@ func Check(r Repo, l Lock, added []string) (Findings, error) {
 	if len(r.Bench) == 0 {
 		f.Hard = append(f.Hard, fmt.Sprintf("%s: no `routing-bench=<repo>@<commit>` dependency line", CellWorkflow))
 	}
-	benchOK := len(r.Bench) > 0
 	for _, n := range lines(r.Bench) {
 		if got := r.Bench[n]; !sameHarness(got, harness) {
-			benchOK = false
 			f.Stale = append(f.Stale, fmt.Sprintf("%s:%d: routing-bench %s, the lock's is %s", CellWorkflow, n, got, harness))
 		}
+	}
+	if r.smokeFound && r.SmokeLine == 0 {
+		f.Hard = append(f.Hard, fmt.Sprintf("%s: no top-level `image: <image>` line", SmokePlan))
 	}
 	if r.SmokeLine > 0 && r.SmokeImage != l.Image() {
 		f.Stale = append(f.Stale, fmt.Sprintf("%s:%d: image %s, the lock's is %s", SmokePlan, r.SmokeLine, r.SmokeImage, l.Image()))
 	}
 	sort.Strings(added)
 	for _, p := range added {
-		if !strings.HasPrefix(p, PlanDir) || !(strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")) {
+		if !isPlan(p) {
 			continue
 		}
 		text, ok, err := read(r.Root, p)
@@ -231,15 +328,46 @@ func Check(r Repo, l Lock, added []string) (Findings, error) {
 		if !ok {
 			continue // added and then removed in the same PR
 		}
-		n, img := planImage(text)
-		switch {
-		case n == 0:
-			f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan with no top-level `image:`; the lock's is %s", p, l.Image()))
-		case img != l.Image():
-			f.Hard = append(f.Hard, fmt.Sprintf("%s:%d: a new plan on image %s; the lock's is %s", p, n, img, l.Image()))
+		pl, err := ParsePlan(p, text)
+		if err != nil {
+			f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan that does not parse: %v", p, err))
+			continue
 		}
-		if !benchOK && len(r.Bench) > 0 {
-			f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan whose cells build routing-bench off the lock (%s); move %s to %s first", p, CellWorkflow, CellWorkflow, harness))
+		if pl.Release {
+			f.Warn = append(f.Warn, fmt.Sprintf("%s: a TOML plan with no `generation` is a release plan (campaign.py: its `base`), not checked here", p))
+			continue
+		}
+		arms := make([]string, 0, len(pl.Images))
+		for a := range pl.Images {
+			arms = append(arms, a)
+		}
+		sort.Strings(arms)
+		for _, a := range arms {
+			switch img := pl.Images[a]; {
+			case img == "":
+				f.Hard = append(f.Hard, fmt.Sprintf("%s: arm %s of a new plan has no image; the lock's is %s", p, a, l.Image()))
+			case img != l.Image():
+				f.Hard = append(f.Hard, fmt.Sprintf("%s: arm %s of a new plan runs image %s; the lock's is %s", p, a, img, l.Image()))
+			}
+		}
+		// the harness of the caller the plan's cells are dispatched through
+		wf := ".github/workflows/" + pl.Caller
+		caller, ok, err := read(r.Root, wf)
+		if err != nil {
+			return f, err
+		}
+		bench := benchLines(caller)
+		switch {
+		case !ok:
+			f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan dispatched through %s, which does not exist", p, wf))
+		case len(bench) == 0:
+			f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan dispatched through %s, which names no routing-bench", p, wf))
+		default:
+			for _, n := range lines(bench) {
+				if !sameHarness(bench[n], harness) {
+					f.Hard = append(f.Hard, fmt.Sprintf("%s: a new plan whose cells build routing-bench %s (%s:%d); move it to %s first", p, bench[n], wf, n, harness))
+				}
+			}
 		}
 	}
 	return f, nil
@@ -314,7 +442,10 @@ func Bump(r Repo, l Lock, write bool) ([]Move, error) {
 			return nil, err
 		}
 		ls := strings.Split(text, "\n")
-		nw := "image: " + l.Image()
+		nw := "image: " + r.smokeQuote + l.Image() + r.smokeQuote
+		if r.smokeTail != "" {
+			nw += " " + r.smokeTail
+		}
 		moves = append(moves, Move{File: SmokePlan, Line: r.SmokeLine, Old: ls[r.SmokeLine-1], New: nw})
 		if _, d, ok := strings.Cut(r.SmokeImage, "@"); ok && digestRe.MatchString(d) {
 			pairs = append(pairs, [2]string{d, l.Digest})
@@ -389,11 +520,17 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ns3-image-pin: %s: %v\n", *lockPath, err)
 		return 2
 	}
-	if _, ok, _ := read(*root, ToolsLock); ok {
+	if _, ok, err := read(*root, ToolsLock); err != nil {
+		fmt.Fprintf(stderr, "ns3-image-pin: %v\n", err)
+		return 2
+	} else if ok {
 		fmt.Fprintf(stdout, "ns3-image-pin: %s: the image and harness move through it, by release; nothing to check here\n", ToolsLock)
 		return 0
 	}
-	if _, ok, _ := read(*root, CellWorkflow); !ok {
+	if _, ok, err := read(*root, CellWorkflow); err != nil {
+		fmt.Fprintf(stderr, "ns3-image-pin: %v\n", err)
+		return 2
+	} else if !ok {
 		fmt.Fprintf(stdout, "ns3-image-pin: no %s: the repository runs no cells; nothing to pin\n", CellWorkflow)
 		return 0
 	}
@@ -427,6 +564,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ns3-image-pin: %v\n", err)
 		return 2
 	}
+	for _, w := range f.Warn {
+		fmt.Fprintf(stdout, "::warning::%s\n", w)
+	}
 	for _, h := range f.Hard {
 		fmt.Fprintf(stdout, "::error::%s\n", h)
 	}
@@ -449,7 +589,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 func countPlans(added []string) int {
 	n := 0
 	for _, p := range added {
-		if strings.HasPrefix(p, PlanDir) && (strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")) {
+		if isPlan(p) {
 			n++
 		}
 	}
