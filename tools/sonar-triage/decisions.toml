@@ -1333,3 +1333,21 @@ file = "tools/checks/fixtures/go-ci/bad/bad.go"
 line = 19
 decision = "wontfix"
 reason = "WF-fixture"
+
+[[issue]]
+project = "swarm-routing_Termite"
+key = "AaJJDMQgA56AoPZkpaN0"
+rule = "pythonsecurity:S8707"
+file = "tools/bench/anchor_miss_verdict.py"
+line = 614
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_Termite"
+key = "AaJQrL16fhHIUmipc1rs"
+rule = "pythonsecurity:S8707"
+file = "tools/bench/link_change_rate.py"
+line = 155
+decision = "falsepositive"
+reason = "FP-cli"
