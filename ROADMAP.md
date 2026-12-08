@@ -983,12 +983,12 @@ These lines come after the 1.0.0 releases (wave E). Each is a theme, not a date.
 
 | Line | Theme | Issues |
 |---|---|---|
-| **1.1** | **Comparators**: protocols we did not design, under identical conditions (epic [ns3-tools#15](https://github.com/swarm-routing/sim-tools/issues/15)) | secure arms SAODV, SEAD, TAODV and the crypto cost model they share: [ns3-tools#16](https://github.com/swarm-routing/sim-tools/issues/16)–[#19](https://github.com/swarm-routing/sim-tools/issues/19); the multi-agent DRL arm [ns3-tools#20](https://github.com/swarm-routing/sim-tools/issues/20), gated (disjoint training and test seeds, a held-out family, the training budget reported); the DTN arm for the disaster family [ns3-tools#21](https://github.com/swarm-routing/sim-tools/issues/21); AntHocNet's vendored AOMDV and GPSR promoted to `ns3/arms/` ([ns3-tools#34](https://github.com/swarm-routing/sim-tools/issues/34)–[#36](https://github.com/swarm-routing/sim-tools/issues/36)) |
+| **1.1** | **Comparators**: protocols we did not design, under identical conditions (epic [ns3-tools#15](https://github.com/swarm-routing/sim-tools/issues/15)) | the crypto cost model [ns3-tools#16](https://github.com/swarm-routing/sim-tools/issues/16) first (it needs nothing); the secure arms TAODV, then SAODV and SEAD ([ns3-tools#19](https://github.com/swarm-routing/sim-tools/issues/19), [#17](https://github.com/swarm-routing/sim-tools/issues/17), [#18](https://github.com/swarm-routing/sim-tools/issues/18)) and the trust-AODV + ant arm moved from ARA#9 ([sim-tools#468](https://github.com/swarm-routing/sim-tools/issues/468)) only after the 2.0 line's droppers ([sim-tools#127](https://github.com/swarm-routing/sim-tools/issues/127)) and the `attack-grid` suite ([benchmarks#117](https://github.com/swarm-routing/benchmarks/issues/117)), since each is judged on that grid ([.github#272](https://github.com/swarm-routing/.github/issues/272) steps 3, 5, 6, 9; SAODV and SEAD also on #16; SEAD's forgery attacker [sim-tools#469](https://github.com/swarm-routing/sim-tools/issues/469)); the multi-agent DRL arm [ns3-tools#20](https://github.com/swarm-routing/sim-tools/issues/20), gated (disjoint training and test seeds, a held-out family, the training budget reported); the DTN arm for the disaster family [ns3-tools#21](https://github.com/swarm-routing/sim-tools/issues/21); AntHocNet's vendored AOMDV and GPSR promoted to `ns3/arms/` ([ns3-tools#34](https://github.com/swarm-routing/sim-tools/issues/34)–[#36](https://github.com/swarm-routing/sim-tools/issues/36)) |
 | **1.2** | **Network families**: the ns-3 pieces new network types need, for every arm (epic [ns3-tools#43](https://github.com/swarm-routing/sim-tools/issues/43)) | substrates [ns3-tools#44](https://github.com/swarm-routing/sim-tools/issues/44)–[#53](https://github.com/swarm-routing/sim-tools/issues/53); the tactical narrowband cell [ns3-tools#24](https://github.com/swarm-routing/sim-tools/issues/24). The public-safety fallback cell ([ns3-tools#48](https://github.com/swarm-routing/sim-tools/issues/48)) needs `lte` and `buildings` in the images first ([sim-containers#63](https://github.com/swarm-routing/sim-containers/issues/63)). One owner, one list of families and verdicts before substrates were proposed in [.github#275](https://github.com/swarm-routing/.github/issues/275); decided 2026-11-16: ns3-tools owns the list, through its family catalogue ([ns3-tools#55](https://github.com/swarm-routing/sim-tools/issues/55)) |
-| **2.0** | **Security**: attacks every arm can face, and the secure swarm variants | protocol-agnostic adversary nodes (wormhole, rushing, Sybil) [ns3-tools#37](https://github.com/swarm-routing/sim-tools/issues/37); the secure ARA variants [ARA#9](https://github.com/swarm-routing/ARA/issues/9) (trust-weighted ACO) and [ARA#10](https://github.com/swarm-routing/ARA/issues/10) (ACO + watchdog); BeeSec / BeeAIS [BeeAdHoc#9](https://github.com/swarm-routing/BeeAdHoc/issues/9). Alongside AntHocNet's secured profile and wider threat model ([AntHocNet#302](https://github.com/swarm-routing/AntHocNet/issues/302), [AntHocNet#564](https://github.com/swarm-routing/AntHocNet/issues/564)) and the site's campaign chapters on it ([swarm-routing.github.io#21](https://github.com/swarm-routing/swarm-routing.github.io/issues/21)–[#23](https://github.com/swarm-routing/swarm-routing.github.io/issues/23)). One owning epic and the order of work are proposed in [.github#272](https://github.com/swarm-routing/.github/issues/272); its first step, the decision [.github#273](https://github.com/swarm-routing/.github/issues/273), was taken on 2026-11-12 |
+| **2.0** | **Security**: attacks every arm can face, and the secure swarm variants, in the order of [.github#272](https://github.com/swarm-routing/.github/issues/272) ([ADR-0008](docs/adr/0008-routing-security-one-threat-model-and-default-off-profiles.md), accepted 2026-12-04) | 1. the protocol-agnostic droppers (blackhole, grayhole) [sim-tools#127](https://github.com/swarm-routing/sim-tools/issues/127) and AntHocNet's phase-0 design ADR [AntHocNet#1078](https://github.com/swarm-routing/AntHocNet/issues/1078); 2. the wormhole, rushing and Sybil adversary nodes [ns3-tools#37](https://github.com/swarm-routing/sim-tools/issues/37); 3. the `attack-grid` suite [benchmarks#117](https://github.com/swarm-routing/benchmarks/issues/117), whose first run is the vulnerability table of the unprotected arms; 4. AntHocNet's secured profile ([AntHocNet#302](https://github.com/swarm-routing/AntHocNet/issues/302), its v3.0.0) and the site's level on it ([swarm-routing.github.io#22](https://github.com/swarm-routing/swarm-routing.github.io/issues/22)); 5. the secure swarm variants as default-off profiles in their protocols: ACO + watchdog [ARA#10](https://github.com/swarm-routing/ARA/issues/10) and BeeSec / iBeeAIS [BeeAdHoc#9](https://github.com/swarm-routing/BeeAdHoc/issues/9); 6. AntHocNet's wider threat model [AntHocNet#564](https://github.com/swarm-routing/AntHocNet/issues/564) and the red-team chapter ([swarm-routing.github.io#23](https://github.com/swarm-routing/swarm-routing.github.io/issues/23)). The trust-weighted ACO of [ARA#9](https://github.com/swarm-routing/ARA/issues/9) left this line: its paper is AODV-based, so it is a 1.1 comparator arm in sim-tools. The decision [.github#273](https://github.com/swarm-routing/.github/issues/273) was taken on 2026-11-12 and 2026-12-04 (ADR-0008) |
 | **Later** | **More swarm protocols, other simulators** | the remaining swarm MANET protocols, each a repository, a skip or a fold into an existing one by the verdicts of [.github#54](https://github.com/swarm-routing/.github/issues/54); other simulators (OMNeT++/INET, Veins, CORE/EMANE), deferred until their trigger fires ([.github#48](https://github.com/swarm-routing/.github/issues/48)) |
 
-A 2.0 here is a theme name. A repository bumps its major version only for a breaking change, and an additive security arm is a minor release in the repository that ships it.
+A 2.0 here is a theme name. A repository bumps its major version only for a breaking change. A secure profile that leaves a protocol's wire format alone (a trust layer, a watchdog, an immune-system detector) is a minor release of that protocol; one that changes the wire format (authenticated control, as BeeSec's signatures) takes a new version byte and a major release ([ADR-0008](docs/adr/0008-routing-security-one-threat-model-and-default-off-profiles.md), W and R; ARA, BeeAdHoc, Termite and HOPNET reserve no header room at 1.0.0).
 
 The **Later** row's other simulators now follow decision 8 of 2026-11-22 (OMNeT++ and Shadow after ns-3 and Linux parity, the CORE/EMANE image after the first parity run; [Architecture and migration](#architecture-and-migration-decided-2026-11-22)); the remaining swarm protocols' verdicts stay with .github#54, where POSANT, BeeSensor and Q-Swarm now have repositories. Both are deferred by decision 23 until the maintainer re-plans them (since 2026-11-24 the three new protocols and swarm-adapter-omnet may set up and build a tested skeleton, #881), an in-process simulator through its own `swarm-adapter-<sim>` repository, CORE/EMANE and Shadow through swarm-routingd (decision 24).
 
@@ -1009,7 +1009,8 @@ Every epic of every public repository, open first. A status is derived from the 
 | [#107](https://github.com/swarm-routing/.github/issues/107) ns-3 images: every protocol release and campaign builds on sim-containers | In progress | 6 / 7 |
 | [#141](https://github.com/swarm-routing/.github/issues/141) AI files stay correct: automated review of AGENTS.md and CLAUDE.md in every repo | In progress | 2 / 17 |
 | [#150](https://github.com/swarm-routing/.github/issues/150) CI time: every job under its budget | In progress | 1 / 4 |
-| [#156](https://github.com/swarm-routing/.github/issues/156) benchmarks: each protocol repo benchmarks its changes, swarm-routing/benchmarks records every release | In progress | 9 / 16 |
+| [#156](https://github.com/swarm-routing/.github/issues/156) benchmarks: each protocol repo benchmarks its changes, swarm-routing/benchmarks records every release | In progress | 10 / 16 |
+| [#272](https://github.com/swarm-routing/.github/issues/272) Routing security: one threat model, shared adversaries, default-off defences per protocol, secure comparators | In progress | 1 / 6 |
 | [#370](https://github.com/swarm-routing/.github/issues/370) Container images: official `<name>`, development `<name>-dev`, a 2-day retention for development images | In progress | 4 / 11 |
 | [#436](https://github.com/swarm-routing/.github/issues/436) C++ packages through a vcpkg git registry (swarm-routing/vcpkg-registry) | In progress | 15 / 18 |
 | [#467](https://github.com/swarm-routing/.github/issues/467) release automation, less duplication, correctness guards (2026-11 improvement round) | In progress | 11 / 23 |
@@ -1017,12 +1018,11 @@ Every epic of every public repository, open first. A status is derived from the 
 | [#672](https://github.com/swarm-routing/.github/issues/672) Swarm-Routing Architecture & Migration Roadmap (Hexagonal Multi-Runtime) | In progress | 4 / 18 |
 | [#881](https://github.com/swarm-routing/.github/issues/881) every c++ release on vcpkg, with class docs and install guides per simulator; set up the new repositories | In progress | 7 / 9 |
 | [#970](https://github.com/swarm-routing/.github/issues/970) List the org in external indexes (MCP, plugin, ns-3, research archives) | In progress | 2 / 7 |
-| [#1005](https://github.com/swarm-routing/.github/issues/1005) Orchestrator: a reusable session task controller (coordinator + per-repository workers) | In progress | 6 / 8 |
+| [#1005](https://github.com/swarm-routing/.github/issues/1005) Orchestrator: a reusable session task controller (coordinator + per-repository workers) | In progress | 7 / 9 |
 | [#35](https://github.com/swarm-routing/.github/issues/35) code quality across the org — order of work and maintainer decisions | Planned | no sub-issues yet |
 | [#48](https://github.com/swarm-routing/.github/issues/48) Other simulators: container and tooling repos for OMNeT++/INET and Veins (deferred; ns-3 first) | Planned | 0 / 2 |
 | [#216](https://github.com/swarm-routing/.github/issues/216) every public repository releases and is archived on zenodo: sim-containers, benchmarks, skills, the site and .github too | Planned | 0 / 5 |
 | [#252](https://github.com/swarm-routing/.github/issues/252) A swarm protocol of our own, designed from what the five implementations measured | Planned | 0 / 4 |
-| [#272](https://github.com/swarm-routing/.github/issues/272) Routing security: one threat model, shared adversaries, default-off defences per protocol, secure comparators | Planned | 0 / 5 |
 | [#322](https://github.com/swarm-routing/.github/issues/322) Standalone discrete-event host: every core run without ns-3, deterministic, on the same scenes | Planned | 0 / 3 |
 | [#324](https://github.com/swarm-routing/.github/issues/324) Emulation: the daemons on CORE/EMANE, real stacks over emulated radio links | Planned | 0 / 3 |
 | [#325](https://github.com/swarm-routing/.github/issues/325) Raspberry Pi testbed: the protocols on real boards, run and judged by one command | Planned | 0 / 1 |
@@ -1052,7 +1052,7 @@ Every epic of every public repository, open first. A status is derived from the 
 | [#32](https://github.com/swarm-routing/AntHocNet/issues/32) Add an OMNeT++/INET adapter (third simulator target) | Planned | 0 / 4 |
 | [#65](https://github.com/swarm-routing/AntHocNet/issues/65) CORE/EMANE emulation target — run the real core as a Linux daemon | Planned | 0 / 3 |
 | [#194](https://github.com/swarm-routing/AntHocNet/issues/194) Make the NS-3 adapter satellite-capable (multi-interface, timescales, non-wifi signals) | Planned | no sub-issues yet |
-| [#302](https://github.com/swarm-routing/AntHocNet/issues/302) secured AntHocNet — attribute-gated trust + authenticated ants, default-off and byte-identical to the paper-faithful path | Planned | 0 / 4 |
+| [#302](https://github.com/swarm-routing/AntHocNet/issues/302) secured AntHocNet — attribute-gated trust + authenticated ants, default-off and byte-identical to the paper-faithful path | Planned | 0 / 5 |
 | [#564](https://github.com/swarm-routing/AntHocNet/issues/564) Wider threat model (v3.3.0): wormhole, rushing, Sybil and pheromone poisoning | Planned | 0 / 4 |
 
 <details><summary>Closed: 32 epics</summary>
@@ -1112,8 +1112,8 @@ Every epic of every public repository, open first. A status is derived from the 
 
 | Epic | Status | Sub-issues closed |
 |------|--------|-------------------|
-| [#3](https://github.com/swarm-routing/BeeSensor/issues/3) Bootstrap BeeSensor protocol on swarm-core (ConvergecastScorer, fidelity, WSN battery-drain benchmarks) | In progress | 1 / 2 |
-| [#40](https://github.com/swarm-routing/BeeSensor/issues/40) core/: BeeSensor's simulator-free C++ core on swarm-core (package beesensor-core) | In progress | 1 / 2 |
+| [#3](https://github.com/swarm-routing/BeeSensor/issues/3) Bootstrap BeeSensor protocol on swarm-core (ConvergecastScorer, fidelity, WSN battery-drain benchmarks) | In progress | 5 / 6 |
+| [#40](https://github.com/swarm-routing/BeeSensor/issues/40) core/: BeeSensor's simulator-free C++ core on swarm-core (package beesensor-core) | In progress | 3 / 3 |
 
 ### [benchmarks](https://github.com/swarm-routing/benchmarks)
 
@@ -1146,14 +1146,14 @@ Every epic of every public repository, open first. A status is derived from the 
 
 | Epic | Status | Sub-issues closed |
 |------|--------|-------------------|
+| [#37](https://github.com/swarm-routing/POSANT/issues/37) core/: POSANT's simulator-agnostic protocol on swarm-core, from the reviewed fidelity sheet | In progress | 2 / 2 |
 | [#3](https://github.com/swarm-routing/POSANT/issues/3) Bootstrap POSANT protocol on swarm-core (DirectionalZoning 2D/3D, fidelity, 3D UAV benchmarks) | Planned | 0 / 2 |
-| [#37](https://github.com/swarm-routing/POSANT/issues/37) core/: POSANT's simulator-agnostic protocol on swarm-core, from the reviewed fidelity sheet | Planned | 0 / 1 |
 
 ### [Q-Swarm](https://github.com/swarm-routing/Q-Swarm)
 
 | Epic | Status | Sub-issues closed |
 |------|--------|-------------------|
-| [#38](https://github.com/swarm-routing/Q-Swarm/issues/38) core/: Q-Swarm's simulator-free core, written from the reviewed fidelity sheet | In progress | 1 / 1 |
+| [#38](https://github.com/swarm-routing/Q-Swarm/issues/38) core/: Q-Swarm's simulator-free core, written from the reviewed fidelity sheet | In progress | 2 / 2 |
 | [#3](https://github.com/swarm-routing/Q-Swarm/issues/3) Bootstrap Q-Swarm protocol on swarm-core (QEnergyUpdater, fidelity, contract tests) | Planned | 0 / 2 |
 
 ### [sim-containers](https://github.com/swarm-routing/sim-containers)
@@ -1186,7 +1186,7 @@ Every epic of every public repository, open first. A status is derived from the 
 | [#227](https://github.com/swarm-routing/sim-tools/issues/227) per-protocol resource metrics: state footprint, energy, overhead and simulator cost, without disturbing results | In progress | 1 / 10 |
 | [#277](https://github.com/swarm-routing/sim-tools/issues/277) Agnostic orchestration split (sim-tools) & Scenario IR / probes.v1.jsonl adapter alignment | In progress | 1 / 1 |
 | [#375](https://github.com/swarm-routing/sim-tools/issues/375) sim-tools layout and packages: every file classified by simulator and kind, one package per shipped group | In progress | 3 / 8 |
-| [#15](https://github.com/swarm-routing/sim-tools/issues/15) Comparators: swarm, learned and secure protocols under identical conditions | Planned | 0 / 13 |
+| [#15](https://github.com/swarm-routing/sim-tools/issues/15) Comparators: swarm, learned and secure protocols under identical conditions | Planned | 0 / 14 |
 | [#34](https://github.com/swarm-routing/sim-tools/issues/34) promote AntHocNet's vendored comparator modules into ns3/arms/: aomdv, gpsr, qrouting, oracle | Planned | 0 / 2 |
 | [#43](https://github.com/swarm-routing/sim-tools/issues/43) Network substrates: the ns-3 pieces new network types need, for every arm | Planned | 0 / 11 |
 | [#279](https://github.com/swarm-routing/sim-tools/issues/279) Standardized Input & Output Contracts (Scenario IR & Probe Stream) | Planned | no sub-issues yet |
@@ -1244,7 +1244,7 @@ No open epic: the work here is tracked as single issues.
 |------|--------|-------------------|
 | [#3](https://github.com/swarm-routing/swarm-routing.github.io/issues/3) Colony Arena: the one org site, built from the protocol repos | In progress | 6 / 7 |
 | [#27](https://github.com/swarm-routing/swarm-routing.github.io/issues/27) Colony Arena polish: navigation, SEO, usability, search | In progress | 2 / 10 |
-| [#92](https://github.com/swarm-routing/swarm-routing.github.io/issues/92) Colony Arena for researchers: a game that is good to play and leads to evidence | In progress | 2 / 19 |
+| [#92](https://github.com/swarm-routing/swarm-routing.github.io/issues/92) Colony Arena for researchers: a game that is good to play and leads to evidence | In progress | 3 / 19 |
 | [#120](https://github.com/swarm-routing/swarm-routing.github.io/issues/120) release sync: every org release reaches the site, by a bot PR when it is mechanical and by a ticket an agent works with a skill when it is not | In progress | 4 / 5 |
 | [#165](https://github.com/swarm-routing/swarm-routing.github.io/issues/165) developer experience: a newcomer can build, test and contribute from the docs alone | In progress | 1 / 2 |
 | [#21](https://github.com/swarm-routing/swarm-routing.github.io/issues/21) Campaign mode: one chapter per network type, with a game UI | Planned | 0 / 2 |

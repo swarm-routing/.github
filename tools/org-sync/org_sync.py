@@ -2362,6 +2362,27 @@ def render(cfg, repo_dir, item, v=None):
     return want
 
 
+def pinned_json_template(repo_dir, name):
+    """templates/<name> (JSON) as the commit .github/org-sync.lock pins had it,
+    or None: no lock, a commit PIN_ORG cannot show, or not an object."""
+    sha = read_lock(repo_dir)
+    if not sha:
+        return None
+    git = ["git", "-C", PIN_ORG]
+    if subprocess.run(
+        [*git, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True
+    ).returncode:
+        subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", sha], capture_output=True)
+    r = subprocess.run([*git, "show", f"{sha}:templates/{name}"], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    try:
+        doc = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
     unchanged, adopt, conflict, missing."""
@@ -2400,7 +2421,24 @@ def evaluate(cfg, repo_dir, item):
         new = json.loads(json.dumps(doc))
         tmpl = json.loads(want)
         for top, sub in tmpl.items():
-            new.setdefault(top, {}).update(sub)
+            have = new.setdefault(top, {})
+            have.update(sub)
+            # permission rule lists are a union, the org's first, then the
+            # repository's own (stable, deduplicated): a shallow update would
+            # replace the repository's list with the template's (#1174). A rule
+            # the previously applied template (the one .github/org-sync.lock
+            # pins) carried is the org's, not the repository's: it is dropped
+            # here, so a rule the new template retired or narrowed goes with it.
+            if top == "permissions":
+                prev = pinned_json_template(repo_dir, src)
+                gone = (prev or {}).get(top, {})
+                for rule in ("allow", "deny"):
+                    if rule in sub:
+                        mine = doc.get(top, {}).get(rule, [])
+                        mine = mine if isinstance(mine, list) else []
+                        old_org = gone.get(rule, []) if isinstance(gone, dict) else []
+                        mine = [r for r in mine if r not in old_org]
+                        have[rule] = list(dict.fromkeys([*sub[rule], *mine]))
         # A plugin the org's own marketplace no longer ships is dropped (a
         # rename, e.g. org-repo -> swarm-routing); other marketplaces' plugins
         # and the repo's own keys are left alone.

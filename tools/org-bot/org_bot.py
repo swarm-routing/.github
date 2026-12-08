@@ -45,7 +45,10 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             With vcpkg.json (#489, vcpkg mode) the same PR also moves the
             swarm-core override and the swarm-routing/vcpkg-registry
             baseline, once the registry's main holds the new release (until
-            its port PR merges the task proposes nothing).
+            its port PR merges the task proposes nothing). A release the
+            task leaves out (no swarm-adapter-ns3 release ships it yet,
+            #930, or the registry lacks its port) is logged with the reason,
+            never as "up to date" (#1120).
             ORG_BOT_SWARM_CORE overrides swarm-core's URL,
             ORG_BOT_VCPKG_REGISTRY the registry's.
   release-lock  tools/checks/release_lock.py bump --write, in each repository
@@ -124,16 +127,16 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
   runs those and org-sync (the hourly schedule, so a deferred refresh lands, #505); `all`
   runs epics, org-sync, zenodo, swarm-core-pin, release-lock, bestpractices, ns3-bugs and hosts.
 
-  org-sync and swarm-core-pin never leave two PRs that each fail the other's
-  required check (#429: on 2026-11-14 every protocol repository held a pin
-  bump red on `check / org-sync` and a template refresh red on `swarm-core /
-  pin`). When either task changes a repository, the other generator runs on
-  the same clone too; if it also changes something, both changes go in one PR
-  on org-bot/swarm-core-pin (the pin task's fixed branch, updated in place),
-  and the bot's open org-sync PR there is closed as superseded. A repository
-  where only one of them changes anything gets that task's PR as before.
-  release-lock carries the org-sync change the same way (its PR is never red on
-  `check / org-sync`), but leaves the org-sync PR open: no check fails because
+  org-sync and swarm-core-pin each keep their own PR (#1119): the pin PR
+  carries only what check-swarm-core-pin.py --bump writes, the template
+  refresh comes through org-sync's PR. Neither blocks the other: `check /
+  org-sync` judges a repository at the commit its .github/org-sync.lock pins,
+  and `swarm-core / pin` only warns of a stale pin on a PR (#586). (They were
+  carried in one PR from #429 until then; swarm-routing/POSANT#77 took a whole template
+  refresh and three seeded doc stubs that way.) A pin PR whose branch carries
+  more files than the run's change is rebuilt to the pin files alone.
+  release-lock carries the org-sync change (its PR is never red on `check /
+  org-sync`), but leaves the org-sync PR open: no check fails because
   a lock is behind, so the lock PR blocks nothing, and a lock bump red in the
   consumer's CI must never hold the template refresh back. Whichever lands
   first, the other's copy of those files is then no change.
@@ -246,8 +249,6 @@ RELEASES = os.environ.get("ORG_BOT_RELEASES", "https://github.com")
 SWARM_CORE_LOCK = "swarm-core.lock"
 # tasks whose PR lives on one branch, updated in place when the change moves on
 FIXED_BRANCH = {"swarm-core-pin", "release-lock"}
-# tasks whose PRs would each fail the other's required check: carried in one PR (#429)
-PAIRED = {"org-sync": "swarm-core-pin", "swarm-core-pin": "org-sync"}
 # a task that carries its partner's change too, leaving the partner's PR open (#478)
 CARRY = {"release-lock": "org-sync"}
 FANOUT = {"epics", "org-sync", "bestpractices"}  # throttled in batches (#505)
@@ -917,16 +918,52 @@ def branch_only(clone, branch, env):
     return theirs <= ours
 
 
-def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), throttle=None):
+def branch_extra(clone, branch, env):
+    """The files the bot's one commit on `branch` changes beyond this run's change
+    (#1119: a pin PR that carried a template refresh); the branch is rebuilt then.
+    Its own commit, not a diff against today's main, so main moving rebuilds nothing.
+    None when the branch cannot be read: rebuilt too, never kept unseen."""
+    if sh(
+        ["git", "-C", clone, "fetch", "-q", "--depth", "2", "origin", branch], env=env, check=False
+    ).returncode:
+        return None
+    r = sh(
+        ["git", "-C", clone, "diff", "--name-only", "FETCH_HEAD~1", "FETCH_HEAD"],
+        env=env,
+        check=False,
+    )
+    if r.returncode:
+        return None
+    ours = set(sh(["git", "-C", clone, "diff", "--name-only"]).stdout.split())
+    ours |= set(
+        sh(["git", "-C", clone, "ls-files", "--others", "--exclude-standard"]).stdout.split()
+    )
+    return set(r.stdout.split()) - ours
+
+
+def held(notes):
+    """Why check-swarm-core-pin.py --bump left a newer swarm-core out, or "": a hold
+    (#930: no swarm-adapter-ns3 release ships it yet) or a wait for the registry's
+    port (#489). Logged in place of "up to date", which hid HOPNET's hold (#1120)."""
+    why = [
+        ln.split(": ", 1)[1]
+        for n in notes
+        if n
+        for ln in n.splitlines()
+        if ln.startswith("swarm-core pin") and (": held, " in ln or "waiting for its port PR" in ln)
+    ]
+    return "; ".join(why)
+
+
+def propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle=None):
     """One PR for the change in `clone`, unless the same change is already open.
-    `also`: other tasks whose open bot PRs this one carries, closed as superseded (#429).
     `throttle`: a new fan-out PR waits for its batch, or is deferred (#505)."""
     diff = sh(["git", "-C", clone, "diff"]).stdout
     status = sh(["git", "-C", clone, "status", "--porcelain"]).stdout
     if not status.strip():
         if task == "release-lock":
             return close_stale(gh, repo, task, notes, dry_run)
-        print(f"{repo} {task}: up to date")
+        print(f"{repo} {task}: {held(notes) or 'up to date'}")
         return None
     stat = sh(["git", "-C", clone, "diff", "--stat"]).stdout.strip().splitlines()
     branch = branch_for(task, diff + status)
@@ -944,12 +981,6 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), thrott
         and p["head"].get("repo", {}).get("full_name", full) == full
     ]
     same = [p for p in mine if p["head"]["ref"] == branch]
-    carried = [
-        p
-        for p in open_prs
-        if any(p["head"]["ref"].startswith(f"org-bot/{t}") for t in also)
-        and p["head"].get("repo", {}).get("full_name", full) == full
-    ]
     target = pin_target(notes) if task in FIXED_BRANCH else None
     if target and not same and task == "swarm-core-pin":
         # someone already opened a bump to this commit by hand: no duplicate (#208)
@@ -975,12 +1006,11 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), thrott
                 task == "release-lock"
                 and (not branch_only(clone, branch, env) or stale_red(gh, full, base, same[0]))
             )
+            # a pin PR that took more than the pin files (a template refresh, #1119)
+            and not (task == "swarm-core-pin" and branch_extra(clone, branch, env) != set())
         ):
-            supersede(gh, full, carried, same[0]["number"])
             note = queue(gh, full, base, same[0])
-            print(
-                f"{repo} {task}: already proposed in #{same[0]['number']}{closed_note(carried)}; {note}"
-            )
+            print(f"{repo} {task}: already proposed in #{same[0]['number']}; {note}")
             return {"number": same[0]["number"], "branch": branch, "queue": note}
         number = same[0]["number"]
         sh(["git", "-C", clone, "checkout", "-q", "-b", branch], env=env)
@@ -993,9 +1023,8 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), thrott
             f"repos/{full}/pulls/{number}",
             {"title": TASKS[task]["title"], "body": pr_body(task, notes, run_url)},
         )
-        supersede(gh, full, carried, number)
         note = queue(gh, full, base, same[0])
-        print(f"{repo} {task}: updated #{number} on {branch}{closed_note(carried)}; {note}")
+        print(f"{repo} {task}: updated #{number} on {branch}; {note}")
         return {"number": number, "branch": branch, "queue": note, "updated": True}
     if same:
         note = queue(gh, full, base, same[0])
@@ -1025,8 +1054,8 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, also=(), thrott
     )
     if throttle is not None and task in FANOUT:
         throttle.done()
-    supersede(gh, full, mine + carried, pr["number"])
-    closed = closed_note(mine + carried)
+    supersede(gh, full, mine, pr["number"])
+    closed = closed_note(mine)
     note = queue(gh, full, base, {**pr, "head": {"ref": branch}})
     print(f"{repo} {task}: opened #{pr['number']} from {branch}{closed}; {note}")
     return {"number": pr["number"], "branch": branch, "queue": note}
@@ -1236,12 +1265,12 @@ def snapshot(clone):
     )
 
 
-def pair(task, repo, clone, data, notes):
-    """#429: after `task` changed the clone, run its partner on the same clone. Returns
-    (task to propose under, notes, tasks whose open PRs this one carries)."""
-    partner = PAIRED.get(task) or CARRY.get(task)
+def carry(task, repo, clone, data, notes):
+    """#478: after `task` changed the clone, run the partner it carries on the same
+    clone. Returns the notes."""
+    partner = CARRY.get(task)
     if not partner or not snapshot(clone).strip():
-        return task, notes, ()
+        return notes
     before = snapshot(clone)
     # the tree as the task left it, so a partner that fails half-way is undone
     # exactly, the task's own change kept
@@ -1255,23 +1284,15 @@ def pair(task, repo, clone, data, notes):
         sh(["git", "-C", clone, "checkout-index", "-a", "-f"])
         sh(["git", "-C", clone, "clean", "-qfd"])
         sh(["git", "-C", clone, "reset", "-q"])
-        return task, notes + [f"{partner} not carried: {e}"], ()
+        return notes + [f"{partner} not carried: {e}"]
     if extra is None or snapshot(clone) == before:
-        return task, notes, ()
-    if task in CARRY:
-        head = (
-            f"This PR also carries the {partner} change, so `check / org-sync` does not hold "
-            f"it; the {partner} PR stays open, and whichever lands first leaves the other's "
-            "copy of those files no change (#478):"
-        )
-        return task, notes + [head] + extra, ()
+        return notes
     head = (
-        f"This PR also carries the {partner} change (#429), so neither required check "
-        "(`check / org-sync`, `swarm-core / pin`) holds it:"
+        f"This PR also carries the {partner} change, so `check / org-sync` does not hold "
+        f"it; the {partner} PR stays open, and whichever lands first leaves the other's "
+        "copy of those files no change (#478):"
     )
-    notes = notes + [head] + extra
-    # one PR on the pin task's fixed branch, updated in place; the open org-sync PR closes
-    return "swarm-core-pin", notes, ("org-sync",)
+    return notes + [head] + extra
 
 
 def run(args, gh=None, clone_url=None):
@@ -1390,8 +1411,8 @@ def run(args, gh=None, clone_url=None):
                     notes = generate(task, repo, clone, data, [])
                 if notes is None:
                     continue
-                as_task, notes, also = pair(task, repo, clone, data, notes)
-                pr = propose(gh, repo, as_task, clone, notes, env, dry_run, run_url, also, throttle)
+                notes = carry(task, repo, clone, data, notes)
+                pr = propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle)
                 results.append((repo, task, pr))
                 if task == "release-aftercare" and released.get(repo):
                     results.append(
@@ -2262,15 +2283,15 @@ def self_test():
         "already proposed by hand in #7" in out
         and not [c for c in gh.calls if c[0] in ("POST", "PATCH")],
     )
-    # #429: the 2026-11-14 deadlock. A stale pin and drifted templates in one repository,
-    # with the bot's two open PRs (the pin bump red on `check / org-sync`, the refresh red
-    # on `swarm-core / pin`): either task now carries both changes in one PR on
-    # org-bot/swarm-core-pin and closes the org-sync PR; one change alone keeps its own PR
+    # #1119: each task keeps its own PR. A stale pin and drifted templates in one
+    # repository (POSANT on 2026-12-01, its org-sync PR waiting for a hand merge): the pin
+    # PR holds the pin files only and the org-sync PR stays open; a pin PR that carried a
+    # template refresh (#429's pairing) is rebuilt to the pin files; org-sync's run opens
+    # its own PR and leaves the pin PR alone
     pinned_repo("theta", old)
-    pinned_repo("iota", newer)
     tdata = os.path.join(work, "tdata.json")
     with open(tdata, "w") as fh:
-        json.dump({"org": ORG, "repos": [{"name": n, "epics": []} for n in ("theta", "iota")]}, fh)
+        json.dump({"org": ORG, "repos": [{"name": "theta", "epics": []}]}, fh)
 
     def drift_generate(task, repo, clone, data_, out):
         if task != "org-sync":
@@ -2280,26 +2301,18 @@ def self_test():
         return ["org-sync generated"]
 
     git_dir = os.path.join(remotes, ORG, "theta.git")
-    pin_pr = {
-        "number": 50,
-        "node_id": "PR_50",
-        "head": {"ref": "org-bot/swarm-core-pin", "repo": {"full_name": f"{ORG}/theta"}},
-        "body": f"pin-target: {newer}",
-    }
+    pin_files = [".github/workflows/licence.yml", "Makefile", "core/CMakeLists.txt"]
     sync_pr = {
         "number": 51,
         "node_id": "PR_51",
         "head": {"ref": "org-bot/org-sync-0badf00d", "repo": {"full_name": f"{ORG}/theta"}},
         "body": "",
     }
-    sh(
-        ["git", "--git-dir", git_dir, "update-ref", "refs/heads/org-bot/swarm-core-pin", "main"],
-        env=env,
-    )
-    for task in ("org-sync", "swarm-core-pin"):
+
+    def theta_run(task, prs):
         globals()["generate"] = drift_generate
         try:
-            gh = FakeGitHub(open_prs=[pin_pr, sync_pr])
+            gh = FakeGitHub(open_prs=prs)
             res, out = go(gh, task=task, repos="theta", data=tdata)
         finally:
             globals()["generate"] = real_generate
@@ -2307,77 +2320,60 @@ def self_test():
             ["git", "--git-dir", git_dir, "diff", "--name-only", "main", "org-bot/swarm-core-pin"],
             check=False,
         ).stdout.split()
-        closed = [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/51")]
-        body = [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/50")]
-        check(
-            f"#429 deadlock, {task} run: one PR carries the pin bump and the templates",
-            res
-            and res[0][2]["branch"] == "org-bot/swarm-core-pin"
-            and res[0][2]["number"] == 50
-            and sorted(files)
-            == [".github/workflows/licence.yml", "Makefile", "SYNCED.md", "core/CMakeLists.txt"]
-            and closed
-            and closed[0][2] == {"state": "closed"}
-            and not [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")],
-        )
-        check(
-            f"#429 deadlock, {task} run: the PR body says it carries both",
-            task == "swarm-core-pin"
-            and not body  # the org-sync run already pushed it
-            or (
-                body
-                and "(#429)" in body[0][2]["body"]
-                and f"pin-target: {newer}" in body[0][2]["body"]
-            ),
-        )
+        return gh, res, out, sorted(files)
 
-    def half_generate(task, repo, clone, data_, out):
-        if task == "org-sync":  # the task itself: a new file and an edit
-            with open(os.path.join(clone, "SYNCED.md"), "w") as fh:
-                fh.write("templates\n")
-            with open(os.path.join(clone, "Makefile"), "a") as fh:
-                fh.write("# synced\n")
-            return ["org-sync generated"]
-        with open(os.path.join(clone, "HALF.md"), "w") as fh:  # the partner fails half-way
-            fh.write("partial\n")
-        with open(os.path.join(clone, "core", "CMakeLists.txt"), "a") as fh:
-            fh.write("# partial\n")
-        raise Failure("check-swarm-core-pin.py --bump: refused")
-
-    globals()["generate"] = half_generate
-    try:
-        gh = FakeGitHub()
-        res, out = go(gh, task="org-sync", repos="iota", data=tdata)
-    finally:
-        globals()["generate"] = real_generate
-    ibranch = res[0][2]["branch"] if res else ""
-    ifiles = sh(
-        [
-            "git",
-            "--git-dir",
-            os.path.join(remotes, ORG, "iota.git"),
-            "diff",
-            "--name-only",
-            "main",
-            ibranch,
-        ],
-        check=False,
-    ).stdout.split()
+    gh, res, out, files = theta_run("swarm-core-pin", [sync_pr])
+    pin_post = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
     check(
-        "#429: a partner that fails half-way is undone, the task's own change kept",
-        ibranch.startswith("org-bot/org-sync-") and sorted(ifiles) == ["Makefile", "SYNCED.md"],
+        "#1119: a stale pin and drifted templates: the pin PR holds the pin files only",
+        res
+        and res[0][2]["branch"] == "org-bot/swarm-core-pin"
+        and files == pin_files
+        and pin_post
+        and "org-sync" not in pin_post[0][2]["body"]
+        and not [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/51")],
     )
-    globals()["generate"] = drift_generate
-    try:
-        gh = FakeGitHub()
-        res, out = go(gh, task="org-sync", repos="iota", data=tdata)
-    finally:
-        globals()["generate"] = real_generate
+    # the branch as #429's pairing left it: the bump and the template refresh in one commit
+    tmp = os.path.join(work, "theta-wt")
+    sh(["git", "clone", "-q", "-b", "org-bot/swarm-core-pin", git_dir, tmp], env=env)
+    with open(os.path.join(tmp, "SYNCED.md"), "w") as fh:
+        fh.write("templates\n")
+    sh(["git", "-C", tmp, "add", "SYNCED.md"], env=env)
+    sh(["git", "-C", tmp, "commit", "-q", "--amend", "--no-edit"], env=env)
+    sh(["git", "-C", tmp, "push", "-q", "-f", "origin", "org-bot/swarm-core-pin"], env=env)
+    pin_pr = {
+        "number": 50,
+        "node_id": "PR_50",
+        "head": {"ref": "org-bot/swarm-core-pin", "repo": {"full_name": f"{ORG}/theta"}},
+        "body": f"pin-target: {newer}",
+    }
+    gh, res, out, files = theta_run("swarm-core-pin", [pin_pr, sync_pr])
+    body = [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/50")]
     check(
-        "#429: a current pin leaves the template refresh its own PR",
+        "#1119: a pin PR that carried a template refresh is rebuilt to the pin files",
+        res
+        and res[0][2]["number"] == 50
+        and res[0][2].get("updated")
+        and files == pin_files
+        and body
+        and "(#429)" not in body[0][2]["body"]
+        and not [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/51")],
+    )
+    gh, res, out, files = theta_run("swarm-core-pin", [pin_pr, sync_pr])
+    check(
+        "#1119: the pin-only PR is then left alone",
+        "theta swarm-core-pin: already proposed in #50" in out
+        and not [c for c in gh.calls if c[0] in ("POST", "PATCH")],
+    )
+    gh, res, out, files = theta_run("org-sync", [pin_pr, sync_pr])
+    sync_post = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
+    check(
+        "#1119: org-sync's run opens its own PR and leaves the pin PR alone",
         res
         and res[0][2]["branch"].startswith("org-bot/org-sync-")
-        and not [c for c in gh.calls if c[0] == "PATCH"],
+        and files == pin_files
+        and sync_post
+        and not [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/50")],
     )
     # swarm-core-pin on a release lock (swarm-routing/swarm-adapter-ns3#134): a lock behind
     # the newest release gets the PR, a current one none, and none between releases
@@ -2485,6 +2481,36 @@ def self_test():
         "zeta swarm-core-pin: up to date" in out
         and not [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")],
     )
+    # #1120: a newer swarm-core that no swarm-adapter-ns3 release ships yet is held
+    # (#930; check-swarm-core-pin.py's own self-test covers the hold): org-bot logs the
+    # hold, never "up to date", and opens no PR
+    hold = (
+        "swarm-core pin (lock): held, swarm-core v2.2.1 is released but no "
+        "swarm-routing/swarm-adapter-ns3 release ships it yet; swarm-core.lock stays on "
+        "v2.2.0, so core/ and ns3/ build on one swarm-core release"
+    )
+
+    def held_generate(task, repo, clone, data_, out):
+        return (
+            out + [hold]
+            if task == "swarm-core-pin"
+            else real_generate(task, repo, clone, data_, out)
+        )
+
+    globals()["generate"] = held_generate
+    try:
+        gh = FakeGitHub()
+        res, out = go(gh, task="swarm-core-pin", data=ldata)
+    finally:
+        globals()["generate"] = real_generate
+    check(
+        "#1120: a held swarm-core release is logged as held, not up to date, and opens no PR",
+        "zeta swarm-core-pin: held, swarm-core v2.2.1 is released but no "
+        "swarm-routing/swarm-adapter-ns3 release ships it yet"
+        in out
+        and "up to date" not in out
+        and not [c for c in gh.calls if c[0] == "POST"],
+    )
     _, v4 = release_lock.make_release(
         rel, sc_repo, "v0.4.0", {"swarm-core-0.4.0.tar.gz": b"4"}, env
     )
@@ -2526,9 +2552,11 @@ def self_test():
     gh = FakeGitHub()
     res, out = go(gh, task="swarm-core-pin", data=vdata)
     check(
-        "swarm-core-pin, vcpkg: a release the registry lacks yet gets no PR",
-        "zeta-vcpkg swarm-core-pin: up to date" in out
-        and "zeta-root swarm-core-pin: up to date" in out
+        "swarm-core-pin, vcpkg: a release the registry lacks yet gets no PR, the wait logged",
+        "zeta-vcpkg swarm-core-pin: swarm-core v0.4.0 is released, the registry's main" in out
+        and "zeta-root swarm-core-pin: swarm-core v0.4.0 is released, the registry's main" in out
+        and "waiting for its port PR, nothing bumped" in out
+        and "up to date" not in out
         and not [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")],
     )
     v4_base = vreg_port("0.4.0")
@@ -3050,6 +3078,31 @@ def self_test():
         and not [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/5")]
         and "also carries the org-sync change" in post[0][2]["body"],
     )
+
+    def half_generate(task, repo, clone, data_, out, skip=None):
+        if task != "org-sync":
+            return real_generate(task, repo, clone, data_, out, skip=skip)
+        with open(os.path.join(clone, "HALF.md"), "w") as fh:  # the partner fails half-way
+            fh.write("partial\n")
+        with open(os.path.join(clone, "ns3-tools.lock"), "a") as fh:
+            fh.write("# partial\n")
+        raise Failure("org_sync.py apply: refused")
+
+    globals()["generate"] = half_generate
+    try:
+        gh = FakeGitHub()
+        res, out = go(gh, task="release-lock", data=xdata)
+    finally:
+        globals()["generate"] = real_generate
+    post = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
+    check(
+        "release-lock: a carried partner that fails half-way is undone, the bump kept",
+        len(post) == 1
+        and shown("xi", "HALF.md") == ""
+        and "NS3_TOOLS_TAG=v0.2.0" in shown("xi", "ns3-tools.lock")
+        and "# partial" not in shown("xi", "ns3-tools.lock")
+        and "org-sync not carried" in post[0][2]["body"],
+    )
     nt_more("three")  # the wheel renamed: a person bumps it, with the code that names it
     release_lock.make_release(
         rel, nt_repo, "v0.3.0", {"routing-bench-0.3.0.tar.gz": b"rb3", "nt2-0.3.0.whl": b"w3"}, env
@@ -3152,7 +3205,7 @@ def self_test():
             fh.write("drift\n")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            got = propose(gh, "alpha", "org-sync", tclone, [], env, False, "", (), th)
+            got = propose(gh, "alpha", "org-sync", tclone, [], env, False, "", th)
         check(
             "propose: deferred, nothing written",
             got.get("deferred")
