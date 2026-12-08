@@ -351,11 +351,16 @@ jobs:
           # checkout, which must pass (the Python twin it was compared with is gone, #578)
           [ "$(docker run --rm "$img" check-headers --self-test)" = "self-test: PASS" ] \
             || { echo "::error::check-headers --self-test"; exit 1; }
-          # ns3-ci-selftest.yml's fixture is an ns-3 module: GPL-2.0-only (LICENSING.md), as ci.yml lists it
+          # the ns-3 fixture modules of ns3-ci-selftest.yml and ns3-image-selftest.yml
+          # are GPL-2.0-only (LICENSING.md), the list tools/checks/check-headers-repo.sh
+          # gives ci.yml (the sibling module's, from #1128, was missing here)
           fx=tools/checks/fixtures/ns3-ci/protocol-hello
+          sx=tools/checks/fixtures/ns3-image/sibling/ns3
           docker run --rm -v "$GITHUB_WORKSPACE:/github/workspace" -w /github/workspace "$img" check-headers --dual '' \
             --gpl-only "$fx/model/protocol-hello.h" --gpl-only "$fx/model/protocol-hello.cc" \
-            --gpl-only "$fx/test/protocol-hello-test-suite.cc" . \
+            --gpl-only "$fx/test/protocol-hello-test-suite.cc" \
+            --gpl-only "$sx/model/sibling-hello.h" --gpl-only "$sx/model/sibling-hello.cc" \
+            --gpl-only "$sx/test/sibling-hello-test-suite.cc" . \
             || { echo "::error::check-headers on this checkout"; exit 1; }
           # nonroot, and no shell to fall back to
           user=$(docker image inspect -f '{{.Config.User}}' "$img")
