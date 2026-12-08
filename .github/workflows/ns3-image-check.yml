@@ -1,0 +1,319 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: ns3-image check
+
+# The image check of an ns3-image.lock bump (#1208, epic #1205; maintainer
+# decision 2026-12-08, #1197): before the org's one campaign image moves,
+# every protocol's change-test smoke plan runs paired on the locked image and
+# on the candidate, 20 seeds per cell as the plan has them, and the bump
+# proceeds only when no gated metric moved.
+# - `bump`: a pull request that changes IMAGE_OPTIMIZED_DIGEST in
+#   ns3-image.lock is a bump; on any other pull request, and on a merge group
+#   (its PR ran the check), the jobs below are skipped and the check passes.
+#   A fork's PR never dispatches (no secrets there).
+# - `repos`: the public, unarchived org repositories with
+#   .github/workflows/benchmark-cell.yml and tools/bench/campaigns/smoke.yaml
+#   and no ns3-tools.lock (AntHocNet moves its image by release).
+# - `smoke`, one job per repository: `ns3-image-check derive` turns its
+#   smoke.yaml into an image-control plan (arms old and new, one commit, its
+#   main; `isolates: image`, or `ns3` when the ns-3 release moves too).
+#   Before anything is dispatched, `ns3-campaign plan`'s estimate (the `limit`
+#   lines, cost.py's fit over the repository's committed cells) is summed and
+#   refused over BUDGET_MINUTES or when any job's cost is unknown
+#   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at the lock's
+#   ROUTING_BENCH_BUILD_COMMIT, dispatches the cells in that repository
+#   with the org bot's token, waits, collects and prints `verdicts`, and
+#   `ns3-image-check judge` reads them: a dPDR or d_NRL 95 % interval that
+#   excludes zero on the new image is a move.
+# - `verdict`: one comment on the PR with every verdict line; a move opens an
+#   `NS3-NNN` RCAPA ticket in swarm-routing/sim-tools (`rcapa.py open`, one
+#   per candidate digest) and fails the check, which blocks the bump. The fix
+#   goes into sim-tools ns3/patches/ and a patched base image from
+#   swarm-routing/sim-containers, re-checked by its own bump PR.
+# The check is `ns3-image check / verdict`; making it required is the
+# maintainer's (this repository's [settings]).
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ns3-image-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); an image from
+  # before cmd/ns3-image-check lacks it, and the check then passes with a notice
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8
+  # the runner-minutes one repository's image check may spend (#1208)
+  BUDGET_MINUTES: '120'
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      bump: ${{ steps.bump.outputs.bump }}
+      old: ${{ steps.bump.outputs.old }}
+      new: ${{ steps.bump.outputs.new }}
+      isolates: ${{ steps.bump.outputs.isolates }}
+      harness: ${{ steps.bump.outputs.harness }}
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pull-ci-tools
+        timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
+        with:
+          image: ${{ env.IMG }}
+      - name: Is this a bump of the campaign image?
+        id: bump
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ] || [ "$SAME_REPO" != true ]; then
+            echo "not a pull request from this repository: nothing to check"
+            echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! docker run --rm "$IMG" list | grep -qx ns3-image-check; then
+            echo "::notice::the pinned ci-tools image has no ns3-image-check yet; the check passes until org-bot's ci-tools-digest moves the pin"
+            echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git fetch -q --depth 1 origin "$BASE"
+          git show "$BASE:ns3-image.lock" > "$RUNNER_TEMP/base.lock" 2> /dev/null || : > "$RUNNER_TEMP/base.lock"
+          cp ns3-image.lock "$RUNNER_TEMP/head.lock" 2> /dev/null || { echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP:/locks:ro" "$IMG" \
+            ns3-image-check bump /locks/base.lock /locks/head.lock | tee -a "$GITHUB_OUTPUT"
+          echo "harness=$(sed -n 's/^ROUTING_BENCH_BUILD_COMMIT=//p' ns3-image.lock)" >> "$GITHUB_OUTPUT"
+
+  repos:
+    needs: bump
+    if: needs.bump.outputs.bump == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      repos: ${{ steps.list.outputs.repos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - name: Bot token
+        id: bot
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+      - name: The repositories whose smoke runs on the shared image
+        id: list
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          set -euo pipefail
+          has() { gh api "repos/swarm-routing/$1/contents/$2" --silent 2> /dev/null; }
+          repos=()
+          for page in 1 2 3; do
+            names=$(gh api "orgs/swarm-routing/repos?type=public&per_page=100&page=$page" \
+              --jq '.[] | select(.archived | not) | .name')
+            [ -n "$names" ] || break
+            for r in $names; do
+              if has "$r" .github/workflows/benchmark-cell.yml && has "$r" tools/bench/campaigns/smoke.yaml \
+                 && ! has "$r" ns3-tools.lock; then
+                repos+=("$r")
+              fi
+            done
+          done
+          [ "${#repos[@]}" -gt 0 ] || { echo "::error::no repository with a smoke plan on the shared image"; exit 1; }
+          json=$(printf '%s\n' "${repos[@]}" | sort | jq -Rsc 'split("\n") | map(select(. != ""))')
+          echo "repos=$json" | tee -a "$GITHUB_OUTPUT"
+
+  smoke:
+    needs: [bump, repos]
+    runs-on: ubuntu-24.04
+    # the cells run in each repository; this job dispatches, waits and reads them:
+    # under the 360-minute job limit, for a smoke of a few cells within BUDGET_MINUTES
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: ${{ fromJSON(needs.repos.outputs.repos) }}
+    env:
+      REPO: swarm-routing/${{ matrix.repo }}
+      OLD: ${{ needs.bump.outputs.old }}
+      NEW: ${{ needs.bump.outputs.new }}
+      ISOLATES: ${{ needs.bump.outputs.isolates }}
+      HARNESS: ${{ needs.bump.outputs.harness }}
+      OUT: ${{ github.workspace }}/out
+      NS3_CAMPAIGN_DISPATCHER: rest
+      XDG_CACHE_HOME: ${{ github.workspace }}/cache
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pull-ci-tools
+        timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
+        with:
+          image: ${{ env.IMG }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        timeout-minutes: 3
+        with:
+          python-version: '3.12'
+      - name: sim-tools at the lock's harness commit
+        timeout-minutes: 5  # one pip install from git, no dependencies
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            pip install -q "swarm-sim-tools @ git+https://github.com/swarm-routing/sim-tools@$HARNESS#subdirectory=python" && break
+            [ "$i" = 3 ] && exit 1; sleep $((i * 15))
+          done
+          ns3-campaign --help > /dev/null
+      - name: The protocol at its main, and the image-control plan
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          git clone -q --depth 1 "https://github.com/$REPO" "$RUNNER_TEMP/proto"
+          sha=$(git -C "$RUNNER_TEMP/proto" rev-parse HEAD)
+          cp "$RUNNER_TEMP/proto/tools/bench/campaigns/smoke.yaml" "$OUT/smoke.yaml"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out" "$IMG" ns3-image-check derive /out/smoke.yaml \
+            --source-sha "$sha" --old "$OLD" --new "$NEW" --isolates "$ISOLATES" --out /out/plan.json
+          # the cost store: the repository's committed cells (cost.py's fit)
+          if [ -d "$RUNNER_TEMP/proto/results/cells" ]; then
+            python3 -m ns3_tool.cost seed "$RUNNER_TEMP/proto/results/cells" --append
+          fi
+      - name: The budget guard (ns3-campaign plan's estimate), before any dispatch
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          ns3-campaign plan "$OUT/plan.json" > "$OUT/plan.txt" 2>&1
+          cat "$OUT/plan.txt"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
+            ns3-image-check budget --minutes "$BUDGET_MINUTES" /out/plan.txt | tee "$OUT/budget.txt"
+      - name: Bot token
+        id: bot
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+      - name: Dispatch the cells, wait, collect and read the verdicts
+        timeout-minutes: 330
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          set -euo pipefail
+          cd "$OUT"
+          ns3-campaign dispatch plan.json --wait
+          ns3-campaign collect plan.json --out cells
+          ns3-campaign verdicts plan.json --dir cells > verdicts.txt
+          cat verdicts.txt
+      - name: Judge
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
+            ns3-image-check judge --repo "$REPO" /out/verdicts.txt | tee "$OUT/judge.txt"
+      - name: Keep what the check read
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ns3-image-check-${{ matrix.repo }}
+          path: |
+            out/plan.json
+            out/plan.txt
+            out/budget.txt
+            out/verdicts.txt
+            out/judge.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verdict:
+    needs: [bump, smoke]
+    if: always() && needs.bump.outputs.bump == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      OLD: ${{ needs.bump.outputs.old }}
+      NEW: ${{ needs.bump.outputs.new }}
+      PR: ${{ github.event.pull_request.number }}
+      SMOKE: ${{ needs.smoke.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ns3-image-check-*
+          path: results
+      - name: Bot token
+        id: bot
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+      - name: The verdict on the PR; a move opens its RCAPA in sim-tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          set -euo pipefail
+          old7=${OLD##*sha256:}; old7=${old7:0:7}; new7=${NEW##*sha256:}; new7=${new7:0:7}
+          lines=$(cat results/*/judge.txt 2> /dev/null || true)
+          refused=$(cat results/*/budget.txt 2> /dev/null | grep '::error::' || true)
+          moved=$(printf '%s\n' "$lines" | grep -E '^MOVED ' || true)
+          {
+            echo "<!-- ns3-image-check -->"
+            echo "## ns3-image check: \`$old7\` -> \`$new7\`"
+            echo
+            echo "Each protocol's smoke plan, paired on the locked image (\`old\`) and the candidate (\`new\`); a dPDR or d_NRL 95 % interval that excludes zero is a move (#1208). Run: $RUN_URL"
+            echo
+            echo '```'
+            printf '%s\n' "${lines:-(no verdict line)}"
+            [ -z "$refused" ] || printf '%s\n' "$refused"
+            echo '```'
+            echo
+            if [ -n "$moved" ]; then echo "**Moved: the bump is blocked.** An NS3-NNN RCAPA is opened in swarm-routing/sim-tools."
+            elif [ "$SMOKE" != success ]; then echo "**Not judged** (smoke: $SMOKE): the bump is blocked until the check runs."
+            else echo "**No gated metric moved.**"; fi
+            printf '\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n'
+          } > comment.md
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md --silent
+          if [ -n "$moved" ]; then
+            if gh api "repos/swarm-routing/sim-tools/issues?labels=rcapa&state=all&per_page=100" --jq '.[].title' \
+                 | grep -q "ns3-image $old7 -> $new7"; then
+              echo "an RCAPA for $old7 -> $new7 is already open"
+            else
+              repos=$(printf '%s\n' "$moved" | cut -f2 | cut -d' ' -f1 | sort -u | tr '\n' ' ')
+              GH_TOKEN=$BOT_TOKEN python3 -I tools/rcapa/rcapa.py open --repo sim-tools auto --kind ns3 \
+                "ns3-image $old7 -> $new7: the smoke moved on the candidate image" \
+                --field "versions=old $OLD; new $NEW" \
+                --field "modules=$repos" \
+                --field "context=The ns3-image.lock bump swarm-routing/.github#$PR, image check run $RUN_URL" \
+                --field "symptom=$moved" \
+                --field "reproducer=The run's artifacts ns3-image-check-<repo>: plan.json (ns3-campaign plan, dispatch, collect, verdicts)" \
+                --field "evidence=$lines" \
+                --field "acceptance=- [ ] The cause found and fixed in sim-tools ns3/patches/, a patched base image built, and the image check of its bump holds"
+            fi
+            exit 1
+          fi
+          [ "$SMOKE" = success ] || { echo "::error::smoke: $SMOKE"; exit 1; }
