@@ -633,7 +633,7 @@ class FakeRegistry:
                 elif path.startswith(f"/repos/{HARNESS_REPO}/releases/tags/"):
                     tag = path.rsplit("/", 1)[1]
                     if tag not in fake.unpublished:
-                        body = json.dumps({"tag_name": tag, "draft": False}).encode()
+                        body = json.dumps({"draft": False}).encode()
                 elif path.startswith(f"/repos/{HARNESS_REPO}/compare/"):
                     a, _, b = path.rsplit("/", 1)[1].partition("...")
                     if (a, b) in fake.status:
@@ -650,6 +650,9 @@ class FakeRegistry:
                     self.end_headers()
                     return
                 self.send_response(200)
+                # a test server's bytes are data, never a page (SonarQube S5131)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
