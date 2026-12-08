@@ -239,7 +239,7 @@ jobs:
           egress-policy: audit
       # the org's one docs-only test (#581), with this workflow's pattern
       - id: diff
-        uses: swarm-routing/.github/.github/actions/changes@f61938f8d68c1dba84d727b883c84852d0825584 # main@2026-12-03
+        uses: swarm-routing/.github/.github/actions/changes@8ff21132cf9bdd4f755dcd3eb60c74ea01df1156 # main@2026-12-08
         timeout-minutes: 2
         with:
           paths: ${{ inputs.docs-only-paths }}
@@ -660,7 +660,7 @@ jobs:
           clang-format-18 --dry-run -Werror $files
 
   headers:
-    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@f61938f8d68c1dba84d727b883c84852d0825584 # main@2026-12-03
+    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@8ff21132cf9bdd4f755dcd3eb60c74ea01df1156 # main@2026-12-08
     with:
       dual-roots: ${{ inputs.dual-roots }}
       core-roots: ${{ inputs.core-roots }}
