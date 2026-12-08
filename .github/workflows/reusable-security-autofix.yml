@@ -71,7 +71,7 @@ jobs:
       ticket: ${{ steps.pick.outputs.ticket }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2
         with:
           egress-policy: audit
@@ -108,7 +108,7 @@ jobs:
       TICKET: ${{ needs.pick.outputs.ticket }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2
         with:
           egress-policy: audit
@@ -152,7 +152,7 @@ jobs:
         if: steps.key.outputs.ok == 'true'
         continue-on-error: true
         timeout-minutes: 35
-        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
         with:
           anthropic_api_key: ${{ secrets.anthropic-api-key }}
           github_token: ${{ github.token }}
@@ -231,7 +231,7 @@ jobs:
       TICKET: ${{ needs.pick.outputs.ticket }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2
         with:
           egress-policy: audit
@@ -316,7 +316,7 @@ jobs:
       TICKET: ${{ needs.pick.outputs.ticket }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2
         with:
           egress-policy: audit
