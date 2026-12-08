@@ -115,6 +115,7 @@ HEADER = """\
 # the cells build: the release's, or a later one until a release carries it.
 """
 MAX_TRIES = 3
+MAX_CANDIDATES = 10  # tags looked at for the newest published release
 
 
 class LockError(Exception):
@@ -319,24 +320,44 @@ def tags(base, repo):
     return out
 
 
-def newest_release(base):
-    """(tag, commit) of the highest vX.Y.Z tag of the harness repository, at or past the guard."""
+def github_headers():
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def published(api, tag):
+    """True when the harness repository has a published (not draft) release for `tag`: the
+    release workflow pushes the tag before it creates the release, so a tag alone may be
+    a release that failed half-way."""
+    headers = github_headers() if api == API else {"Accept": "application/vnd.github+json"}
+    try:
+        _, body = fetch(f"{api}/repos/{HARNESS_REPO}/releases/tags/{tag}", headers)
+    except LockError as e:
+        if "HTTP 404" in str(e):
+            return False
+        raise
+    return not json.loads(body).get("draft", False)
+
+
+def newest_release(base, api):
+    """(tag, commit) of the highest published vX.Y.Z release of the harness repository, at
+    or past the guard (the newest MAX_CANDIDATES tags are looked at)."""
     found = tags(base, HARNESS_REPO)
     good = [t for t in found if version_key(t) and version_key(t) >= version_key(GUARD_SINCE)]
-    if not good:
-        raise LockError(f"{HARNESS_REPO} has no release from {GUARD_SINCE} on")
-    tag = max(good, key=version_key)
-    return tag, found[tag]
+    for tag in sorted(good, key=version_key, reverse=True)[:MAX_CANDIDATES]:
+        if published(api, tag):
+            return tag, found[tag]
+    raise LockError(f"{HARNESS_REPO} has no published release from {GUARD_SINCE} on")
 
 
 def carries(api, older, newer):
     """True when commit `newer` is `older` or has it in its history (the compare API)."""
     if older == newer:
         return True
-    headers = {"Accept": "application/vnd.github+json"}
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if token and api == API:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = github_headers() if api == API else {"Accept": "application/vnd.github+json"}
     _, body = fetch(f"{api}/repos/{HARNESS_REPO}/compare/{older}...{newer}", headers)
     return json.loads(body).get("status") in ("ahead", "identical")
 
@@ -378,13 +399,15 @@ def render(reg, base, api, ns3="latest", tag=None, build=None):
     values = image_values(reg, ns3)
     found = tags(base, HARNESS_REPO)
     if tag is None:
-        tag, commit = newest_release(base)
+        tag, commit = newest_release(base, api)
     else:
         if not version_key(tag) or version_key(tag) < version_key(GUARD_SINCE):
             raise LockError(f"{tag}: a release from {GUARD_SINCE} on (the NS3-001 guard)")
         commit = found.get(tag)
         if commit is None:
             raise LockError(f"{HARNESS_REPO} has no tag {tag}")
+        if not published(api, tag):
+            raise LockError(f"{HARNESS_REPO} {tag} is a tag with no published release")
     build = build or commit
     if not carries(api, commit, build):
         raise LockError(f"build commit {build} is not {tag}'s commit or a descendant of it")
@@ -441,7 +464,7 @@ def verify(values, reg, base, api):
             )
     except LockError as e:
         problems.append(f"ROUTING_BENCH_BUILD_COMMIT: {e}")
-    top, _ = newest_release(base)
+    top, _ = newest_release(base, api)
     if version_key(top) > version_key(tag):
         newer.append(f"{HARNESS_REPO} release {top} is out, the lock says {tag}")
     return problems, newer
@@ -455,11 +478,13 @@ def bump(values, reg, base, api, ns3=None, build=None):
     notes = []
     want = ns3 or values["NS3_VERSION"]
     new.update(image_values(reg, ns3_version(reg, want)))
-    tag, commit = newest_release(base)
+    tag, commit = newest_release(base, api)
     cur_tag, cur_commit, cur_build = (
         values[f"ROUTING_BENCH_{k}"] for k in ("TAG", "COMMIT", "BUILD_COMMIT")
     )
     build = build or cur_build
+    if build != cur_build and not carries(api, cur_commit, build):
+        raise LockError(f"build commit {build} is not {cur_tag}'s commit or a descendant")
     if version_key(tag) > version_key(cur_tag):
         if carries(api, build, commit):  # the release has the build commit: follow it
             new.update(ROUTING_BENCH_TAG=tag, ROUTING_BENCH_COMMIT=commit)
@@ -471,8 +496,6 @@ def bump(values, reg, base, api, ns3=None, build=None):
             notes.append(f"ns3-image: held, {tag} neither carries {build[:7]} nor descends from it")
             new["ROUTING_BENCH_BUILD_COMMIT"] = build
     elif build != cur_build:
-        if not carries(api, cur_commit, build):
-            raise LockError(f"build commit {build} is not {cur_tag}'s commit or a descendant")
         new["ROUTING_BENCH_BUILD_COMMIT"] = build
     for k in KEYS:
         if new[k] != values[k]:
@@ -557,9 +580,12 @@ def run(argv):
     if not moved:
         print(f"ns3-image: {args.lock} is current")
         return 0
+    # the candidate must parse before the lock is opened for writing, as `render` does
+    out = text_of(new, header_of(text))
+    parse_text(out, f"the bumped {args.lock}")
     if args.cmd == "bump" and args.write:
         with open(lock_path(args.lock), "w", encoding="utf-8") as f:
-            f.write(text_of(new, header_of(text)))
+            f.write(out)
         print(f"ns3-image: wrote {args.lock}")
     else:
         print(f"ns3-image: {args.lock} would move {len(moved)} values (bump --write)")
@@ -578,6 +604,9 @@ class FakeRegistry:
         self.tags = {}  # (tag) -> index digest
         self.order = {}  # commit -> its history position, for compare
         self.status = {}  # (older, newer) -> a compare status that overrides the order
+        self.unpublished = (
+            set()
+        )  # tags with no published release (a tag the release job pushed first)
         self.hits = []
         fake = self
 
@@ -601,6 +630,10 @@ class FakeRegistry:
                     if kind == "manifests" and ref in fake.tags:
                         ref = fake.tags[ref]
                     body = fake.objects.get(f"{kind}/{ref}")
+                elif path.startswith(f"/repos/{HARNESS_REPO}/releases/tags/"):
+                    tag = path.rsplit("/", 1)[1]
+                    if tag not in fake.unpublished:
+                        body = json.dumps({"tag_name": tag, "draft": False}).encode()
                 elif path.startswith(f"/repos/{HARNESS_REPO}/compare/"):
                     a, _, b = path.rsplit("/", 1)[1].partition("...")
                     if (a, b) in fake.status:
@@ -705,6 +738,9 @@ def self_test():
                 git("tag", tag, cwd=work)
         # v1.3.0 was cut before main moved on in this fixture: take it away until a test wants it
         git("tag", "-d", "v1.3.0", cwd=work)
+        # a tag the release job pushed before it failed to publish: the highest, never chosen
+        git("tag", "v1.9.0", commits["v1.3.0"], cwd=work)
+        fake.unpublished.add("v1.9.0")
         base = f"file://{tmp}/git"
         rev = {p: format(i + 1, "x") * 40 for i, p in enumerate(PROFILES)}
         for p in PROFILES:
@@ -732,6 +768,10 @@ def self_test():
         check(
             "render: no build commit is the release's",
             render(reg, base, api, "3.49")["ROUTING_BENCH_BUILD_COMMIT"] == commits["v1.2.0"],
+        )
+        check(
+            "render: a tag with no published release is refused",
+            raises(lambda: render(reg, base, api, "3.49", "v1.9.0"), "no published release"),
         )
         check(
             "render: a tag before the guard is refused",
@@ -843,8 +883,12 @@ def self_test():
         )  # the fixture's last commit, past the build commit
         rc, out = cli("verify", "ns3-image.lock")
         check(
-            "verify: a moved tag and a new release are `newer`, exit 0 by default",
-            rc == 0 and out.count("newer:") == 2 and new_idx in out and "v1.3.0" in out,
+            "verify: a moved tag and a new release are `newer`, exit 0 by default; an unpublished tag is not",
+            rc == 0
+            and out.count("newer:") == 2
+            and new_idx in out
+            and "v1.3.0" in out
+            and "v1.9.0" not in out,
             out,
         )
         rc, out = cli("verify", "ns3-image.lock", "--stale", "fail")
@@ -877,6 +921,13 @@ def self_test():
         )
         rc, out = cli("verify", "ns3-image.lock")
         check("bump: the bumped lock verifies", rc == 0 and "newer" not in out, out)
+        kept = open("ns3-image.lock").read()
+        rc, out = cli("bump", "ns3-image.lock", "--write", "--build-commit", commits["v1.1.3"])
+        check(
+            "bump: an explicit build commit behind the release is refused, the lock unchanged",
+            rc == 2 and "not v1.3.0's commit" in out and open("ns3-image.lock").read() == kept,
+            out,
+        )
         rc, out = cli("bump", "ns3-image.lock", "--write")
         check("bump: a current lock is left alone", rc == 0 and "is current" in out, out)
         # a release that neither carries the build commit nor descends from it is held
@@ -898,6 +949,16 @@ def self_test():
             out,
         )
         git("tag", "-d", "v1.4.0", cwd=work)
+        # a replacement image with no revision label: the candidate does not parse, the lock stays
+        kept = open("ns3-image.lock").read()
+        for p in PROFILES:
+            fake.publish("3.52", p, "" if p == "debug" else "b" * 40)
+        rc, out = cli("bump", "ns3-image.lock", "--ns3", "3.52", "--write")
+        check(
+            "bump: a candidate that does not parse leaves the lock unchanged",
+            rc == 2 and "IMAGE_DEBUG_REVISION" in out and open("ns3-image.lock").read() == kept,
+            out,
+        )
         # a new ns-3 release
         for p in PROFILES:
             fake.publish("3.50", p, "d" * 40)
