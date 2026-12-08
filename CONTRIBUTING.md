@@ -984,6 +984,30 @@ repository's pins to it and `ns3-image / pin` checks them (#1207).
 `ns3_image_lock.py verify ns3-image.lock` checks the lock against the
 registry and the repository, read-only.
 
+A repository's pins on the lock are three (#1207):
+- the routing-bench line of `.github/workflows/benchmark-cell.yml`
+  (`routing-bench=<ROUTING_BENCH_REPO>@<ROUTING_BENCH_BUILD_COMMIT>:...`), which
+  every cell of every plan builds;
+- the `image:` of the change-test template plan
+  `tools/bench/campaigns/smoke.yaml` (`<NS3_IMAGE_REPO>@<IMAGE_OPTIMIZED_DIGEST>`);
+- AGENTS.md's mentions of the two.
+
+Plan files already on `main` are the record of what ran, and nothing moves
+or checks them. `cmd/ns3-image-pin` reads and moves the pins:
+- **org-bot's `ns3-image-pin` task** runs it with `--bump --write`, daily and
+  on every push that changes the lock. It opens one PR per repository on
+  `org-bot/ns3-image-pin`, updated in place when the lock moves again.
+- **The `ns3-image / pin` check** (`reusable-ns3-image-pin.yml`; org-sync
+  renders its caller into every repository with `benchmark-cell.yml`) fails
+  a PR that adds a plan file not naming the locked image, or one whose cells
+  would build a harness off the lock.
+- **A stale template pin** is a warning on a PR or merge group. On `main` it
+  is red only while the bump PR is open, as `swarm-core / pin` handles it
+  (#586).
+
+A repository with no cell workflow has nothing to pin. AntHocNet, with its
+own `ns3-tools.lock`, moves by release.
+
 ### Action pins
 
 Every third-party action is pinned by commit SHA with its `# vX.Y.Z` comment
