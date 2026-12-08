@@ -169,6 +169,25 @@ func Scan(root string) (Repo, error) {
 	return r, nil
 }
 
+// renamed repositories: the old name, which GitHub redirects, names the same
+// commits (sim-tools was ns3-tools until 2026-11; its cells' lines still say so)
+var renamed = map[string]string{"swarm-routing/ns3-tools": "swarm-routing/sim-tools"}
+
+// sameHarness: repo@commit and the lock's repo@commit name one commit, under
+// either name of a renamed repository. A line that names the right commit by
+// the old name is current: moving the name alone would change every cell's
+// reuse key and open a PR that builds nothing new.
+func sameHarness(got, want string) bool {
+	norm := func(s string) string {
+		repo, commit, _ := strings.Cut(s, "@")
+		if n, ok := renamed[repo]; ok {
+			repo = n
+		}
+		return repo + "@" + commit
+	}
+	return norm(got) == norm(want)
+}
+
 // Findings of a check: hard ones fail on every event, stale ones per --stale.
 type Findings struct {
 	Hard, Stale []string
@@ -192,7 +211,7 @@ func Check(r Repo, l Lock, added []string) (Findings, error) {
 	}
 	benchOK := len(r.Bench) > 0
 	for _, n := range lines(r.Bench) {
-		if got := r.Bench[n]; got != harness {
+		if got := r.Bench[n]; !sameHarness(got, harness) {
 			benchOK = false
 			f.Stale = append(f.Stale, fmt.Sprintf("%s:%d: routing-bench %s, the lock's is %s", CellWorkflow, n, got, harness))
 		}
@@ -273,7 +292,7 @@ func Bump(r Repo, l Lock, write bool) ([]Move, error) {
 		}
 		ls := strings.Split(text, "\n")
 		for _, n := range lines(r.Bench) {
-			if r.Bench[n] == harness {
+			if sameHarness(r.Bench[n], harness) {
 				continue
 			}
 			m := benchRe.FindStringSubmatch(ls[n-1])

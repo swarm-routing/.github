@@ -219,6 +219,24 @@ func TestBump(t *testing.T) {
 	}
 }
 
+// The lock's commit under sim-tools' old name, ns3-tools, is current: no
+// finding and nothing to move (the name alone would only change cell keys).
+func TestRenamedRepositoryIsCurrent(t *testing.T) {
+	l := lock(t)
+	root := t.TempDir()
+	put(t, root, CellWorkflow, cell("swarm-routing/ns3-tools@"+l.BenchCommit))
+	put(t, root, SmokePlan, plan(l.Image()))
+	if code, out, _ := run("--lock", lockFile, "--root", root); code != 0 || !strings.Contains(out, "0 stale pin(s)") {
+		t.Fatalf("check: %d %q", code, out)
+	}
+	if code, out, _ := run("--lock", lockFile, "--root", root, "--bump"); code != 0 || !strings.Contains(out, "current") {
+		t.Fatalf("bump: %d %q", code, out)
+	}
+	if sameHarness("swarm-routing/other@"+l.BenchCommit, l.BenchRepo+"@"+l.BenchCommit) {
+		t.Fatal("another repository at the same commit counted as the harness")
+	}
+}
+
 // A tag in the smoke plan moves to the digest; AGENTS.md has nothing of it.
 func TestBumpFromTag(t *testing.T) {
 	l := lock(t)
