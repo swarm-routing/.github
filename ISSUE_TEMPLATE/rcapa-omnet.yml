@@ -9,7 +9,7 @@ body:
     attributes:
       value: |
         File this in **swarm-routing/sim-tools**, which keeps the register: `docs/omnet-bugs.md` (the index) and one RCAPA per bug in `docs/omnet-rcapa/omnet-rcapa-<short-description>.md`.
-        Replace `NNN` in the title with the next free `OMNET-NNN` ID: one past the highest of the index and of every `[rcapa] OMNET-NNN` issue title in sim-tools, closed ones included (a ticket comes before its index row; `rcapa.py open ... auto --kind omnet` counts both). Every workaround in any repository (a known-failure entry, an OMNeT++ or INET version pin, a refused arm) links this ID.
+        Replace `NNN` in the title with the next free `OMNET-NNN` ID: one past the highest of the index and of every `[rcapa] OMNET-NNN` issue title in sim-tools, closed ones included (a ticket comes before its index row; `rcapa.py open ... auto --kind omnet` counts both). Once this issue exists, check that no other `[rcapa] OMNET-NNN` issue has the same ID; if one was filed first, retitle this one with the next free ID before logging any work on it (`rcapa.py log` finds the older ticket). Every workaround in any repository (a known-failure entry, an OMNeT++ or INET version pin, a refused arm) links this ID.
         Upstream reports (OMNeT++'s or INET's tracker) are filed by the maintainer, under their own account; this issue holds the ready-to-file text.
         Add `priority:*` and `model:*` labels as for any other issue (an RCAPA is root cause work: usually `model:opus-5.5`).
   - type: input
