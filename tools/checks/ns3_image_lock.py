@@ -115,7 +115,7 @@ HEADER = """\
 # the cells build: the release's, or a later one until a release carries it.
 """
 MAX_TRIES = 3
-MAX_CANDIDATES = 10  # tags looked at for the newest published release
+MAX_RELEASES = 100  # the harness's releases read for the newest published one (one page)
 
 
 class LockError(Exception):
@@ -342,15 +342,29 @@ def published(api, tag):
     return not json.loads(body).get("draft", False)
 
 
+def published_tags(api):
+    """The tags of the harness repository's published (not draft) releases, the newest
+    MAX_RELEASES of them: the bound is on releases, so tags with no release (pushed by a
+    release job that failed half-way) never hide a published one."""
+    headers = github_headers() if api == API else {"Accept": "application/vnd.github+json"}
+    _, body = fetch(f"{api}/repos/{HARNESS_REPO}/releases?per_page={MAX_RELEASES}", headers)
+    return {r["tag_name"] for r in json.loads(body) if not r.get("draft") and r.get("tag_name")}
+
+
 def newest_release(base, api):
     """(tag, commit) of the highest published vX.Y.Z release of the harness repository, at
-    or past the guard (the newest MAX_CANDIDATES tags are looked at)."""
+    or past the guard: a tag that has a published release and that git also lists."""
     found = tags(base, HARNESS_REPO)
-    good = [t for t in found if version_key(t) and version_key(t) >= version_key(GUARD_SINCE)]
-    for tag in sorted(good, key=version_key, reverse=True)[:MAX_CANDIDATES]:
-        if published(api, tag):
-            return tag, found[tag]
-    raise LockError(f"{HARNESS_REPO} has no published release from {GUARD_SINCE} on")
+    released = published_tags(api)
+    good = [
+        t
+        for t in found
+        if t in released and version_key(t) and version_key(t) >= version_key(GUARD_SINCE)
+    ]
+    if not good:
+        raise LockError(f"{HARNESS_REPO} has no published release from {GUARD_SINCE} on")
+    tag = max(good, key=version_key)
+    return tag, found[tag]
 
 
 def carries(api, older, newer):
@@ -607,6 +621,7 @@ class FakeRegistry:
         self.unpublished = (
             set()
         )  # tags with no published release (a tag the release job pushed first)
+        self.git_dir = None  # the harness fixture, whose tags the release list names
         self.hits = []
         fake = self
 
@@ -630,6 +645,22 @@ class FakeRegistry:
                     if kind == "manifests" and ref in fake.tags:
                         ref = fake.tags[ref]
                     body = fake.objects.get(f"{kind}/{ref}")
+                elif path == f"/repos/{HARNESS_REPO}/releases" and fake.git_dir:
+                    # every tag of the fixture repository has a release, but the unpublished
+                    listed = subprocess.run(
+                        ["git", "tag", "-l"],
+                        cwd=fake.git_dir,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    ).stdout.split()
+                    body = json.dumps(
+                        [
+                            {"tag_name": t, "draft": False}
+                            for t in listed
+                            if t not in fake.unpublished
+                        ]
+                    ).encode()
                 elif path.startswith(f"/repos/{HARNESS_REPO}/releases/tags/"):
                     tag = path.rsplit("/", 1)[1]
                     if tag not in fake.unpublished:
@@ -744,6 +775,7 @@ def self_test():
         # a tag the release job pushed before it failed to publish: the highest, never chosen
         git("tag", "v1.9.0", commits["v1.3.0"], cwd=work)
         fake.unpublished.add("v1.9.0")
+        fake.git_dir = work
         base = f"file://{tmp}/git"
         rev = {p: format(i + 1, "x") * 40 for i, p in enumerate(PROFILES)}
         for p in PROFILES:
@@ -768,6 +800,19 @@ def self_test():
             render(reg, base, api, "latest")["NS3_VERSION"] == "3.49",
         )
         check("render: the text parses back to the same values", parse_text(text) == values)
+        # more unpublished tags above the release than any tag-count bound would look at:
+        # the bound is on releases, so v1.2.0 is still found
+        hidden = [f"v1.9.{i}" for i in range(1, 12)]
+        for t in hidden:
+            git("tag", t, commits["v1.3.0"], cwd=work)
+            fake.unpublished.add(t)
+        check(
+            "newest release: eleven unpublished higher tags never hide the published v1.2.0",
+            newest_release(base, api) == ("v1.2.0", commits["v1.2.0"]),
+        )
+        for t in hidden:
+            git("tag", "-d", t, cwd=work)
+            fake.unpublished.discard(t)
         check(
             "render: no build commit is the release's",
             render(reg, base, api, "3.49")["ROUTING_BENCH_BUILD_COMMIT"] == commits["v1.2.0"],
