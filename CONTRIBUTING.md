@@ -955,6 +955,35 @@ first; the site's WebAssembly build follows
   refusal is a warning in the job, and then a person merges it). For a
   missed release a person runs the same command and opens the PR.
 
+### One simulator image and harness: `ns3-image.lock`
+
+Maintainer decision 2026-12-08 (#1197, epic #1205): every protocol runs its
+registered and published campaigns on one shared ns-3 image and one
+routing-bench commit, whatever the protocol. `ns3-image.lock`, at the root of
+this repository, is the pin, written by `tools/checks/ns3_image_lock.py`
+from the registry and the harness's release, never typed:
+
+- `NS3_VERSION`, `NS3_IMAGE_REPO` and `NS3_IMAGE_PATCHES`: the ns-3 release,
+  the image (`ghcr.io/swarm-routing/ns3-dev`) and the sim-tools `NS3-NNN`
+  patches it carries (`none` today), read from the image's labels;
+- `IMAGE_<PROFILE>_DIGEST` and `IMAGE_<PROFILE>_REVISION`: for `OPTIMIZED`
+  (campaigns), `DEBUG` and `SANITIZED` (CI), the digest of the index the
+  `<ns3>-<profile>` tag names and the sim-containers commit that built it;
+- `ROUTING_BENCH_TAG`, `ROUTING_BENCH_COMMIT` and `ROUTING_BENCH_VERSION`: the
+  sim-tools release the harness is (v1.1.3 or later: the NS3-001 guard) and
+  the commit its tag names;
+- `ROUTING_BENCH_BUILD_COMMIT`: the commit the cells build. It is the
+  release's commit, or a later commit of sim-tools until a release carries it;
+  `bump` moves it to the release's commit as soon as a release does.
+
+A bug found on a new image gets its RCAPA first (`NS3-NNN` in sim-tools), its
+fix in sim-tools (`ns3/patches/NS3-NNN/`) and a patched base image from
+sim-containers; the lock then moves to that image's digest. A protocol
+repository never edits the lock: org-bot's `ns3-image-pin` task moves each
+repository's pins to it and `ns3-image / pin` checks them (#1207).
+`ns3_image_lock.py verify ns3-image.lock` checks the lock against the
+registry and the repository, read-only.
+
 ### Action pins
 
 Every third-party action is pinned by commit SHA with its `# vX.Y.Z` comment

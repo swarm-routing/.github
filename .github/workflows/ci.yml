@@ -39,6 +39,8 @@ jobs:
         run: python3 -I tools/checks/check-swarm-core-pin.py --self-test
       - name: release lock self-test (tools/checks)
         run: python3 -I tools/checks/release_lock.py --self-test
+      - name: ns3-image lock self-test (tools/checks)
+        run: python3 -I tools/checks/ns3_image_lock.py --self-test
       - name: org-sync self-test (tools/org-sync)
         run: python3 -I tools/org-sync/test_org_sync.py
       - name: the org profile's badge table is today's render (org_sync.py profile)
