@@ -175,6 +175,54 @@ func TestBudget(t *testing.T) {
 	}
 }
 
+// A bound printed as ±0.00 hides a small consistent shift: the Wilcoxon p decides
+// there (CodeRabbit on #1225); every delta zero prints p=n/a and holds.
+func TestJudgeRounding(t *testing.T) {
+	for _, c := range []struct {
+		line  string
+		moved bool
+	}{
+		{"dPDR +0.00 [+0.00,+0.00]pp p=n/a  d_NRL +0.00 [+0.00,+0.00] p=n/a -> PAIRED-NOISE", false},
+		{"dPDR +0.00 [+0.00,+0.00]pp p=n/a  d_NRL +0.00 [+0.00,+0.00] p=1.91e-06 -> PAIRED-NOISE", true},
+		{"dPDR +0.10 [+0.00,+0.20]pp p=0.21  d_NRL +0.00 [-0.01,+0.01] p=0.9 -> PAIRED-NOISE", false},
+		{"dPDR -0.10 [-0.20,-0.00]pp p=0.03  d_NRL +0.00 [-0.01,+0.01] p=0.9 -> PAIRED-NOISE", true},
+		{"dPDR +0.10 [-0.30,+0.50]pp p=0.01  d_NRL +0.00 [-0.01,+0.01] p=0.9 -> PAIRED-NOISE", false},
+	} {
+		fds := Judge("new\tcell\tproto\tpaired 95% CI (n=20): " + c.line + "\n")
+		if len(fds) != 1 || fds[0].Unpaired || (len(fds[0].Moved) > 0) != c.moved {
+			t.Errorf("%q: %+v, want moved=%v", c.line, fds, c.moved)
+		}
+	}
+}
+
+// Every job of the smoke plan is kept with its cells and inputs; only its arms change.
+func TestDeriveKeepsEveryJob(t *testing.T) {
+	smoke := []byte("repo: swarm-routing/x\ncells: {a: {}, b: {}}\njobs:\n" +
+		"  - {arms: [base, head], cells: [a], inputs: {protocols: x}}\n" +
+		"  - {arms: [head], cells: [b], inputs: {protocols: \"x,aodv\"}}\n")
+	out, err := Derive(smoke, sha, oldImg, newImg, "image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Jobs []struct {
+			Arms   []string       `json:"arms"`
+			Cells  []string       `json:"cells"`
+			Inputs map[string]any `json:"inputs"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(out, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Jobs) != 2 || p.Jobs[0].Cells[0] != "a" || p.Jobs[1].Cells[0] != "b" ||
+		p.Jobs[1].Inputs["protocols"] != "x,aodv" || len(p.Jobs[1].Arms) != 2 || p.Jobs[1].Arms[1] != ArmNew {
+		t.Fatalf("jobs:\n%s", out)
+	}
+	if _, err := Derive([]byte("repo: r\ncells: {a: {}}\njobs: [x]\n"), sha, oldImg, newImg, "image"); err == nil {
+		t.Fatal("a job that is not a mapping accepted")
+	}
+}
+
 func TestJudge(t *testing.T) {
 	code, out, _ := run("judge", "--repo", "swarm-routing/fixture", "testdata/verdicts-held.txt")
 	if code != 0 || strings.Count(out, "held\t") != 2 || !strings.Contains(out, "no gated metric moved over 2 line(s)") {

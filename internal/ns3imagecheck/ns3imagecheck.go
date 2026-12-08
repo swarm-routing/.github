@@ -13,14 +13,18 @@
 //   - `derive` turns a protocol's tools/bench/campaigns/smoke.yaml into an
 //     image-control plan (JSON, which sim-tools' change_plan.py reads): one
 //     source_sha, arms `old` (the control) and `new` pinned to the two images,
-//     `isolates: image` (`ns3` when the ns-3 release moves too), every cell of the smoke plan, its seeds unchanged.
+//     `isolates: image` (`ns3` when the ns-3 release moves too), every job
+//     and cell of the smoke plan with its inputs and seeds, only its arms
+//     replaced.
 //   - `budget` is the guard before any dispatch: it sums the `limit` lines
 //     `ns3-campaign plan` prints (cost.py's estimated minutes per job) and
 //     refuses a total over --minutes, or any job, or a plan, whose cost is
 //     unknown.
 //   - `judge` reads `ns3-campaign verdicts`: every `new` line against the
 //     control, per cell and protocol; a dPDR or d_NRL 95 % interval that
-//     excludes zero is a move (exit 1), as is a line with no paired result.
+//     excludes zero is a move (exit 1), as is a line with no paired result;
+//     a bound printed as ±0.00 (bench_parse rounds to two decimals) is a move
+//     when the metric's Wilcoxon p is below 0.05.
 package ns3imagecheck
 
 import (
@@ -51,7 +55,7 @@ var (
 	// a `limit` line of `ns3-campaign plan`: label, `~12.3 min` or `<=12.3 min` or `unknown`
 	limitRe = regexp.MustCompile(`^limit\t([^\t]+)\t(~|<=)?([0-9.]+ min|unknown)\t`)
 	// a metric of bench_parse.fmt_paired: `dPDR +0.12 [-0.30,+0.54]pp`
-	metricRe = regexp.MustCompile(`(dPDR|d_NRL) ([+-][0-9.]+) \[([+-][0-9.]+),([+-][0-9.]+)\]`)
+	metricRe = regexp.MustCompile(`(dPDR|d_NRL) ([+-][0-9.]+) \[([+-][0-9.]+),([+-][0-9.]+)\](?:pp|ms)? p=(n/a|[0-9.eE+-]+)`)
 )
 
 // LockImage reads a lock's campaign image, NS3_IMAGE_REPO@IMAGE_OPTIMIZED_DIGEST,
@@ -112,16 +116,25 @@ func Derive(smoke []byte, sourceSHA, oldImg, newImg, isolates string) ([]byte, e
 	if _, ok := p["repo"].(string); !ok {
 		return nil, fmt.Errorf("the smoke plan names no repo")
 	}
-	// what the smoke plan's jobs pass besides arms and cells (inputs) is kept
-	job := map[string]any{"arms": []string{ArmOld, ArmNew}, "cells": "*"}
-	if jobs, ok := p["jobs"].([]any); ok && len(jobs) > 0 {
-		if first, ok := jobs[0].(map[string]any); ok {
-			for k, v := range first {
-				if k != "arms" && k != "cells" {
-					job[k] = v
-				}
+	// every job of the smoke plan is kept, its cells and inputs as they are: only its
+	// arms become old and new (no jobs: one job over every cell)
+	var jobs []any
+	if src, ok := p["jobs"].([]any); ok {
+		for _, j := range src {
+			sj, ok := j.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("a job of the smoke plan is not a mapping")
 			}
+			job := map[string]any{"cells": "*"}
+			for k, v := range sj {
+				job[k] = v
+			}
+			job["arms"] = []string{ArmOld, ArmNew}
+			jobs = append(jobs, job)
 		}
+	}
+	if len(jobs) == 0 {
+		jobs = []any{map[string]any{"arms": []string{ArmOld, ArmNew}, "cells": "*"}}
 	}
 	// the arms, pins and image choices of the smoke plan are its own PR's, never the check's
 	for _, k := range []string{"pins", "arms", "control", "jobs", "rolling_image", "freeze", "isolates", "allow_confounds", "legacy_images", "legacy_arms"} {
@@ -134,7 +147,7 @@ func Derive(smoke []byte, sourceSHA, oldImg, newImg, isolates string) ([]byte, e
 	p["arms"] = map[string]any{ArmOld: "", ArmNew: ""}
 	p["control"] = ArmOld
 	p["isolates"] = isolates
-	p["jobs"] = []any{job}
+	p["jobs"] = jobs
 	out, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return nil, err
@@ -180,6 +193,24 @@ type Finding struct {
 	Unpaired          bool
 }
 
+// moved decides one metric from its printed interval and Wilcoxon p. bench_parse
+// prints the bounds to two decimals, so a bound printed as ±0.00 may hide a small
+// but consistent shift (twenty deltas of +0.001 print as [+0.00,+0.00]); there
+// the unrounded Wilcoxon p decides, as bench_parse prints it to three
+// significant figures (`p=n/a` when every delta is zero: nothing moved).
+func moved(loS, hiS, pS string) bool {
+	lo, _ := strconv.ParseFloat(loS, 64)
+	hi, _ := strconv.ParseFloat(hiS, 64)
+	if lo > 0 || hi < 0 {
+		return true
+	}
+	if lo != 0 && hi != 0 {
+		return false // the printed interval spans zero, both ends clear of rounding
+	}
+	p, err := strconv.ParseFloat(pS, 64)
+	return err == nil && p < 0.05
+}
+
 // Judge reads `ns3-campaign verdicts`' stdout.
 func Judge(verdicts string) []Finding {
 	var out []Finding
@@ -194,12 +225,10 @@ func Judge(verdicts string) []Finding {
 		ms := metricRe.FindAllStringSubmatch(f[3], -1)
 		seen := map[string]bool{}
 		for _, m := range ms {
-			lo, _ := strconv.ParseFloat(m[3], 64)
-			hi, _ := strconv.ParseFloat(m[4], 64)
-			seen[m[1]] = true
-			if lo > 0 || hi < 0 {
+			if moved(m[3], m[4], m[5]) {
 				fd.Moved = append(fd.Moved, m[1])
 			}
+			seen[m[1]] = true
 		}
 		if !seen["dPDR"] || !seen["d_NRL"] {
 			fd.Unpaired = true

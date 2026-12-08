@@ -104,6 +104,11 @@ jobs:
     outputs:
       repos: ${{ steps.list.outputs.repos }}
     steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -121,7 +126,17 @@ jobs:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
         run: |
           set -euo pipefail
-          has() { gh api "repos/swarm-routing/$1/contents/$2" --silent 2> /dev/null; }
+          # 0: the file is there, 1: a 404; any other failure, after three tries, fails
+          # the discovery, so a repository is never dropped from the check by an outage
+          has() {
+            local err i
+            for i in 1 2 3; do
+              if err=$(gh api "repos/swarm-routing/$1/contents/$2" --silent 2>&1); then return 0; fi
+              if grep -q "HTTP 404" <<< "$err"; then return 1; fi
+              sleep $((i * 10))
+            done
+            echo "::error::cannot read $1/$2: $err"; exit 1
+          }
           repos=()
           for page in 1 2 3; do
             names=$(gh api "orgs/swarm-routing/repos?type=public&per_page=100&page=$page" \
@@ -226,7 +241,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "$OUT"
+          # --wait only sleeps at the cap: it returns once the last cell is sent
           python3 -m ns3_tool.campaign dispatch plan.json --wait
+          # every logged run finished (a reused one is already success), bounded by
+          # this step's timeout; a run that did not succeed fails the job, named
+          while :; do
+            if ! python3 -m ns3_tool.campaign status plan.json > status.txt; then
+              sleep 60; continue  # a failed read: again, within the step's timeout
+            fi
+            if ! cut -f3 status.txt | grep -qE '^(queued|in_progress|waiting|pending|requested|not-dispatched)$'; then
+              break
+            fi
+            sleep 60
+          done
+          cat status.txt
+          if cut -f3 status.txt | grep -qv '^success$'; then
+            echo "::error::cells that did not succeed:"; grep -v $'\tsuccess$' status.txt; exit 1
+          fi
           python3 -m ns3_tool.campaign collect plan.json --out cells
           python3 -m ns3_tool.campaign verdicts plan.json --dir cells > verdicts.txt
           cat verdicts.txt
@@ -264,6 +295,11 @@ jobs:
       SMOKE: ${{ needs.smoke.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -306,13 +342,22 @@ jobs:
           } > comment.md
           gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md --silent
           if [ -n "$moved" ]; then
-            if gh api "repos/swarm-routing/sim-tools/issues?labels=rcapa&state=all&per_page=100" --jq '.[].title' \
-                 | grep -q "ns3-image $old7 -> $new7"; then
-              echo "an RCAPA for $old7 -> $new7 is already open"
+            # one RCAPA per candidate image, whatever it was compared with: every rcapa
+            # issue's title read (all pages, a bounded 50; a failed or incomplete read
+            # opens nothing) for the candidate's full reference
+            titles=""; complete=false
+            for page in $(seq 1 50); do
+              got=$(gh api "repos/swarm-routing/sim-tools/issues?labels=rcapa&state=all&per_page=100&page=$page" --jq '.[].title')
+              [ -n "$got" ] || { complete=true; break; }
+              titles+="$got"$'\n'
+            done
+            [ "$complete" = true ] || { echo "::error::the RCAPA history has more than 50 pages: nothing opened"; exit 1; }
+            if grep -qF "$NEW" <<< "$titles"; then
+              echo "an RCAPA for the candidate $NEW already exists"
             else
               repos=$(printf '%s\n' "$moved" | cut -f2 | cut -d' ' -f1 | sort -u | tr '\n' ' ')
               GH_TOKEN=$BOT_TOKEN python3 -I tools/rcapa/rcapa.py open --repo sim-tools auto --kind ns3 \
-                "ns3-image $old7 -> $new7: the smoke moved on the candidate image" \
+                "ns3-image: the smoke moved on the candidate $NEW" \
                 --field "versions=old $OLD; new $NEW" \
                 --field "modules=$repos" \
                 --field "context=The ns3-image.lock bump swarm-routing/.github#$PR, image check run $RUN_URL" \
