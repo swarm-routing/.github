@@ -1,0 +1,101 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: Reusable ns3-image pin
+
+# For a protocol repository that runs benchmark cells (#1207, epic #1205;
+# maintainer decision 2026-12-08, #1197: every registered or published
+# campaign of every protocol on one image and one harness): its pins on
+# swarm-routing/.github's ns3-image.lock, read from that repository's main.
+# - A plan file the change adds under tools/bench/campaigns/ must name the
+#   lock's image by digest (ns3-dev, IMAGE_OPTIMIZED_DIGEST), and the harness
+#   its cells build, .github/workflows/benchmark-cell.yml's routing-bench
+#   line, must be the lock's (ROUTING_BENCH_REPO@ROUTING_BENCH_BUILD_COMMIT):
+#   a hard finding on every event. Plan files already on main are the record
+#   of what ran and are never checked.
+# - A stale template pin (benchmark-cell.yml's routing-bench line, the `image:`
+#   of tools/bench/campaigns/smoke.yaml) is the lock's move, not the change's
+#   (#586, as `swarm-core / pin`): on pull_request and merge_group a warning
+#   and the check passes; on a push to main (or any other event) red only
+#   while org-bot's bump PR is open (its branch org-bot/ns3-image-pin
+#   exists), and a warning before org-bot proposes it.
+# A repository with no benchmark-cell.yml, or with ns3-tools.lock (AntHocNet,
+# which moves through that lock by release), passes with a line saying so.
+# The checker is cmd/ns3-image-pin in swarm-routing/.github, run from the
+# ci-tools image by digest with `docker run` (ADR-0002); an image from before
+# cmd/ns3-image-pin lacks it, and the check then passes with a notice until
+# org-bot's ci-tools-digest task moves this pin.
+# Caller:
+#   jobs:
+#     ns3-image:
+#       uses: swarm-routing/.github/.github/workflows/reusable-ns3-image-pin.yml@<sha> # main@<date>
+# (the check is then named `ns3-image / pin`).
+on:
+  workflow_call:
+    inputs:
+      root:
+        description: "The repository's root within the checkout (a fixture in the self-test)"
+        type: string
+        default: '.'
+
+permissions:
+  contents: read
+
+jobs:
+  pin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); sha-bd03540
+      IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: swarm-routing/.github
+          path: .org
+          sparse-checkout: ns3-image.lock
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The ci-tools image (pulled with retries)
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@f61938f8d68c1dba84d727b883c84852d0825584 # main@2026-12-03
+        timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
+        with:
+          image: ${{ env.IMG }}
+      - name: New plans pin the locked image and harness; the template pins follow the lock
+        timeout-minutes: 2  # a git fetch of one commit and a run of a second
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ROOT: ${{ inputs.root }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if ! docker run --rm "$IMG" list | grep -qx ns3-image-pin; then
+            echo "::notice::the pinned ci-tools image has no ns3-image-pin yet; the check passes until org-bot's ci-tools-digest moves the pin"
+            exit 0
+          fi
+          args=(--lock .org/ns3-image.lock --root "$ROOT")
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
+            args+=(--stale warn)
+            # the plan files this change adds, against its base
+            git fetch -q --depth 1 origin "$BASE"
+            while IFS= read -r f; do
+              [ -n "$f" ] && args+=(--added "${f#"$ROOT/"}")
+            done < <(git diff --name-only --diff-filter=A "$BASE" HEAD -- "$ROOT/tools/bench/campaigns/")
+          else
+            args+=(--stale bump-pr)
+            if gh api "repos/$REPO/branches/org-bot/ns3-image-pin" --silent 2> /dev/null; then
+              args+=(--bump-open)
+            fi
+          fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/github/workspace:ro" -w /github/workspace \
+            "$IMG" ns3-image-pin "${args[@]}"
