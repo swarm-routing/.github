@@ -505,12 +505,26 @@ func (t *Tool) hand(full string, paths []string) (int, error) {
 			return 0, err
 		}
 		for _, f := range files {
-			if want[f.Filename] && strings.Contains(f.Patch, "ci-tools@sha256:") {
+			if want[f.Filename] && changesPin(f.Patch) {
 				return p.Number, nil
 			}
 		}
 	}
 	return 0, nil
+}
+
+// changesPin: a unified diff adds or removes a ci-tools pin line. An unchanged
+// context line naming the pin (an action bump beside it) is no hand bump
+// (swarm-routing/.github#1218 held every pin here though it changed none).
+func changesPin(patch string) bool {
+	for _, line := range strings.Split(patch, "\n") {
+		if (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) &&
+			!strings.HasPrefix(line, "+++") && !strings.HasPrefix(line, "---") &&
+			strings.Contains(line, "ci-tools@sha256:") {
+			return true
+		}
+	}
+	return false
 }
 
 // close closes the task's open pull request once every pin is current.
