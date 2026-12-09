@@ -4,7 +4,7 @@
 """Open the refresh PRs that keep every org repository in step with this one.
 
 Usage:
-  org_bot.py run [--task epics|org-sync|zenodo|swarm-core-pin|release-lock|release-rebuild|release-aftercare|bestpractices|ns3-bugs|hosts|release|hourly|all]
+  org_bot.py run [--task epics|org-sync|zenodo|swarm-core-pin|ns3-image-pin|release-lock|release-rebuild|release-aftercare|bestpractices|ns3-bugs|hosts|release|hourly|all]
                  [--repos A,B] [--dry-run]
   org_bot.py --self-test
 
@@ -51,6 +51,18 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             never as "up to date" (#1120).
             ORG_BOT_SWARM_CORE overrides swarm-core's URL,
             ORG_BOT_VCPKG_REGISTRY the registry's.
+  ns3-image-pin  the Go tool `ns3-image-pin --bump --write` (cmd/ns3-image-pin,
+            the ci-tools image's binary, ORG_BOT_NS3IMAGEPIN; skipped while the
+            image lacks it), in each repository with
+            .github/workflows/benchmark-cell.yml (#1207, epic #1205): when
+            this repository's ns3-image.lock (ORG_BOT_NS3_IMAGE_LOCK) moved,
+            the cell workflow's routing-bench line, the change-test template
+            plan's image (tools/bench/campaigns/smoke.yaml) and AGENTS.md's
+            mentions of the two follow it. Plans already on main are the record
+            and never move; a repository with ns3-tools.lock (AntHocNet) moves
+            through that lock, by release. One PR per repository on
+            org-bot/ns3-image-pin, updated in place when the lock moves again.
+            Daily (`all`) and on a push to main that changes the lock.
   release-lock  tools/checks/release_lock.py bump --write, in each repository
             with a root `<name>.lock` other than swarm-core.lock (that one is
             swarm-core-pin's, as its pin lines move with it) that
@@ -125,7 +137,8 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
   one repository on its `org-release` repository_dispatch, #479: a first
   release's concept DOI is recorded then, the daily run staying the backstop); `hourly`
   runs those and org-sync (the hourly schedule, so a deferred refresh lands, #505); `all`
-  runs epics, org-sync, zenodo, swarm-core-pin, release-lock, bestpractices, ns3-bugs and hosts.
+  runs epics, org-sync, zenodo, swarm-core-pin, ns3-image-pin, release-lock, bestpractices,
+  ns3-bugs and hosts.
 
   org-sync and swarm-core-pin each keep their own PR (#1119): the pin PR
   carries only what check-swarm-core-pin.py --bump writes, the template
@@ -152,7 +165,7 @@ the PRs it has not opened are deferred, each named on its own line, and the
 next run (hourly for org-sync, daily for the rest) proposes them. On
 2026-11-16 22 refresh PRs opened at once held a release's publish job queued
 for 19 minutes behind them. Updates in place and the release-driven tasks
-(swarm-core-pin, release-lock, release-aftercare) are never held back.
+(swarm-core-pin, ns3-image-pin, release-lock, release-aftercare) are never held back.
 ORG_BOT_BATCH=0 turns the throttle off.
 
 When a run changes files, the bot opens one PR per repository and task:
@@ -223,6 +236,11 @@ NS3_REGISTER = os.environ.get(
     "https://api.github.com/repos/swarm-routing/sim-tools/contents/docs/ns3-bugs.md?ref=main",
 )
 KNOWN_BUGS = os.path.join("templates", "install", "known-bugs.md")
+# the Go tool's binary (cmd/ns3-image-pin), copied out of the ci-tools image by
+# org-bot.yml; empty where that image does not ship it yet (the task then skips, #1207)
+NS3IMAGEPIN = os.environ.get("ORG_BOT_NS3IMAGEPIN", "")
+# the org's one simulator pin the ns3-image-pin task moves each repository to (#1206)
+NS3_IMAGE_LOCK = os.environ.get("ORG_BOT_NS3_IMAGE_LOCK", os.path.join(ROOT, "ns3-image.lock"))
 # the hosts x protocols table (#260), and where its configs are read from instead
 # of each repository's main (a directory of <repo>.toml, the self-test)
 ARCHITECTURE = os.path.join("docs", "architecture.md")
@@ -248,7 +266,7 @@ RELEASES = os.environ.get("ORG_BOT_RELEASES", "https://github.com")
 # the lock swarm-core-pin owns: its pin lines move with it
 SWARM_CORE_LOCK = "swarm-core.lock"
 # tasks whose PR lives on one branch, updated in place when the change moves on
-FIXED_BRANCH = {"swarm-core-pin", "release-lock"}
+FIXED_BRANCH = {"swarm-core-pin", "ns3-image-pin", "release-lock"}
 # a task that carries its partner's change too, leaving the partner's PR open (#478)
 CARRY = {"release-lock": "org-sync"}
 FANOUT = {"epics", "org-sync", "bestpractices"}  # throttled in batches (#505)
@@ -292,6 +310,18 @@ TASKS = {
         "recorded results, docs and "
         "campaign plans are never touched (#407). This repository's core tests and ns-3 "
         "suite run on this PR; when swarm-core moves again before it merges, the bot "
+        "updates this PR in place.",
+    },
+    "ns3-image-pin": {
+        "title": "chore(bench): move the ns-3 image and harness pins to ns3-image.lock (org-bot)",
+        "what": "swarm-routing/.github `ns3-image.lock`, the org's one simulator image and "
+        "harness (maintainer decision 2026-12-08, swarm-routing/.github#1197; #1207), moved. "
+        "Rewritten by `ns3-image-pin --bump --write` (swarm-routing/.github "
+        "`cmd/ns3-image-pin`): the routing-bench line of `.github/workflows/benchmark-cell.yml`, "
+        "the `image:` of the change-test template plan `tools/bench/campaigns/smoke.yaml` and "
+        "AGENTS.md's mentions of the two. Plans already on `main` are the record of what ran "
+        "and are never touched; a plan a PR adds must name the locked image, which "
+        "`ns3-image / pin` checks. When the lock moves again before this merges, the bot "
         "updates this PR in place.",
     },
     "release-lock": {
@@ -668,6 +698,36 @@ def generate(task, repo, clone, data, out, skip=None):
         if r.returncode:
             raise Failure(f"check-swarm-core-pin.py --bump: {r.stdout.strip() or r.stderr.strip()}")
         out.append(r.stdout.strip())
+        return out
+    elif task == "ns3-image-pin":
+        if not os.path.exists(os.path.join(clone, ".github", "workflows", "benchmark-cell.yml")):
+            return None  # no cells, nothing pinned
+        if not os.path.exists(NS3_IMAGE_LOCK):
+            print(f"{repo} ns3-image-pin: skipped, no {NS3_IMAGE_LOCK}")
+            return None
+        if not NS3IMAGEPIN:
+            print(
+                f"{repo} ns3-image-pin: skipped, no ns3-image-pin binary (the ci-tools image lacks it)"
+            )
+            return None
+        r = sh(
+            [NS3IMAGEPIN, "--lock", NS3_IMAGE_LOCK, "--root", clone, "--bump", "--write"],
+            check=False,
+        )
+        if r.returncode:
+            raise Failure(f"ns3-image-pin --bump: {r.stderr.strip() or r.stdout.strip()}")
+        out.append(r.stdout.strip())
+        # the fixed branch's target: the lock's digest and harness, read from it
+        with open(NS3_IMAGE_LOCK, encoding="utf-8") as fh:
+            kv = dict(
+                line.split("=", 1)
+                for line in fh.read().splitlines()
+                if "=" in line and not line.startswith("#")
+            )
+        out.append(
+            f"pin-target: {kv.get('IMAGE_OPTIMIZED_DIGEST', '').strip()} "
+            f"{kv.get('ROUTING_BENCH_REPO', '').strip()}@{kv.get('ROUTING_BENCH_BUILD_COMMIT', '').strip()}"
+        )
         return out
     elif task == "release-lock":
         locks = lock_files(clone)
@@ -1308,6 +1368,7 @@ def run(args, gh=None, clone_url=None):
             "org-sync",
             "zenodo",
             "swarm-core-pin",
+            "ns3-image-pin",
             "release-lock",
             "bestpractices",
             "ns3-bugs",
@@ -1443,6 +1504,7 @@ def main(argv=None):
             "org-sync",
             "zenodo",
             "swarm-core-pin",
+            "ns3-image-pin",
             "release-lock",
             "release-rebuild",
             "release-aftercare",
@@ -2162,6 +2224,149 @@ def self_test():
         check("bestpractices: a failing tool fails the repository", refused and "gamma" in refused)
     finally:
         BESTPRACTICES = real_bp
+    # ns3-image-pin (#1207): the Go tool (a fake here) moves a stale repository's pins to
+    # ns3-image.lock: one PR on org-bot/ns3-image-pin, its target in the body; a current
+    # repository and one with no cell workflow get none; the same target on the open PR
+    # is left alone, a moved lock updates it in place; no binary skips; a failing tool
+    # fails the repository
+    global NS3IMAGEPIN, NS3_IMAGE_LOCK
+    real_nip, real_lock = NS3IMAGEPIN, NS3_IMAGE_LOCK
+    NS3_IMAGE_LOCK = os.path.join(work, "ns3-image.lock")
+    old_c, new_c, newer_c = "1" * 40, "2" * 40, "3" * 40
+
+    def write_lock(commit):
+        with open(NS3_IMAGE_LOCK, "w") as fh:
+            fh.write(
+                "# the lock\nIMAGE_OPTIMIZED_DIGEST=sha256:" + "a" * 64 + "\n"
+                f"ROUTING_BENCH_REPO=swarm-routing/sim-tools\nROUTING_BENCH_BUILD_COMMIT={commit}\n"
+            )
+
+    write_lock(new_c)
+    fake_nip = os.path.join(work, "fake-ns3-image-pin")
+    with open(fake_nip, "w") as fh:
+        fh.write(
+            "#!/bin/sh\n"
+            '[ "$1" = --lock ] && [ "$3" = --root ] && [ "$5" = --bump ] && [ "$6" = --write ] || exit 2\n'
+            '[ -n "$NIP_FAIL" ] && { echo "ns3-image-pin: a broken lock" >&2; exit 2; }\n'
+            'f="$4/.github/workflows/benchmark-cell.yml"\n'
+            "c=$(sed -n 's/^ROUTING_BENCH_BUILD_COMMIT=//p' \"$2\")\n"
+            'if grep -q "@$c:" "$f"; then echo "ns3-image-pin: current"; exit 0; fi\n'
+            'sed "s|routing-bench=.*|routing-bench=swarm-routing/sim-tools@$c:ns3/routing-bench|" "$f" > "$f.new"\n'
+            'mv "$f.new" "$f"\n'
+            'echo "moved .github/workflows/benchmark-cell.yml:2"\n'
+        )
+    os.chmod(fake_nip, 0o700)  # owner only
+
+    def cell_repo(name, commit):
+        src = os.path.join(work, "src", name)
+        rel = os.path.join(src, ".github", "workflows", "benchmark-cell.yml")
+        os.makedirs(os.path.dirname(rel))
+        with open(rel, "w") as fh:
+            fh.write(
+                f"      dependencies: |\n        routing-bench=swarm-routing/ns3-tools@{commit}:ns3/routing-bench\n"
+            )
+        sh(["git", "init", "-q", "-b", "main", src], env=env)
+        sh(["git", "-C", src, "add", "-A"], env=env)
+        sh(["git", "-C", src, "commit", "-q", "-m", "init"], env=env)
+        sh(
+            ["git", "clone", "-q", "--bare", src, os.path.join(remotes, ORG, name + ".git")],
+            env=env,
+        )
+
+    cell_repo("pinstale", old_c)
+    cell_repo("pincurrent", new_c)
+    ndata = os.path.join(work, "ndata.json")
+    with open(ndata, "w") as fh:
+        json.dump(
+            {
+                "org": ORG,
+                "repos": [{"name": n, "epics": []} for n in ("alpha", "pinstale", "pincurrent")],
+            },
+            fh,
+        )
+    try:
+        NS3IMAGEPIN = ""
+        res, out = go(FakeGitHub(), task="ns3-image-pin", data=ndata)
+        check(
+            "ns3-image-pin: skipped without the binary",
+            "pinstale ns3-image-pin: skipped, no ns3-image-pin binary" in out
+            and all(r[2] is None for r in res),
+        )
+        NS3IMAGEPIN = fake_nip
+        gh = FakeGitHub()
+        res, out = go(gh, task="ns3-image-pin", data=ndata)
+        z_dir = os.path.join(remotes, ORG, "pinstale.git")
+        shown = sh(
+            [
+                "git",
+                "--git-dir",
+                z_dir,
+                "show",
+                "org-bot/ns3-image-pin:.github/workflows/benchmark-cell.yml",
+            ],
+            check=False,
+        ).stdout
+        post = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
+        target = f"pin-target: sha256:{'a' * 64} swarm-routing/sim-tools@{new_c}"
+        check(
+            "ns3-image-pin: a stale repository gets one PR on the fixed branch, "
+            "a current one and one with no cell workflow none",
+            [r[0] for r in res if r[2]] == ["pinstale"]
+            and res[[r[0] for r in res].index("pinstale")][2]["branch"] == "org-bot/ns3-image-pin"
+            and "pincurrent ns3-image-pin: up to date" in out
+            and f"routing-bench=swarm-routing/sim-tools@{new_c}:ns3/routing-bench" in shown
+            and len(post) == 1
+            and post[0][2]["title"]
+            == "chore(bench): move the ns-3 image and harness pins to ns3-image.lock (org-bot)"
+            and target in post[0][2]["body"],
+        )
+        open_pr = {
+            "number": 77,
+            "node_id": "PR_77",
+            "head": {"ref": "org-bot/ns3-image-pin", "repo": {"full_name": f"{ORG}/pinstale"}},
+            "body": target,
+        }
+        gh = FakeGitHub(open_prs=[open_pr])
+        res, out = go(gh, task="ns3-image-pin", repos="pinstale", data=ndata)
+        check(
+            "ns3-image-pin: the same target on the open PR is left alone",
+            "pinstale ns3-image-pin: already proposed in #77" in out
+            and not [c for c in gh.calls if c[0] in ("POST", "PATCH") and "/pulls" in c[1]],
+        )
+        write_lock(newer_c)
+        gh = FakeGitHub(open_prs=[open_pr])
+        res, out = go(gh, task="ns3-image-pin", repos="pinstale", data=ndata)
+        shown = sh(
+            [
+                "git",
+                "--git-dir",
+                z_dir,
+                "show",
+                "org-bot/ns3-image-pin:.github/workflows/benchmark-cell.yml",
+            ],
+            check=False,
+        ).stdout
+        patch = [c for c in gh.calls if c[0] == "PATCH" and c[1].endswith("/pulls/77")]
+        check(
+            "ns3-image-pin: a moved lock updates the open PR in place",
+            "pinstale ns3-image-pin: updated #77 on org-bot/ns3-image-pin" in out
+            and newer_c in shown
+            and len(patch) == 1
+            and newer_c in patch[0][2]["body"],
+        )
+        os.environ["NIP_FAIL"] = "1"
+        try:
+            go(FakeGitHub(), task="ns3-image-pin", repos="pinstale", data=ndata)
+            refused = None
+        except Failure as e:
+            refused = str(e)
+        finally:
+            os.environ.pop("NIP_FAIL", None)
+        check(
+            "ns3-image-pin: a failing tool fails the repository", refused and "pinstale" in refused
+        )
+    finally:
+        NS3IMAGEPIN, NS3_IMAGE_LOCK = real_nip, real_lock
     # swarm-core-pin (#208): a stale pin gets one PR on org-bot/swarm-core-pin, a current
     # one none, a repository with no pin is skipped, and a second swarm-core move
     # updates that same PR (branch pushed again, body rewritten)

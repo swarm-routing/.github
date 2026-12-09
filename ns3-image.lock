@@ -1,0 +1,21 @@
+# The org's one simulator pin (swarm-routing/.github#1206, epic #1205; maintainer
+# decision 2026-12-08, #1197): every registered or published campaign of every
+# protocol runs on this ns3-dev image and this routing-bench commit. Written by
+# tools/checks/ns3_image_lock.py from the registry and the harness's release,
+# never typed; moved by `bump` in a PR. IMAGE_OPTIMIZED_DIGEST is the campaigns'
+# image, DEBUG and SANITIZED are CI's. ROUTING_BENCH_BUILD_COMMIT is the commit
+# the cells build: the release's, or a later one until a release carries it.
+NS3_VERSION=3.49
+NS3_IMAGE_REPO=ghcr.io/swarm-routing/ns3-dev
+NS3_IMAGE_PATCHES=none
+IMAGE_OPTIMIZED_DIGEST=sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+IMAGE_OPTIMIZED_REVISION=9d86ec58448b56e87705466f3cb8c3792bb1f5d5
+IMAGE_DEBUG_DIGEST=sha256:fe8b5b6103452c734f41725ef4dc314178d8bdf1fea8435c189126b45c4e6cfb
+IMAGE_DEBUG_REVISION=9d86ec58448b56e87705466f3cb8c3792bb1f5d5
+IMAGE_SANITIZED_DIGEST=sha256:7d760cd29d2559d42ca3df4183cd959b82caab798af06f9dbf912253ea98d858
+IMAGE_SANITIZED_REVISION=9d86ec58448b56e87705466f3cb8c3792bb1f5d5
+ROUTING_BENCH_REPO=swarm-routing/sim-tools
+ROUTING_BENCH_TAG=v1.2.0
+ROUTING_BENCH_COMMIT=8c1a9b36d1aa4f20242b24b8692c69256b1f8564
+ROUTING_BENCH_VERSION=1.2.0
+ROUTING_BENCH_BUILD_COMMIT=5c2e6b93e85863f29c948f7aff0eeae46e32a251

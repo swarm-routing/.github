@@ -26,3 +26,12 @@ jobs:
       core-roots: ''
       exclude: '^(\.claude|\.devcontainer)/'
       core-deps: swarm-routing/swarm-adapter-ns3@ff097aeb1f6237fb9796ff4713e91524fb5b4d3f:core
+      # the ns-3 fixture modules of ns3-ci-selftest.yml and ns3-image-selftest.yml are
+      # GPL-2.0-only (LICENSING.md): the list tools/checks/check-headers-repo.sh gives ci.yml
+      gpl-only: >-
+        tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
+        tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
+        tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc

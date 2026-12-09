@@ -1,0 +1,23 @@
+# A fixture: a protocol's change-test smoke plan, head against base, the
+# shape of the protocol repositories' tools/bench/campaigns/smoke.yaml.
+generation: smoke-fixture
+ref: main
+repo: swarm-routing/fixture
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+pins:
+  base: {source_sha: 1111111111111111111111111111111111111111}
+  head: {source_sha: 2222222222222222222222222222222222222222}
+
+arms:
+  base: ""
+  head: ""
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --pause=30 --firstRun=1 --runs=20 --protocols=fixture"}}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --pause=300 --firstRun=1 --runs=20 --protocols=fixture"}}
+
+jobs:
+  - {arms: [base, head], cells: "*", inputs: {protocols: "fixture"}}
