@@ -1,0 +1,10 @@
+old/grid-rwp	ns-3 ?	ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b	18cbceb5c61a5a75a0f5a5372d12da9e4f750d26	routing-compare --scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=ara
+old/static-mesh	ns-3 ?	ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b	18cbceb5c61a5a75a0f5a5372d12da9e4f750d26	routing-compare --scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=ara
+new/grid-rwp	ns-3 ?	ghcr.io/swarm-routing/ns3-dev@sha256:fe8b5b6103452c734f41725ef4dc314178d8bdf1fea8435c189126b45c4e6cfb	18cbceb5c61a5a75a0f5a5372d12da9e4f750d26	routing-compare --scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=ara
+new/static-mesh	ns-3 ?	ghcr.io/swarm-routing/ns3-dev@sha256:fe8b5b6103452c734f41725ef4dc314178d8bdf1fea8435c189126b45c4e6cfb	18cbceb5c61a5a75a0f5a5372d12da9e4f750d26	routing-compare --scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --firstRun=1 --runs=20 --protocols=ara
+4 job(s), cap 4, ref main, source_sha 18cbceb5c61a5a75a0f5a5372d12da9e4f750d26
+limit	old/grid-rwp	~2.6 min	ok
+limit	old/static-mesh	~2.6 min	ok
+limit	new/grid-rwp	~2.6 min	ok
+limit	new/static-mesh	~2.6 min	ok
+limit	0 of 4 job(s) over 238 min (70% of the 340-min step limit)

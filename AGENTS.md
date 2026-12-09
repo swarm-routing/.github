@@ -330,6 +330,7 @@ changing what the row names.
 | Change the CI every protocol repo runs | `.github/workflows/reusable-ns3-ci.yml` |
 | Build a protocol's release or campaign image | `.github/workflows/reusable-ns3-image.yml` |
 | Run one benchmark cell of any protocol repository | `.github/workflows/reusable-benchmark-cell.yml` |
+| Change the one ns-3 image and routing-bench commit every protocol's campaigns run on | `ns3-image.lock`, `tools/checks/ns3_image_lock.py`; CONTRIBUTING "Dependencies" |
 | Publish a C++ core as a vcpkg port, or consume one from outside the org | swarm-routing/vcpkg-registry; `reusable-release.yml` input `vcpkg-ports`; CONTRIBUTING "Dependencies" |
 | Cut a release of any org repository, or change how releases are made | `.github/workflows/reusable-release.yml` |
 | Turn on SonarQube Cloud or Codecov for a C++ repo | `reusable-ns3-ci.yml` input `sonar`, `reusable-codecov.yml`, `templates/quality/` |
@@ -350,6 +351,7 @@ changing what the row names.
 | Change the org landing page | `profile/README.md` |
 | Give a workflow the bot's token, or check the org App's permissions | `.github/actions/bot-token`; CONTRIBUTING "The bot's GitHub App" |
 | Keep epic lists, org-managed files and protocol repositories' swarm-core pins current without hand PRs | `tools/org-bot/org_bot.py`, `org-bot.yml` |
+| Move or check every protocol's simulator image and harness pins (`ns3-image / pin`) | `cmd/ns3-image-pin`, org-bot task `ns3-image-pin`, `reusable-ns3-image-pin.yml`, `templates/workflows/ns3-image-pin.yml` (#1207); the image check of a lock bump: `ns3-image-check.yml`, `cmd/ns3-image-check` (#1208) |
 | Change how security alerts are ticketed or fixed (the tickets, the SLA, the agent, its rules, the guard) | `cmd/security-alerts`, `reusable-security-autofix.yml`, `templates/security-autofix/prompt.md`, `cmd/security-autofix`; CONTRIBUTING "Security alerts" (#629) |
 | Check that every release is on Zenodo, or archive a missed one | `tools/zenodo/zenodo.py`, `zenodo.yml` |
 | Register a repository for the OpenSSF Best Practices badge, or check its entry | `cmd/bestpractices` (Go), `bestpractices.yml`, org-bot task `bestpractices` |

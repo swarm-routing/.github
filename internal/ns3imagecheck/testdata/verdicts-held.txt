@@ -1,0 +1,4 @@
+# image ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b = ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+new	grid-rwp	fixture	paired 95% CI (n=20): dPDR +0.12 [-0.30,+0.54]pp p=0.62  d_d99 -1.00 [-9.00,+7.00]ms p=0.8  d_NRL -0.01 [-0.05,+0.03] p=0.71 -> PAIRED-NOISE
+new	static-mesh	fixture	paired 95% CI (n=20): dPDR +0.00 [+0.00,+0.00]pp p=n/a  d_d99 +0.00 [+0.00,+0.00]ms p=n/a  d_NRL +0.00 [+0.00,+0.00] p=n/a -> PAIRED-NOISE
+new	grid-rwp	fixture - aodv	paired 95% CI (n=20): dPDR +5.00 [+4.00,+6.00]pp p=0.001 -> PAIRED-IMPROVED

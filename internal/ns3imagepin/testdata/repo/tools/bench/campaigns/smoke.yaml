@@ -1,0 +1,6 @@
+# A fixture: the change-test template plan, on the lock's image.
+generation: smoke-fixture
+repo: swarm-routing/fixture
+workflow: benchmark-cell.yml
+image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+cells: {}

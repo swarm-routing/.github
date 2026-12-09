@@ -955,6 +955,88 @@ first; the site's WebAssembly build follows
   refusal is a warning in the job, and then a person merges it). For a
   missed release a person runs the same command and opens the PR.
 
+### One simulator image and harness: `ns3-image.lock`
+
+Maintainer decision 2026-12-08 (#1197, epic #1205): every protocol runs its
+registered and published campaigns on one shared ns-3 image and one
+routing-bench commit, whatever the protocol. `ns3-image.lock`, at the root of
+this repository, is the pin, written by `tools/checks/ns3_image_lock.py`
+from the registry and the harness's release, never typed:
+
+- `NS3_VERSION`, `NS3_IMAGE_REPO` and `NS3_IMAGE_PATCHES`: the ns-3 release,
+  the image (`ghcr.io/swarm-routing/ns3-dev`) and the sim-tools `NS3-NNN`
+  patches it carries (`none` today), read from the image's labels;
+- `IMAGE_<PROFILE>_DIGEST` and `IMAGE_<PROFILE>_REVISION`: for `OPTIMIZED`
+  (campaigns), `DEBUG` and `SANITIZED` (CI), the digest of the index the
+  `<ns3>-<profile>` tag names and the sim-containers commit that built it;
+- `ROUTING_BENCH_TAG`, `ROUTING_BENCH_COMMIT` and `ROUTING_BENCH_VERSION`: the
+  sim-tools release the harness is (v1.1.3 or later: the NS3-001 guard) and
+  the commit its tag names;
+- `ROUTING_BENCH_BUILD_COMMIT`: the commit the cells build. It is the
+  release's commit, or a later commit of sim-tools until a release carries it;
+  `bump` moves it to the release's commit as soon as a release does.
+
+A bug found on a new image gets its RCAPA first (`NS3-NNN` in sim-tools), its
+fix in sim-tools (`ns3/patches/NS3-NNN/`) and a patched base image from
+sim-containers; the lock then moves to that image's digest. A protocol
+repository never edits the lock: org-bot's `ns3-image-pin` task moves each
+repository's pins to it and `ns3-image / pin` checks them (#1207).
+`ns3_image_lock.py verify ns3-image.lock` checks the lock against the
+registry and the repository, read-only.
+
+A repository's pins on the lock are three (#1207):
+- the routing-bench line of `.github/workflows/benchmark-cell.yml`
+  (`routing-bench=<ROUTING_BENCH_REPO>@<ROUTING_BENCH_BUILD_COMMIT>:...`), which
+  every cell of every plan builds;
+- the `image:` of the change-test template plan
+  `tools/bench/campaigns/smoke.yaml` (`<NS3_IMAGE_REPO>@<IMAGE_OPTIMIZED_DIGEST>`);
+- AGENTS.md's mentions of the two.
+
+Plan files already on `main` are the record of what ran, and nothing moves
+or checks them. `cmd/ns3-image-pin` reads and moves the pins:
+- **org-bot's `ns3-image-pin` task** runs it with `--bump --write`, daily and
+  on every push that changes the lock. It opens one PR per repository on
+  `org-bot/ns3-image-pin`, updated in place when the lock moves again.
+- **The `ns3-image / pin` check** (`reusable-ns3-image-pin.yml`; org-sync
+  renders its caller into every repository with `benchmark-cell.yml`) fails
+  a PR that adds a plan file not naming the locked image, or one whose cells
+  would build a harness off the lock.
+- **A stale template pin** is a warning on a PR or merge group. On `main` it
+  is red only while the bump PR is open, as `swarm-core / pin` handles it
+  (#586).
+
+A repository with no cell workflow has nothing to pin. AntHocNet, with its
+own `ns3-tools.lock`, moves by release.
+
+**The image check** (`ns3-image-check.yml`, `cmd/ns3-image-check`; #1208)
+runs before a new campaign image is accepted. It runs on a pull request that
+changes the lock's `IMAGE_OPTIMIZED_DIGEST`. On any other pull request, on a
+merge group and on a fork's PR it reports green with nothing run. For each
+protocol repository that has `benchmark-cell.yml` and
+`tools/bench/campaigns/smoke.yaml` and no `ns3-tools.lock`, it:
+
+1. derives an image-control plan from the smoke plan: arms `old` (the locked
+   image, the control) and `new` (the candidate), one commit (the
+   repository's `main`), the smoke's cells and seeds (20 paired per cell), and
+   `isolates: image`, or `isolates: ns3` when the ns-3 release moves too;
+2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
+   (cost.py's fit over the repository's committed cells) is summed against
+   `BUDGET_MINUTES` per repository, and an estimate over that, or a job of
+   unknown cost, refuses the run;
+3. runs it in the repository with sim-tools at the lock's
+   `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
+   `collect`, `verdicts`;
+4. reads `new` against `old` for every cell and protocol. A dPDR or d_NRL 95 %
+   interval that excludes zero is a move.
+
+The verdict lines go into one comment on the PR. A move fails the required
+check `ns3-image check`, which blocks the bump, and opens an `NS3-NNN` RCAPA ticket
+in swarm-routing/sim-tools (`rcapa.py open`, one per candidate digest). The
+fix then goes into sim-tools' `ns3/patches/`, sim-containers builds a
+patched base image from it, and that image's own bump PR is checked again. A
+run refused by the budget, or a cell that did not run, also fails the check,
+and nothing is opened: the bump waits until the check has run.
+
 ### Action pins
 
 Every third-party action is pinned by commit SHA with its `# vX.Y.Z` comment
