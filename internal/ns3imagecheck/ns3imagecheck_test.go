@@ -249,16 +249,21 @@ func TestGate(t *testing.T) {
 		code         int
 		want         string
 	}{
-		{"success", "false", 0, "judge=false"},
-		{"success", "", 0, "judge=false"},
-		{"success", "true", 0, "judge=true"},
+		// a pass's stdout is exactly the one GITHUB_OUTPUT record (CodeRabbit on #1228)
+		{"success", "false", 0, "judge=false\n"},
+		{"success", "", 0, "judge=false\n"},
+		{"success", "true", 0, "judge=true\n"},
 		{"failure", "", 1, `the bump job ended "failure"`},
 		{"failure", "true", 1, `the bump job ended "failure"`},
 		{"cancelled", "false", 1, `ended "cancelled"`},
 		{"skipped", "", 1, `ended "skipped"`},
 	} {
 		code, out, _ := run("gate", "--bump-result", c.result, "--bump", c.bump)
-		if code != c.code || !strings.Contains(out, c.want) {
+		ok := code == c.code && strings.Contains(out, c.want) && !strings.Contains(out, "judge=") == (c.code != 0)
+		if c.code == 0 {
+			ok = code == 0 && out == c.want
+		}
+		if !ok {
 			t.Errorf("gate %s/%q: %d %q, want %d %q", c.result, c.bump, code, out, c.code, c.want)
 		}
 	}

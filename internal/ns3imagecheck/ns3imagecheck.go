@@ -381,8 +381,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if !judge {
+			// stdout is the step's GITHUB_OUTPUT: the one `judge=` record, the diagnostic on stderr
 			fmt.Fprintln(stdout, "judge=false")
-			fmt.Fprintln(stdout, "ns3-image-check: not a bump of the campaign image: nothing to check")
+			fmt.Fprintln(stderr, "ns3-image-check: not a bump of the campaign image: nothing to check")
 			return 0
 		}
 		fmt.Fprintln(stdout, "judge=true")

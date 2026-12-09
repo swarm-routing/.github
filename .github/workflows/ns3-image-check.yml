@@ -327,8 +327,11 @@ jobs:
             sleep $((i * 15))
           done
           if [ "$tool" = true ]; then
-            # pipefail: the tool's exit 1 (a bump job that did not succeed) fails the step
-            docker run --rm "$IMG" ns3-image-check gate --bump-result "$BUMP_RESULT" --bump "$BUMP" | tee -a "$GITHUB_OUTPUT"
+            # the tool's exit 1 (a bump job that did not succeed) fails the step; only its
+            # `judge=` record goes to GITHUB_OUTPUT, never a diagnostic line
+            out=$(docker run --rm "$IMG" ns3-image-check gate --bump-result "$BUMP_RESULT" --bump "$BUMP")
+            echo "$out"
+            grep -x 'judge=\(true\|false\)' <<< "$out" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$BUMP_RESULT" != success ]; then
