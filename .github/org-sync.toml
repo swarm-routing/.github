@@ -12,7 +12,9 @@ description = "Org-wide defaults for every swarm-routing repository: contributin
 homepage = "https://swarm-routing.github.io/projects/org-commons/"
 topics = ["github-actions", "reusable-workflows", "ci", "org-templates", "licensing", "automation", "swarm-intelligence", "ns-3"]
 ruleset = "tooling"
-required_checks = ["lint", "python / python", "title / title", "review / coderabbit", "ci-tools image gate"]
+# `ns3-image check`: the image check of an ns3-image.lock bump (#1208; maintainer decision
+# 2026-12-09), the check run its verdict job reports on every PR and merge group
+required_checks = ["lint", "python / python", "title / title", "review / coderabbit", "ci-tools image gate", "ns3-image check"]
 # Merge through a merge queue (swarm-routing/.github#130); every workflow behind a required
 # check also runs on merge_group.
 merge_queue = true
