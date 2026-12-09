@@ -162,12 +162,13 @@ on:
       - 'tools/zenodo/**'
       - 'tools/checks/check-swarm-core-pin.py'
       - 'tools/checks/release_lock.py'
+      - 'ns3-image.lock'  # ns3-image-pin (#1207): the lock moved, every protocol follows
   workflow_dispatch:
     inputs:
       task:
         description: 'What to refresh'
         type: choice
-        options: [all, epics, org-sync, zenodo, swarm-core-pin, release-lock, release, hourly, release-rebuild, release-aftercare, bestpractices, ns3-bugs, hosts, branch-sweep, release-sync, project-sync, security-alerts, security-report, ticket-audit, action-pins, ci-tools-digest]
+        options: [all, epics, org-sync, zenodo, swarm-core-pin, ns3-image-pin, release-lock, release, hourly, release-rebuild, release-aftercare, bestpractices, ns3-bugs, hosts, branch-sweep, release-sync, project-sync, security-alerts, security-report, ticket-audit, action-pins, ci-tools-digest]
         default: all
       repos:
         description: 'Comma-separated repository names (default: every public repo)'
@@ -329,11 +330,11 @@ jobs:
           persist-credentials: false
       - name: Self-test
         run: python3 -I tools/org-bot/org_bot.py --self-test
-      - name: The bestpractices and ns3-bugs tools (the ci-tools image's binaries, by digest)
-        if: env.TASK == 'all' || env.TASK == 'bestpractices' || env.TASK == 'ns3-bugs'
+      - name: The bestpractices, ns3-bugs and ns3-image-pin tools (the ci-tools image's binaries, by digest)
+        if: env.TASK == 'all' || env.TASK == 'bestpractices' || env.TASK == 'ns3-bugs' || env.TASK == 'ns3-image-pin'
         timeout-minutes: 3
         env:
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -euo pipefail
           .github/actions/pull-ci-tools/docker-retry.sh pull "$IMG"  # with retries (#645)
@@ -345,6 +346,13 @@ jobs:
             echo "ORG_BOT_NS3BUGS=$RUNNER_TEMP/ns3-bugs" >> "$GITHUB_ENV"
           else
             echo "::notice::the pinned ci-tools image has no ns3-bugs yet; the ns3-bugs task skips"
+          fi
+          # ns3-image-pin (#1207): each protocol's pins on ns3-image.lock; an
+          # image from before cmd/ns3-image-pin lacks it, and the task then skips
+          if docker cp "$id:/usr/local/bin/ns3-image-pin" "$RUNNER_TEMP/ns3-image-pin" 2> /dev/null; then
+            echo "ORG_BOT_NS3IMAGEPIN=$RUNNER_TEMP/ns3-image-pin" >> "$GITHUB_ENV"
+          else
+            echo "::notice::the pinned ci-tools image has no ns3-image-pin yet; the ns3-image-pin task skips"
           fi
           docker rm "$id" > /dev/null
           "$RUNNER_TEMP/bestpractices" --help > /dev/null
@@ -478,7 +486,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=()
@@ -551,7 +559,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=()
@@ -575,7 +583,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=()
@@ -657,7 +665,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=(sweep)
@@ -835,7 +843,7 @@ jobs:
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=()
@@ -914,7 +922,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           # at most 25 new tickets a run, the highest priority and the oldest first;
@@ -984,7 +992,7 @@ jobs:
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f1319745a881ff14f22baa32517057de76acba6e027d17655f73f6c8ddd2c6d8  # promoted from bbb81f9
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5  # promoted from 6aa88ac
         run: |
           set -o pipefail
           args=()
