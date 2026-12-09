@@ -329,7 +329,9 @@ jobs:
           if [ "$tool" = true ]; then
             # the tool's exit 1 (a bump job that did not succeed) fails the step; only its
             # `judge=` record goes to GITHUB_OUTPUT, never a diagnostic line
-            out=$(docker run --rm "$IMG" ns3-image-check gate --bump-result "$BUMP_RESULT" --bump "$BUMP")
+            if ! out=$(docker run --rm "$IMG" ns3-image-check gate --bump-result "$BUMP_RESULT" --bump "$BUMP"); then
+              echo "$out"; exit 1
+            fi
             echo "$out"
             grep -x 'judge=\(true\|false\)' <<< "$out" >> "$GITHUB_OUTPUT"
             exit 0
