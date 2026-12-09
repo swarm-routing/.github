@@ -19,7 +19,8 @@ name: ns3-image check
 #   main; `isolates: image`, or `ns3` when the ns-3 release moves too).
 #   Before anything is dispatched, `ns3-campaign plan`'s estimate (the `limit`
 #   lines, cost.py's fit over the repository's committed cells) is summed and
-#   refused over BUDGET_MINUTES or when any job's cost is unknown
+#   refused over BUDGET_MINUTES (a repository in BUDGET_OVERRIDES: its own) or
+#   when any job's cost is unknown
 #   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at the lock's
 #   ROUTING_BENCH_BUILD_COMMIT, dispatches the cells in that repository
 #   with the org bot's token, waits, collects and prints `verdicts`, and
@@ -50,6 +51,9 @@ env:
   IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
+  # a repository's own budget where its smoke costs more, by the maintainer's
+  # decision recorded on #1208; any repository not named keeps BUDGET_MINUTES
+  BUDGET_OVERRIDES: '{"BeeAdHoc": 240}'
 
 jobs:
   bump:
@@ -226,8 +230,9 @@ jobs:
           set -euo pipefail
           python3 -m ns3_tool.campaign plan "$OUT/plan.json" > "$OUT/plan.txt" 2>&1
           cat "$OUT/plan.txt"
+          minutes=$(jq -rn --arg r "${REPO#*/}" --arg d "$BUDGET_MINUTES" 'env.BUDGET_OVERRIDES | fromjson | .[$r] // ($d | tonumber)')
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
-            ns3-image-check budget --minutes "$BUDGET_MINUTES" /out/plan.txt | tee "$OUT/budget.txt"
+            ns3-image-check budget --minutes "$minutes" /out/plan.txt | tee "$OUT/budget.txt"
       - name: Bot token
         id: bot
         uses: ./.github/actions/bot-token

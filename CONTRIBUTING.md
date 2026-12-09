@@ -1021,8 +1021,9 @@ protocol repository that has `benchmark-cell.yml` and
    `isolates: image`, or `isolates: ns3` when the ns-3 release moves too;
 2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
    (cost.py's fit over the repository's committed cells) is summed against
-   `BUDGET_MINUTES` per repository, and an estimate over that, or a job of
-   unknown cost, refuses the run;
+   `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
+   gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
+   240), and an estimate over that, or a job of unknown cost, refuses the run;
 3. runs it in the repository with sim-tools at the lock's
    `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
    `collect`, `verdicts`;
