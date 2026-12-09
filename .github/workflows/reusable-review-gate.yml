@@ -128,7 +128,12 @@ jobs:
             echo "::error::timeout-minutes must be a positive number, got '$MINUTES'"; exit 1; }
           args=(--timeout "$secs" --interval 30)
           if [ "$REQUIRE_HEAD" = true ]; then
-            args+=(--require-head --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES" --approved-bot-authors "$APPROVED_BOTS")
+            args+=(--require-head --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES")
+            # a pr_status.py from before #1230 (an older org-ref, or a PR head from before it)
+            # has no such option and would exit 2: pass it only where the tool defines it
+            if grep -qF -- '--approved-bot-authors' org/tools/pr-status/pr_status.py; then
+              args+=(--approved-bot-authors "$APPROVED_BOTS")
+            fi
           fi
           # one line; exit 0: passed (a `timeout:` too, without --require-head), 1: unreviewed, 2: an error
           rc=0
