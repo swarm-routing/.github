@@ -30,8 +30,9 @@ name: ns3-image check
 #   per candidate digest) and fails the check, which blocks the bump. The fix
 #   goes into sim-tools ns3/patches/ and a patched base image from
 #   swarm-routing/sim-containers, re-checked by its own bump PR.
-# The check is `ns3-image check / verdict`; making it required is the
-# maintainer's (this repository's [settings]).
+# The check run is `ns3-image check` (the verdict job's name), required in this
+# repository's [settings] (maintainer decision 2026-12-09, #1208). It runs on
+# every PR and merge group, never skipped: see the verdict job.
 on:
   pull_request:
   merge_group:
@@ -281,8 +282,13 @@ jobs:
           retention-days: 7
 
   verdict:
+    # The required check, named `ns3-image check` (#1208): it always runs, so it is
+    # never `skipped` (which GitHub counts as passing), and decides inside. A bump
+    # job that succeeded and found no bump passes; one that did not succeed fails,
+    # so a broken bump job cannot let a bump through; a bump is judged below.
+    name: ns3-image check
     needs: [bump, smoke]
-    if: always() && needs.bump.outputs.bump == 'true'
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -300,14 +306,51 @@ jobs:
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
+      - name: Gate (ns3-image-check gate)
+        id: gate
+        timeout-minutes: 3  # a pull of about 15 MB with retries, a run of a second
+        env:
+          BUMP_RESULT: ${{ needs.bump.result }}
+          BUMP: ${{ needs.bump.outputs.bump }}
+        run: |
+          set -euo pipefail
+          # the decision is ns3-image-check gate's (tested in internal/ns3imagecheck);
+          # while the pinned ci-tools image lacks the tool (or cannot be pulled),
+          # the same rule is applied here: a bump job that did not succeed fails,
+          # one that succeeded with no bump passes, a bump is judged
+          tool=false
+          for i in 1 2 3; do
+            if docker pull -q "$IMG" > /dev/null 2>&1; then
+              docker run --rm "$IMG" list | grep -qx ns3-image-check && tool=true
+              break
+            fi
+            sleep $((i * 15))
+          done
+          if [ "$tool" = true ]; then
+            # pipefail: the tool's exit 1 (a bump job that did not succeed) fails the step
+            docker run --rm "$IMG" ns3-image-check gate --bump-result "$BUMP_RESULT" --bump "$BUMP" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$BUMP_RESULT" != success ]; then
+            echo "::error::the bump job ended '$BUMP_RESULT': the image check did not run, so it cannot pass"; exit 1
+          fi
+          if [ "$BUMP" = true ]; then
+            echo "judge=true" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "judge=false" | tee -a "$GITHUB_OUTPUT"
+            echo "not a bump of the campaign image: nothing to check"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.judge == 'true'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.gate.outputs.judge == 'true'
         with:
           pattern: ns3-image-check-*
           path: results
       - name: Bot token
+        if: steps.gate.outputs.judge == 'true'
         id: bot
         uses: ./.github/actions/bot-token
         with:
@@ -315,6 +358,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
       - name: The verdict on the PR; a move opens its RCAPA in sim-tools
+        if: steps.gate.outputs.judge == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BOT_TOKEN: ${{ steps.bot.outputs.token }}

@@ -211,6 +211,17 @@ func moved(loS, hiS, pS string) bool {
 	return err == nil && p < 0.05
 }
 
+// Gate is the required check's first decision, from the `bump` job's result and
+// output: judge (a bump that ran), pass (a bump job that succeeded and found no
+// bump), or an error (the bump job did not succeed: failed, cancelled, skipped;
+// never a pass, so a broken bump job cannot let a bump through unchecked).
+func Gate(bumpResult, bump string) (judge bool, err error) {
+	if bumpResult != "success" {
+		return false, fmt.Errorf("the bump job ended %q: the image check did not run, so it cannot pass", bumpResult)
+	}
+	return bump == "true", nil
+}
+
 // Judge reads `ns3-campaign verdicts`' stdout.
 func Judge(verdicts string) []Finding {
 	var out []Finding
@@ -248,6 +259,7 @@ const usage = `usage: ns3-image-check bump BASE.lock HEAD.lock
        ns3-image-check derive SMOKE.yaml --source-sha SHA --old IMAGE --new IMAGE [--isolates image|ns3] [--out FILE]
        ns3-image-check budget --minutes N PLAN-OUTPUT
        ns3-image-check judge [--repo R] VERDICTS
+       ns3-image-check gate --bump-result RESULT [--bump true|false]
 `
 
 // Main is the command: 0 ok (no bump, within budget, nothing moved), 1 a
@@ -267,6 +279,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	isolates := fs.String("isolates", "image", "derive: image, or ns3 when the ns-3 release moves too")
 	minutes := fs.Float64("minutes", 0, "budget: the runner-minutes the check may spend")
 	repo := fs.String("repo", "", "judge: the repository, for the lines")
+	bumpResult := fs.String("bump-result", "", "gate: the bump job's result (success, failure, cancelled, skipped)")
+	bumpOut := fs.String("bump", "", "gate: the bump job's `bump` output")
 	// flags may follow the positional arguments
 	var pos []string
 	rest := args[1:]
@@ -355,6 +369,23 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		fmt.Fprintf(stdout, "budget: ok, %.1f runner-minutes over %d job(s), within %.0f\n", total, jobs, *minutes)
+		return 0
+	case "gate":
+		if len(pos) != 0 || *bumpResult == "" {
+			fs.Usage()
+			return 2
+		}
+		judge, err := Gate(*bumpResult, *bumpOut)
+		if err != nil {
+			fmt.Fprintf(stdout, "::error::%v\n", err)
+			return 1
+		}
+		if !judge {
+			fmt.Fprintln(stdout, "judge=false")
+			fmt.Fprintln(stdout, "ns3-image-check: not a bump of the campaign image: nothing to check")
+			return 0
+		}
+		fmt.Fprintln(stdout, "judge=true")
 		return 0
 	case "judge":
 		if len(pos) != 1 {
