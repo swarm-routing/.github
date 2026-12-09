@@ -72,7 +72,10 @@ review of an older head does not count (#507). Its check run does not count
 either: it completes `neutral` on a rate limit and `skipped` on a skipped
 review. It also passes on `exempt: ...` (a PR opened by one of `--bot-authors`
 from a branch under one of `--bot-branches`: org-bot's refresh PRs, rendered
-from templates reviewed here, which CodeRabbit skips as a bot's) and `draft`
+from templates reviewed here, which CodeRabbit skips as a bot's), `approved
+<sha7>: ...` (a PR opened by one of `--approved-bot-authors`, default
+Dependabot, whose head commit carries an APPROVED review, the reviewer's
+latest there, from a user with write access or more: #1230) and `draft`
 (CodeRabbit does not review drafts; the gate runs again when the PR is marked
 ready). While CodeRabbit has only said it will not review (a rate limit, a
 skipped review, a used-up quota) it keeps waiting, and `--timeout` seconds
@@ -911,6 +914,38 @@ def bot_exempt(pr, args):
     )
 
 
+WRITE_PERMISSIONS = ("admin", "maintain", "write")
+
+
+def approved_at_head(gh, pr, repo, args):
+    """`approved: ...` for a PR one of `--approved-bot-authors` opened whose
+    head commit carries an APPROVED review, the reviewer's latest at that
+    commit, from a user with write access or more; else "" (#1230:
+    Dependabot's PRs, which CodeRabbit skips as a bot's). An approval of an
+    older head does not count, so a new push needs a new approval."""
+    login = (pr.get("user") or {}).get("login") or ""
+    if login not in split_list(getattr(args, "approved_bot_authors", "")):
+        return ""
+    sha, latest = pr["head"]["sha"], {}
+    for r in gh.paged(f"repos/{repo}/pulls/{pr['number']}/reviews"):
+        who = (r.get("user") or {}).get("login")
+        if who and r.get("commit_id") == sha and r.get("state") != "COMMENTED":
+            latest[who] = r.get("state")  # oldest first: the last one stands
+    for who, state in sorted(latest.items()):
+        if state != "APPROVED":
+            continue
+        perm = gh.get(f"repos/{repo}/collaborators/{who}/permission") or {}
+        if (
+            perm.get("permission") in WRITE_PERMISSIONS
+            or perm.get("role_name") in WRITE_PERMISSIONS
+        ):
+            return (
+                f"approved {sha[:7]}: {login}'s PR, approved at its head by {who} "
+                "(write access); not reviewed by CodeRabbit (#1230)"
+            )
+    return ""
+
+
 def gate_poll(gh, repo, n, args):
     """One look at the PR: (the line that ends the gate, or None to poll again;
     CodeRabbit's last reason for not reviewing, or ""). Raises Failure when a
@@ -926,6 +961,9 @@ def gate_poll(gh, repo, n, args):
     sha = pr["head"]["sha"]
     if coderabbit_reviewed_head(gh, repo, n, sha):
         return f"reviewed {sha[:7]}: CodeRabbit reviewed the head commit", ""
+    approved = approved_at_head(gh, pr, repo, args)
+    if approved:
+        return approved, ""
     return None, coderabbit_declined(gh, repo, n, last_ready(gh, repo, n))
 
 
@@ -1264,6 +1302,12 @@ def parser():
         "--bot-branches",
         default="org-bot/,bot/",
         help="comma-separated branch prefixes of the exempt bots' PRs (default %(default)s)",
+    )
+    g.add_argument(
+        "--approved-bot-authors",
+        default="dependabot[bot]",
+        help="with --require-head: comma-separated PR authors whose PRs also pass on an "
+        "APPROVED review of the head by a user with write access (#1230; default %(default)s)",
     )
     m = sub.add_parser("merge", help="wait for green, squash-merge in order")
     m.add_argument("refs", nargs="+", metavar="REPO#N")
@@ -2529,8 +2573,12 @@ def self_test():
     # skipped review is waited out and then fails; org-bot's PRs are exempt by name
     tip, old = "a" * 40, "0" * 40  # the head and an older commit
 
-    def gate(prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=()):
+    def gate(
+        prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=(), perms=None
+    ):
         data = {}
+        for who, perm in (perms or {}).items():
+            data[f"repos/swarm-routing/ARA/collaborators/{who}/permission"] = {"permission": perm}
         pr = {"number": 7, "head": {"sha": tip, "ref": "claude/x"}, "user": {"login": "alice"}}
         pr.update(prfields)
         data["repos/swarm-routing/ARA/pulls/7"] = pr
@@ -2639,6 +2687,43 @@ def self_test():
     dependabot = {"user": {"login": "dependabot[bot]"}, "head": {"sha": tip, "ref": "dependabot/x"}}
     rc, out, _ = gate(dependabot, [[]], comments=[bot_skip], checks=skipped, timeout=60)
     check("gate: another bot is not exempt", rc == 1 and "(Review skipped)" in out)
+
+    # Dependabot (#1230): an APPROVED review of the head by a writer passes
+    def approval(who, sha=tip, state="APPROVED"):
+        return {"user": {"login": who}, "state": state, "commit_id": sha}
+
+    writers = {"maintainer": "admin", "helper": "write", "reader": "read"}
+    rc, out, slept = gate(
+        dependabot, [[approval("maintainer")]], comments=[bot_skip], perms=writers
+    )
+    check(
+        "gate: Dependabot's PR approved at its head by a writer passes",
+        rc == 0 and out.startswith("approved aaaaaaa: dependabot[bot]'s PR") and slept == [],
+    )
+    rc, out, _ = gate(dependabot, [[approval("helper")]], perms=writers)
+    check("gate: an approval by a user with write (not admin) passes", rc == 0)
+    rc, out, _ = gate(dependabot, [[approval("maintainer", sha=old)]], perms=writers, timeout=60)
+    check("gate: Dependabot's PR approved at an older head fails", rc == 1)
+    rc, out, _ = gate(dependabot, [[approval("reader")]], perms=writers, timeout=60)
+    check("gate: an approval by a read-only user fails", rc == 1)
+    rc, out, _ = gate(dependabot, [[approval("stranger")]], perms=writers, timeout=60)
+    check("gate: an approval by a user with no permission record fails", rc == 1)
+    later = [approval("maintainer"), approval("maintainer", state="CHANGES_REQUESTED")]
+    rc, out, _ = gate(dependabot, [later], perms=writers, timeout=60)
+    check("gate: an approval the same reviewer then turned to changes requested fails", rc == 1)
+    rc, out, _ = gate({}, [[approval("maintainer")]], perms=writers, timeout=60)
+    check(
+        "gate: a non-Dependabot PR with only a human approval still fails",
+        rc == 1 and "(no review yet)" in out,
+    )
+    rc, out, _ = gate(
+        dependabot,
+        [[approval("maintainer")]],
+        perms=writers,
+        timeout=60,
+        extra=["--approved-bot-authors", ""],
+    )
+    check("gate: no approval pass with --approved-bot-authors ''", rc == 1)
     rc, out, _ = gate(org_bot, [[]], timeout=60, extra=["--bot-authors", ""])
     check("gate: no exemption with --bot-authors ''", rc == 1)
     rc, out, _ = gate({}, [[]], comments=[cr("You have used all 10 included reviews this month.")])

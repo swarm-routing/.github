@@ -12,7 +12,10 @@ name: Reusable review gate
 # on it, or its summary comment marking it reviewed, "No actionable comments"
 # included), for a PR one of `bot-authors` opened from a branch under one of
 # `bot-branches` (org-bot's refresh PRs, rendered from templates reviewed
-# here), or for a draft (it runs again when the PR is marked ready). A rate
+# here), for a PR one of `approved-bot-authors` opened (Dependabot's, which
+# CodeRabbit skips as a bot's) whose head commit carries an APPROVED review
+# from a user with write access or more (#1230; a new push needs a new
+# approval), or for a draft (it runs again when the PR is marked ready). A rate
 # limit or a skipped review is no pass: the job waits `timeout-minutes` from
 # its start, then fails with CodeRabbit's reason and one comment per head
 # asking for the review (`@coderabbitai review`) and a re-run of the failed job.
@@ -70,6 +73,10 @@ on:
         description: 'Comma-separated head-branch prefixes of those exempt bot PRs (a bot''s PR from any other branch is reviewed)'
         type: string
         default: 'org-bot/,bot/'
+      approved-bot-authors:
+        description: 'With require-head-review: comma-separated PR authors whose PRs also pass on an APPROVED review of the head commit by a user with write access or more (#1230: Dependabot, whose PRs CodeRabbit skips as a bot''s); empty: none'
+        type: string
+        default: 'dependabot[bot]'
 
 permissions: {}
 
@@ -112,6 +119,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BOTS: ${{ inputs.bot-authors }}
           BOT_BRANCHES: ${{ inputs.bot-branches }}
+          APPROVED_BOTS: ${{ inputs.approved-bot-authors }}
           REQUIRE_HEAD: ${{ inputs.require-head-review }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -120,7 +128,7 @@ jobs:
             echo "::error::timeout-minutes must be a positive number, got '$MINUTES'"; exit 1; }
           args=(--timeout "$secs" --interval 30)
           if [ "$REQUIRE_HEAD" = true ]; then
-            args+=(--require-head --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES")
+            args+=(--require-head --bot-authors "$BOTS" --bot-branches "$BOT_BRANCHES" --approved-bot-authors "$APPROVED_BOTS")
           fi
           # one line; exit 0: passed (a `timeout:` too, without --require-head), 1: unreviewed, 2: an error
           rc=0
