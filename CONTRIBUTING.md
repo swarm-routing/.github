@@ -1029,8 +1029,8 @@ protocol repository that has `benchmark-cell.yml` and
 4. reads `new` against `old` for every cell and protocol. A dPDR or d_NRL 95 %
    interval that excludes zero is a move.
 
-The verdict lines go into one comment on the PR. A move fails `ns3-image
-check / verdict`, which blocks the bump, and opens an `NS3-NNN` RCAPA ticket
+The verdict lines go into one comment on the PR. A move fails the required
+check `ns3-image check`, which blocks the bump, and opens an `NS3-NNN` RCAPA ticket
 in swarm-routing/sim-tools (`rcapa.py open`, one per candidate digest). The
 fix then goes into sim-tools' `ns3/patches/`, sim-containers builds a
 patched base image from it, and that image's own bump PR is checked again. A

@@ -240,6 +240,38 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// The required check's three paths: a bump job that succeeded with no bump
+// passes, one that succeeded with a bump is judged, and one that did not
+// succeed fails, whatever its output says.
+func TestGate(t *testing.T) {
+	for _, c := range []struct {
+		result, bump string
+		code         int
+		want         string
+	}{
+		// a pass's stdout is exactly the one GITHUB_OUTPUT record (CodeRabbit on #1228)
+		{"success", "false", 0, "judge=false\n"},
+		{"success", "", 0, "judge=false\n"},
+		{"success", "true", 0, "judge=true\n"},
+		{"failure", "", 1, `the bump job ended "failure"`},
+		{"failure", "true", 1, `the bump job ended "failure"`},
+		{"cancelled", "false", 1, `ended "cancelled"`},
+		{"skipped", "", 1, `ended "skipped"`},
+	} {
+		code, out, _ := run("gate", "--bump-result", c.result, "--bump", c.bump)
+		ok := code == c.code && strings.Contains(out, c.want) && !strings.Contains(out, "judge=") == (c.code != 0)
+		if c.code == 0 {
+			ok = code == 0 && out == c.want
+		}
+		if !ok {
+			t.Errorf("gate %s/%q: %d %q, want %d %q", c.result, c.bump, code, out, c.code, c.want)
+		}
+	}
+	if code, _, _ := run("gate"); code != 2 {
+		t.Error("gate with no --bump-result must exit 2")
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{{}, {"nope"}, {"bump", "a"}, {"derive"}, {"judge"}, {"judge", "testdata/missing.txt"}} {
 		if code, _, _ := run(args...); code != 2 {
