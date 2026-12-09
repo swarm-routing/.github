@@ -2470,6 +2470,36 @@ check(
     "backstop.yml runs on the repository_dispatch the tick sends",
 )
 
+# #1207: a repository that runs benchmark cells gets the `ns3-image / pin`
+# caller; one with no cell workflow, or with ns3-tools.lock (AntHocNet), none
+pin_caller = os.path.join(d6, ".github/workflows/ns3-image-pin.yml")
+run("apply", d6)
+check(not os.path.exists(pin_caller), "no benchmark-cell.yml, no ns3-image pin caller")
+write(os.path.join(d6, ".github/workflows/benchmark-cell.yml"), "name: cell\n")
+run("apply", d6)
+body = read(pin_caller) if os.path.exists(pin_caller) else ""
+check(
+    "uses: swarm-routing/.github/.github/workflows/reusable-ns3-image-pin.yml@" in body
+    and "  ns3-image:\n" in body
+    and run("check", d6)[0] == 0,
+    "benchmark-cell.yml renders the ns3-image pin caller and check is clean",
+)
+edit(d6, ".github/workflows/ns3-image-pin.yml", "merge_group:", "")
+rc, out = run("check", d6)
+check(rc == 1 and ".github/workflows/ns3-image-pin.yml" in out, "an edited pin caller is drift")
+run("apply", d6)
+write(os.path.join(d6, "ns3-tools.lock"), "ROUTING_BENCH_TAG=v1.0.0\n")
+check(
+    not any(
+        i[:2] == ("file", ".github/workflows/ns3-image-pin.yml")
+        for i in org_sync.items(org_sync.load_config(d6))
+    ),
+    "ns3-tools.lock: the image moves by release, no pin caller managed",
+)
+os.remove(os.path.join(d6, "ns3-tools.lock"))
+os.remove(os.path.join(d6, ".github/workflows/benchmark-cell.yml"))
+os.remove(pin_caller)
+
 # profile (#415): the org profile's badge table between its markers, the rest untouched
 dp = tempfile.mkdtemp()
 os.makedirs(os.path.join(dp, "profile"))

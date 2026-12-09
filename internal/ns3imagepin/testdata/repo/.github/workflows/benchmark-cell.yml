@@ -1,0 +1,10 @@
+# A fixture: a protocol repository's cell workflow, as far as ns3-image-pin
+# reads it (TestFixtureRepo; ns3-image-pin-selftest.yml runs the reusable check
+# on this directory). Its routing-bench line is the lock's at the time of writing;
+# when the lock moves, the check warns on a PR and passes.
+jobs:
+  cell:
+    with:
+      dependencies: |
+        swarm-core=swarm-routing/swarm-adapter-ns3@8181a491cff4dbde8b0fdd7b11278fc022b0a172
+        routing-bench=swarm-routing/sim-tools@5c2e6b93e85863f29c948f7aff0eeae46e32a251:ns3/routing-bench
