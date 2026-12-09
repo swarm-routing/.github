@@ -1,0 +1,23 @@
+# Managed by swarm-routing/.github tools/org-sync: edit templates/workflows/ns3-image-pin.yml there.
+name: ns3-image
+
+# The org's one simulator image and harness (swarm-routing/.github#1207, epic
+# #1205; maintainer decision 2026-12-08, swarm-routing/.github#1197): a plan
+# file a PR adds under tools/bench/campaigns/ must name ns3-image.lock's image
+# by digest, and benchmark-cell.yml's routing-bench line must be the lock's,
+# or this check fails; plan files already on main are the record and are never
+# checked. A stale template pin (that line, smoke.yaml's image) is a warning on
+# a PR; org-bot's ns3-image-pin PR moves it. The check is named
+# `ns3-image / pin`.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  ns3-image:
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-image-pin.yml@main

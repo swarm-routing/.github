@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: ns3-image pin self-test
+
+# Proves reusable-ns3-image-pin.yml from this checkout, as a caller runs it
+# (#1207): the lock read from this repository's main, the ci-tools image by
+# digest, and the check on a fixture protocol repository,
+# internal/ns3imagepin/testdata/repo (its pins current with the lock when
+# written; a moved lock is a warning on a PR, so this stays green). The
+# findings themselves are proven by internal/ns3imagepin's tests and org-bot's
+# self-test; a caller's PR proves the check there.
+on:
+  pull_request:
+    paths: ['.github/workflows/reusable-ns3-image-pin.yml', '.github/workflows/ns3-image-pin-selftest.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reusable-ns3-image-pin.yml', '.github/workflows/ns3-image-pin-selftest.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ns3-image:
+    uses: ./.github/workflows/reusable-ns3-image-pin.yml
+    with:
+      root: internal/ns3imagepin/testdata/repo

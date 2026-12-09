@@ -285,6 +285,10 @@ func TestRun(t *testing.T) {
 	held := f.addRepo("HOPNET", map[string]string{".github/workflows/ci.yml": wf(oldD, "")})
 	f.pulls[held] = []map[string]any{{"number": 3, "node_id": "PR_3", "head": map[string]any{"ref": "claude/bump", "sha": "x"}}}
 	f.pfiles[held+"#3"] = []map[string]any{{"filename": ".github/workflows/ci.yml", "patch": "-IMG: ci-tools@sha256:" + strings.Repeat("1", 64)}}
+	// a PR that only shows the pin as an unchanged context line (an action bump nearby,
+	// swarm-routing/.github#1218) changes no pin: it holds nothing
+	f.pulls[home] = []map[string]any{{"number": 7, "node_id": "PR_7", "head": map[string]any{"ref": "dependabot/github_actions/x", "sha": "y"}}}
+	f.pfiles[home+"#7"] = []map[string]any{{"filename": ".github/workflows/a.yml", "patch": "@@ -1,3 +1,3 @@\n-      - uses: step-security/harden-runner@aaaa # v2.23.0\n+      - uses: step-security/harden-runner@bbbb # v2.24.0\n       IMG: " + Image + "@" + oldD + "\n"}}
 	stale := f.addRepo("Termite", map[string]string{".github/workflows/ci.yml": wf(newD, "")})
 	f.pulls[stale] = []map[string]any{{"number": 5, "node_id": "PR_5", "head": map[string]any{"ref": Branch, "sha": "bot-Termite"}}}
 	f.branch[stale] = true

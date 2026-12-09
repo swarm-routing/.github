@@ -208,6 +208,7 @@ import bib  # noqa: E402  (tools/fidelity/bib.py: the docs/references.bib reader
 CONFIG = ".github/org-sync.toml"
 LOCK = ".github/org-sync.lock"  # the swarm-routing/.github commit last rendered from (#586)
 RELEASE = ".github/workflows/release.yml"  # the release caller, its push gate the org's (#1012)
+CELL_WORKFLOW = ".github/workflows/benchmark-cell.yml"  # a repository that runs cells (#1207)
 LOCK_LINE = re.compile(r'^commit = "([0-9a-f]{40})"[ \t]*$', re.M)
 KINDS = ("protocol", "c-cpp", "python", "container", "data", "site", "skills")
 CXX_KINDS = ("protocol", "c-cpp")
@@ -971,6 +972,7 @@ def load_config(repo_dir, slug=None):
     cfg["pin"] = read_lock(repo_dir)
     cfg["ref_files"] = ref_files(repo_dir)
     cfg["release_caller"] = release_caller(repo_dir)
+    cfg["cells"] = runs_cells(repo_dir)
     cfg["references"] = check_references(cfg.get("references", []))
     if cfg["references"] and bib_references(repo_dir) is not None:
         print(
@@ -1464,6 +1466,16 @@ def release_caller(repo_dir):
     A release workflow of the repository's own (AntHocNet's) is left alone."""
     text = read(os.path.join(repo_dir, RELEASE)) or ""
     return bool(RELEASE_CALL.search(text))
+
+
+def runs_cells(repo_dir):
+    """True when the repository runs benchmark cells on the org's shared image
+    (#1207): it has .github/workflows/benchmark-cell.yml and no ns3-tools.lock
+    (AntHocNet's image and harness move through that lock, by release). Its
+    `ns3-image / pin` caller is then the org's."""
+    return os.path.isfile(os.path.join(repo_dir, CELL_WORKFLOW)) and not os.path.isfile(
+        os.path.join(repo_dir, "ns3-tools.lock")
+    )
 
 
 def calls_workflow(repo_dir, reusable):
@@ -2133,6 +2145,12 @@ def items(cfg):
         # repository's own minute (#748)
         out.append(
             ("file", ".github/workflows/backstop-tick.yml", "workflows/backstop-tick.yml", None)
+        )
+    if cfg.get("cells"):
+        # a repository that runs benchmark cells (#1207): the `ns3-image / pin`
+        # check of its pins on swarm-routing/.github's ns3-image.lock
+        out.append(
+            ("file", ".github/workflows/ns3-image-pin.yml", "workflows/ns3-image-pin.yml", None)
         )
     if cfg.get("release_caller"):
         # the release caller's push gate (#1012): every commit of the push, so a
@@ -2995,6 +3013,7 @@ def git(repo_dir, *args, binary=False):
 # of the dependencies section, the citing section, badges): the base's tree is
 # rendered with them too, or its drift is misjudged as the change's own (#586)
 RENDER_INPUTS = (
+    "ns3-tools.lock",
     "swarm-core.lock",
     "swarm-adapter-ns3.lock",
     "vcpkg.json",
@@ -3040,6 +3059,7 @@ def base_drift(repo_dir, base, slug, pin=None):
         # the references, judged at the commit HEAD pins (the templates checked against)
         cfg["ref_files"] = ref_files(tmp)
         cfg["release_caller"] = release_caller(tmp)  # the gate, as the base's release.yml has it
+        cfg["cells"] = runs_cells(tmp)
         cfg["pin"] = pin
         return {
             drift_key(item, status)
