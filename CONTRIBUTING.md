@@ -631,7 +631,11 @@ defaults in `templates/agents/agent-defaults.md`).
   review on it, or its summary comment marking it reviewed, "No actionable
   comments" included), for a draft, or for org-bot's PRs (opened by
   `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
-  templates reviewed here, and skipped by CodeRabbit as a bot's). A rate
+  templates reviewed here, and skipped by CodeRabbit as a bot's), or for
+  Dependabot's PRs whose head commit carries an APPROVED review from a user
+  with write access or more (input `approved-bot-authors`, default
+  `dependabot[bot]`; CodeRabbit skips them as a bot's; a new push needs a new
+  approval; maintainer decision of 2026-12-09, #1230). A rate
   limit, a skipped review ("Auto incremental reviews are disabled" after a
   new push) or a review of an older head is no pass: the gate waits 30
   minutes, then fails with CodeRabbit's reason and one comment on the head;
