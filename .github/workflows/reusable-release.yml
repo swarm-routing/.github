@@ -416,7 +416,7 @@ jobs:
       sha: ${{ steps.route.outputs.sha }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -595,7 +595,7 @@ jobs:
       PUBLISH: ${{ inputs.mode == 'publish' && 'true' || '' }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -940,7 +940,7 @@ jobs:
 
       - name: CycloneDX SBOM
         if: ${{ needs.route.outputs.mode != 'bump' }}
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: ${{ inputs.working-directory }}/${{ inputs.sbom-path }}
           format: cyclonedx-json
@@ -984,7 +984,7 @@ jobs:
       SIGNER: swarm-routing/.github/.github/workflows/reusable-release.yml
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1137,7 +1137,7 @@ jobs:
       RELEASE_SHA: ${{ needs.route.outputs.sha }}   # the commit route chose (#943)
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1330,7 +1330,7 @@ jobs:
       IMAGE: ${{ inputs.downstream-image }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1388,7 +1388,7 @@ jobs:
       COMMIT: ${{ needs.build.outputs.commit }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1450,7 +1450,7 @@ jobs:
       SANDBOX: ${{ inputs.zenodo-sandbox }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1544,7 +1544,7 @@ jobs:
       REGISTRY: swarm-routing/vcpkg-registry
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1658,7 +1658,7 @@ jobs:
       NOTES_EMPTY: ${{ needs.build.outputs.notes-empty }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -1754,7 +1754,7 @@ jobs:
       WD: ${{ inputs.working-directory }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit

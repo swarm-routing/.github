@@ -92,7 +92,7 @@ jobs:
       PR_URL: ${{ needs.release.outputs.pull-request }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -158,7 +158,7 @@ jobs:
       contents: read
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -184,7 +184,7 @@ jobs:
       contents: read
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -225,7 +225,7 @@ jobs:
       PR_URL: ${{ needs.release-major.outputs.pull-request }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -287,7 +287,7 @@ jobs:
       PR_URL: ${{ needs.release-config.outputs.pull-request }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -350,7 +350,7 @@ jobs:
       FX: tools/release/fixture-orgsync
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -401,7 +401,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
