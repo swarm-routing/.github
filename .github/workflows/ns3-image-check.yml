@@ -19,7 +19,7 @@ name: ns3-image check
 #   main; `isolates: image`, or `ns3` when the ns-3 release moves too).
 #   Before anything is dispatched, `ns3-campaign plan`'s estimate (the `limit`
 #   lines, cost.py's fit over the cells `ns3-image-check seed` chose: committed
-#   cells of a smoke cell's shape, else the smoke cells the last successful
+#   cells of a smoke cell's shape, else the smoke cells the newest earlier
 #   check kept in its artifact, else every committed cell, #1247) is summed and
 #   refused over BUDGET_MINUTES (a repository in BUDGET_OVERRIDES: its own) or
 #   when any job's cost is unknown
@@ -168,7 +168,7 @@ jobs:
     timeout-minutes: 350
     permissions:
       contents: read
-      actions: read  # the last successful check's artifact: a seed of the cost store
+      actions: read  # the newest earlier check's artifact: a seed of the cost store
     strategy:
       fail-fast: false
       matrix:
@@ -215,33 +215,33 @@ jobs:
           [ "$(git -C "$st" rev-parse HEAD)" = "$HARNESS" ]
           echo "PYTHONPATH=$st/python" >> "$GITHUB_ENV"
           PYTHONPATH="$st/python" python3 -m ns3_tool.campaign --help > /dev/null
-      - name: The smoke cells of the last successful image check (a seed of the cost store)
+      - name: The smoke cells of the last image check that collected them (a seed of the cost store)
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          # the newest successful run of this workflow (this run aside) whose artifact for
-          # this repository holds collected cells; none (expired, or older than #1247): no cells
+          # this repository's newest unexpired artifact of an earlier run (by name, across the
+          # whole 7-day retention, so runs without a bump do not count) that holds collected
+          # cells: a run collects only once every cell succeeded. None (expired, or older than
+          # #1247): no cells
           prev="$RUNNER_TEMP/previous"
           mkdir -p "$prev"
           name="ns3-image-check-${REPO#*/}"
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ns3-image-check.yml/runs?status=success&per_page=20" \
-            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id") || runs=""
-          for run in $runs; do
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=$name" \
-              --jq '[.artifacts[] | select(.expired | not)][0].id // empty') || continue
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" \
+            --jq "[.artifacts[] | select((.expired | not) and .workflow_run.id != $GITHUB_RUN_ID)] | sort_by(.created_at) | reverse | .[:10][] | \"\(.id) \(.workflow_run.id)\"") || ids=""
+          while read -r id run; do
             [ -n "$id" ] || continue
             rm -rf "${prev:?}"/* "$RUNNER_TEMP/previous.zip"
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/previous.zip" || continue
             unzip -q -o "$RUNNER_TEMP/previous.zip" -d "$prev" || continue
             if [ -d "$prev/cells" ] && find "$prev/cells" -name '*.txt' | grep -q .; then
-              echo "the smoke cells of run $run ($name)"
+              echo "the smoke cells of run $run ($name, artifact $id)"
               exit 0
             fi
-          done
+          done <<< "$ids"
           rm -rf "${prev:?}"/*
-          echo "no earlier successful check kept $name's smoke cells"
+          echo "no earlier image check kept $name's smoke cells"
       - name: The protocol at its main, and the image-control plan
         timeout-minutes: 3
         run: |
@@ -253,7 +253,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out" "$IMG" ns3-image-check derive /out/smoke.yaml \
             --source-sha "$sha" --old "$OLD" --new "$NEW" --isolates "$ISOLATES" --out /out/plan.json
           # the cost store (cost.py's fit, one curve per arm over nNodes and time, #1247):
-          # committed cells of a smoke cell's shape, else the last successful check's smoke
+          # committed cells of a smoke cell's shape, else the newest earlier check's smoke
           # cells, else every committed cell; `seed` says which. A pinned ci-tools image
           # from before it seeds every committed cell, as before
           mkdir -p "$RUNNER_TEMP/proto/results/cells"

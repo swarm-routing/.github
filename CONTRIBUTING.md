@@ -1026,10 +1026,12 @@ protocol repository that has `benchmark-cell.yml` and
 2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
    (cost.py's fit, one curve per arm over nNodes and time) is seeded by
    `ns3-image-check seed`: the repository's committed cells whose
-   `##CONFIG##` matches a smoke cell, else the smoke cells the last
-   successful check kept in its artifact (7 days), else every committed cell,
-   so an anchor cell does not price the smoke (#1247; `budget.txt` names the
-   source). The estimate is summed against
+   `##CONFIG##` matches a smoke cell, else the smoke cells the newest
+   earlier check collected and kept in its artifact (7 days), else every committed cell,
+   so an anchor cell prices the smoke only when neither earlier source has a
+   cell of its shape, or while the pinned ci-tools image has no `seed`
+   (both seed every committed cell, as before) (#1247; `budget.txt` names
+   the source). The estimate is summed against
    `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
    gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
    240), and an estimate over that, or a job of unknown cost, refuses the run;

@@ -281,7 +281,7 @@ func TestUsage(t *testing.T) {
 }
 
 // The cost store's seed (#1247): committed cells of a smoke cell's shape
-// first (an anchor excluded), else the last successful check's smoke cells,
+// first (an anchor excluded), else the newest earlier check's smoke cells,
 // else every committed cell, else none.
 func TestSeed(t *testing.T) {
 	smoke, err := os.ReadFile("testdata/smoke.yaml")
@@ -340,5 +340,25 @@ func TestSeedCommand(t *testing.T) {
 	}
 	if code, _, _ := run("seed", planPath, "--out", out); code != 2 {
 		t.Error("seed without --committed is a usage error")
+	}
+}
+
+// A job's own `args` override its cells' (the campaign plan applies a job's
+// inputs over each cell's): the seed matches what the job dispatches.
+func TestSeedJobArgs(t *testing.T) {
+	plan := []byte(`{"cells": {"grid-rwp": {"inputs": {"args": "--scenario=paper --nNodes=50 --time=300 --pause=30"}}},
+		"jobs": [{"arms": ["old", "new"], "cells": "*", "inputs": {"args": "--scenario=paper --nNodes=50 --time=300 --pause=300"}}]}`)
+	source, files, err := Seed(plan, "testdata/seed/committed/smoke", "testdata/seed/previous")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the committed cell runs --pause=30, which the job does not: the last check's --pause=300 cell
+	if source != SeedPrevious || len(files) != 1 || filepath.Base(files[0]) != "static-mesh.txt" {
+		t.Errorf("a job's args override its cell's: %q %v", source, files)
+	}
+	named := []byte(`{"cells": {"a": {"inputs": {"args": "--nNodes=50 --time=300 --pause=30"}}, "b": {"inputs": {"args": "--nNodes=50 --time=300 --pause=300"}}},
+		"jobs": [{"cells": ["b"]}]}`)
+	if source, _, _ := Seed(named, "testdata/seed/committed/smoke", ""); source != SeedCommittedAll {
+		t.Errorf("a job's named cells only: %q", source)
 	}
 }

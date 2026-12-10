@@ -17,7 +17,7 @@
 //     and cell of the smoke plan with its inputs and seeds, only its arms
 //     replaced.
 //   - `seed` chooses the cells the cost store is seeded from (Seed): committed
-//     cells of a smoke cell's shape, else the last successful check's smoke
+//     cells of a smoke cell's shape, else the newest earlier check's smoke
 //     cells, else every committed cell; it copies them to --out and prints
 //     which source it used.
 //   - `budget` is the guard before any dispatch: it sums the `limit` lines
@@ -198,7 +198,7 @@ func Budget(planOutput string, max float64) (float64, int, error) {
 // cell (an anchor) prices the smoke cells far too high.
 const (
 	SeedCommittedMatch = "committed cells matching a smoke cell"
-	SeedPrevious       = "the smoke cells of the last successful image check"
+	SeedPrevious       = "the smoke cells of the newest earlier image check"
 	SeedCommittedAll   = "all committed cells (none matches a smoke cell)"
 	SeedNone           = "none"
 )
@@ -212,28 +212,70 @@ func smokeConfigs(plan []byte) ([]map[string]string, error) {
 		Cells map[string]struct {
 			Inputs map[string]any `json:"inputs"`
 		} `json:"cells"`
+		Jobs []struct {
+			Cells  any            `json:"cells"`
+			Inputs map[string]any `json:"inputs"`
+		} `json:"jobs"`
 	}
 	if err := json.Unmarshal(plan, &p); err != nil {
 		return nil, fmt.Errorf("the plan: %v", err)
+	}
+	if len(p.Cells) == 0 {
+		return nil, fmt.Errorf("the plan has no cells")
 	}
 	names := make([]string, 0, len(p.Cells))
 	for n := range p.Cells {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	var out []map[string]string
-	for _, n := range names {
-		args, _ := p.Cells[n].Inputs["args"].(string)
+	parse := func(args string) map[string]string {
 		kv := map[string]string{}
 		for _, f := range strings.Fields(args) {
 			if k, v, ok := strings.Cut(strings.TrimPrefix(f, "--"), "="); ok && strings.HasPrefix(f, "--") {
 				kv[k] = v
 			}
 		}
-		out = append(out, kv)
+		return kv
+	}
+	// what each job dispatches: its inputs over each of its cells' inputs, as the
+	// campaign plan applies them (no jobs: every cell as it is)
+	var out []map[string]string
+	if len(p.Jobs) == 0 {
+		for _, n := range names {
+			args, _ := p.Cells[n].Inputs["args"].(string)
+			out = append(out, parse(args))
+		}
+		return out, nil
+	}
+	for _, j := range p.Jobs {
+		mine := names
+		switch c := j.Cells.(type) {
+		case string:
+			if c != "*" && c != "" {
+				mine = []string{c}
+			}
+		case []any:
+			mine = nil
+			for _, x := range c {
+				if s, ok := x.(string); ok {
+					mine = append(mine, s)
+				}
+			}
+		}
+		for _, n := range mine {
+			cell, ok := p.Cells[n]
+			if !ok {
+				continue
+			}
+			args, _ := cell.Inputs["args"].(string)
+			if a, ok := j.Inputs["args"].(string); ok {
+				args = a
+			}
+			out = append(out, parse(args))
+		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("the plan has no cells")
+		return nil, fmt.Errorf("the plan's jobs name none of its cells")
 	}
 	return out, nil
 }
@@ -324,7 +366,7 @@ func matching(files []string, smoke []map[string]string) ([]string, error) {
 }
 
 // Seed chooses the cells the cost store is seeded from: the committed cells
-// that match a smoke cell; else the cells the last successful image check
+// that match a smoke cell; else the cells the newest earlier image check
 // collected (the smoke's shape by construction, still matched); else every
 // committed cell, as before. It returns the source and its files.
 func Seed(plan []byte, committed, previous string) (string, []string, error) {
@@ -449,7 +491,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	bumpResult := fs.String("bump-result", "", "gate: the bump job's result (success, failure, cancelled, skipped)")
 	bumpOut := fs.String("bump", "", "gate: the bump job's `bump` output")
 	committed := fs.String("committed", "", "seed: the repository's committed cells (results/cells)")
-	previous := fs.String("previous", "", "seed: the cells the last successful image check collected")
+	previous := fs.String("previous", "", "seed: the cells the newest earlier image check collected")
 	// flags may follow the positional arguments
 	var pos []string
 	rest := args[1:]
