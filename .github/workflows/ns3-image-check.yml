@@ -18,7 +18,9 @@ name: ns3-image check
 #   smoke.yaml into an image-control plan (arms old and new, one commit, its
 #   main; `isolates: image`, or `ns3` when the ns-3 release moves too).
 #   Before anything is dispatched, `ns3-campaign plan`'s estimate (the `limit`
-#   lines, cost.py's fit over the repository's committed cells) is summed and
+#   lines, cost.py's fit over the cells `ns3-image-check seed` chose: committed
+#   cells of a smoke cell's shape, else the smoke cells the newest earlier
+#   check kept in its artifact, else every committed cell, #1247) is summed and
 #   refused over BUDGET_MINUTES (a repository in BUDGET_OVERRIDES: its own) or
 #   when any job's cost is unknown
 #   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at the lock's
@@ -48,7 +50,7 @@ concurrency:
 env:
   # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); an image from
   # before cmd/ns3-image-check lacks it, and the check then passes with a notice
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:308641150ff0bb932e7ec48aed26c4ee7560813d4985947b5549810dad869edf
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:668973f77c785ec9f5b497e06f1ef8420333513843300978d0b267e16b10965e
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
   # a repository's own budget where its smoke costs more, by the maintainer's
@@ -164,6 +166,9 @@ jobs:
     # the cells run in each repository; this job dispatches, waits and reads them:
     # under the 360-minute job limit, for a smoke of a few cells within BUDGET_MINUTES
     timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read  # the newest earlier check's artifact: a seed of the cost store
     strategy:
       fail-fast: false
       matrix:
@@ -210,6 +215,33 @@ jobs:
           [ "$(git -C "$st" rev-parse HEAD)" = "$HARNESS" ]
           echo "PYTHONPATH=$st/python" >> "$GITHUB_ENV"
           PYTHONPATH="$st/python" python3 -m ns3_tool.campaign --help > /dev/null
+      - name: The smoke cells of the last image check that collected them (a seed of the cost store)
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # this repository's newest unexpired artifact of an earlier run (by name, across the
+          # whole 7-day retention, so runs without a bump do not count) that holds collected
+          # cells: a run collects only once every cell succeeded. None (expired, or older than
+          # #1247): no cells
+          prev="$RUNNER_TEMP/previous"
+          mkdir -p "$prev"
+          name="ns3-image-check-${REPO#*/}"
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" \
+            --jq "[.artifacts[] | select((.expired | not) and .workflow_run.id != $GITHUB_RUN_ID)] | sort_by(.created_at) | reverse | .[:10][] | \"\(.id) \(.workflow_run.id)\"") || ids=""
+          while read -r id run; do
+            [ -n "$id" ] || continue
+            rm -rf "${prev:?}"/* "$RUNNER_TEMP/previous.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/previous.zip" || continue
+            unzip -q -o "$RUNNER_TEMP/previous.zip" -d "$prev" || continue
+            if [ -d "$prev/cells" ] && find "$prev/cells" -name '*.txt' | grep -q .; then
+              echo "the smoke cells of run $run ($name, artifact $id)"
+              exit 0
+            fi
+          done <<< "$ids"
+          rm -rf "${prev:?}"/*
+          echo "no earlier image check kept $name's smoke cells"
       - name: The protocol at its main, and the image-control plan
         timeout-minutes: 3
         run: |
@@ -220,9 +252,24 @@ jobs:
           cp "$RUNNER_TEMP/proto/tools/bench/campaigns/smoke.yaml" "$OUT/smoke.yaml"
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out" "$IMG" ns3-image-check derive /out/smoke.yaml \
             --source-sha "$sha" --old "$OLD" --new "$NEW" --isolates "$ISOLATES" --out /out/plan.json
-          # the cost store: the repository's committed cells (cost.py's fit)
-          if [ -d "$RUNNER_TEMP/proto/results/cells" ]; then
-            python3 -m ns3_tool.cost seed "$RUNNER_TEMP/proto/results/cells" --append
+          # the cost store (cost.py's fit, one curve per arm over nNodes and time, #1247):
+          # committed cells of a smoke cell's shape, else the newest earlier check's smoke
+          # cells, else every committed cell; `seed` says which. A pinned ci-tools image
+          # from before it seeds every committed cell, as before
+          mkdir -p "$RUNNER_TEMP/proto/results/cells"
+          usage=$(docker run --rm "$IMG" ns3-image-check 2>&1 || true)
+          if grep -qF 'ns3-image-check seed' <<< "$usage"; then
+            docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/proto/results/cells:/committed:ro" \
+              -v "$RUNNER_TEMP/previous:/previous:ro" -v "$OUT:/out" "$IMG" \
+              ns3-image-check seed /out/plan.json --committed /committed --previous /previous/cells --out /out/seed \
+              | tee "$OUT/seed.txt"
+            seed="$OUT/seed"
+          else
+            echo "seed: all committed cells (the pinned ci-tools image has no ns3-image-check seed)" | tee "$OUT/seed.txt"
+            seed="$RUNNER_TEMP/proto/results/cells"
+          fi
+          if find "$seed" -name '*.txt' 2> /dev/null | grep -q .; then
+            python3 -m ns3_tool.cost seed "$seed" --append
           fi
       - name: The budget guard (ns3-campaign plan's estimate), before any dispatch
         timeout-minutes: 3
@@ -231,8 +278,10 @@ jobs:
           python3 -m ns3_tool.campaign plan "$OUT/plan.json" > "$OUT/plan.txt" 2>&1
           cat "$OUT/plan.txt"
           minutes=$(jq -rn --arg r "${REPO#*/}" --arg d "$BUDGET_MINUTES" 'env.BUDGET_OVERRIDES | fromjson | .[$r] // ($d | tonumber)')
-          docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
-            ns3-image-check budget --minutes "$minutes" /out/plan.txt | tee "$OUT/budget.txt"
+          # budget.txt names the seed source first, so a refusal says what priced it
+          { cat "$OUT/seed.txt"
+            docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
+              ns3-image-check budget --minutes "$minutes" /out/plan.txt; } | tee "$OUT/budget.txt"
       - name: Bot token
         id: bot
         uses: ./.github/actions/bot-token
@@ -281,7 +330,9 @@ jobs:
             out/plan.json
             out/plan.txt
             out/budget.txt
+            out/seed.txt
             out/verdicts.txt
+            out/cells/
             out/judge.txt
           if-no-files-found: ignore
           retention-days: 7
