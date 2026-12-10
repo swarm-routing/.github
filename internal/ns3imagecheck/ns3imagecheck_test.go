@@ -279,3 +279,66 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+// The cost store's seed (#1247): committed cells of a smoke cell's shape
+// first (an anchor excluded), else the last successful check's smoke cells,
+// else every committed cell, else none.
+func TestSeed(t *testing.T) {
+	smoke, err := os.ReadFile("testdata/smoke.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Derive(smoke, sha, oldImg, newImg, "image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const d = "testdata/seed/"
+	base := func(fs []string) []string {
+		var out []string
+		for _, f := range fs {
+			out = append(out, filepath.Base(f))
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, committed, previous, source string
+		files                             []string
+	}{
+		{"a committed smoke cell is kept, the anchors are not", d + "committed", d + "previous", SeedCommittedMatch, []string{"grid-rwp.txt"}},
+		{"only anchors committed: the last check's smoke cells", d + "committed/anchors", d + "previous", SeedPrevious, []string{"static-mesh.txt"}},
+		{"only anchors, no earlier check: every committed cell", d + "committed/anchors", d + "missing", SeedCommittedAll, []string{"bee-anchor-2.txt", "bee-anchor-w05e.txt"}},
+		{"nothing at all", d + "missing", "", SeedNone, nil},
+	} {
+		source, files, err := Seed(plan, c.committed, c.previous)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if source != c.source || strings.Join(base(files), ",") != strings.Join(c.files, ",") {
+			t.Errorf("%s: %q %v, want %q %v", c.name, source, base(files), c.source, c.files)
+		}
+	}
+	if _, _, err := Seed([]byte("{}"), d+"committed", ""); err == nil {
+		t.Error("a plan with no cells is an error")
+	}
+}
+
+// The command copies the chosen cells and says where they came from.
+func TestSeedCommand(t *testing.T) {
+	dir := t.TempDir()
+	planPath := filepath.Join(dir, "plan.json")
+	if code, _, errOut := run("derive", "testdata/smoke.yaml", "--source-sha", sha, "--old", oldImg, "--new", newImg, "--out", planPath); code != 0 {
+		t.Fatalf("derive: %d %s", code, errOut)
+	}
+	out := filepath.Join(dir, "seed")
+	code, stdout, errOut := run("seed", planPath, "--committed", "testdata/seed/committed/anchors", "--previous", "testdata/seed/previous", "--out", out)
+	if code != 0 || stdout != "seed: "+SeedPrevious+", 1 cell file(s)\n" {
+		t.Fatalf("seed: %d %q %s", code, stdout, errOut)
+	}
+	got, err := os.ReadDir(out)
+	if err != nil || len(got) != 1 || got[0].Name() != "0000-static-mesh.txt" {
+		t.Errorf("the copied cells: %v %v", got, err)
+	}
+	if code, _, _ := run("seed", planPath, "--out", out); code != 2 {
+		t.Error("seed without --committed is a usage error")
+	}
+}

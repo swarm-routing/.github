@@ -1,0 +1,2 @@
+##CONFIG## scenario=paper nNodes=50 time=1000 runs=20 firstRun=1 areaX=1500 areaY=300 speed=20 pause=30 range=250 propagation=tworay mobility=rwp transport=udp flows=25 cbrBps=5120 protocols=fixture
+##CONFIG## attr Fixture=1
