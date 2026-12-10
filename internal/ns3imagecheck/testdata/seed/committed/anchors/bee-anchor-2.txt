@@ -1,0 +1,1 @@
+##CONFIG## scenario=paper nNodes=100 time=900 runs=20 firstRun=1 propagation=tworay flows=20 protocols=fixture
