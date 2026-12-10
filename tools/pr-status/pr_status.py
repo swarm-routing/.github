@@ -505,6 +505,7 @@ def pr_state(gh, repo, number, cache=None, skip_coderabbit=False):
         "ci": ci_summary(gh, repo, sha, required, skip_coderabbit),
         "unresolved": None if ts is None else len(ts),
         "threads": ts or [],
+        "base": base,
         # the rules hold the merge until these threads are resolved
         "blocked_by_threads": held,
     }
@@ -695,6 +696,7 @@ def cmd_wait(args, gh, sleep=time.sleep, clock=time.monotonic, wall=time.time):
             if p["review"] == "reviewed":  # the threads the review opened, read after it
                 ts = threads(gh, repo, p["number"])
                 p["unresolved"], p["threads"] = (None if ts is None else len(ts)), ts or []
+                p["blocked_by_threads"] = bool(ts) and threads_required(gh, repo, p["base"], cache)
             if p["review"] != "reviewed" and p["review_age"] < review_wait:
                 unreviewed.append(p)
         if not (pending or unreviewed) or clock() - start >= args.timeout:
@@ -1448,9 +1450,9 @@ def cmd_queued(args, gh):
                 # an open review thread the rules require resolved holds it out of the queue
                 ts = threads(gh, repo, n)
                 blocker = thread_blocker(gh, repo, base, ts, cache)
-                if blocker:
+                if blocker:  # the thread first, then any queue detail
                     res.update(blocked_by_threads=len(ts))
-                    why += f"{blocker}, "
+                    why = f"{blocker}, {why}"
             lines.append(f"{name} not queued: {why}{pr.get('state')}, {auto}")
         results.append(res)
     emit(results, lines, args.json)
@@ -1877,6 +1879,15 @@ def self_test():
     )
     rc, out, _ = run(["queued", "alpha#10", "--json"], held)
     check("queued --json: blocked_by_threads", json.loads(out)[0].get("blocked_by_threads") == 1)
+    # a failed queue run too: the thread blocker first, the queue detail kept after it
+    both = dict(held)
+    both[f"{q}/pulls/11/ccr/review_threads"] = held[f"{q}/pulls/10/ccr/review_threads"]
+    rc, out, _ = run(["queued", "alpha#11"], both)
+    check(
+        "queued: the thread blocker comes before a failed queue run",
+        out.startswith("alpha#11 not queued: blocked: 1 unresolved review thread(s)")
+        and ", queue run failed (gh-readonly-queue/main/pr-11-5555555 " in out,
+    )
     held[f"{q}/rules/branches/main?per_page=100&page=1"] = [{"type": "deletion"}]
     rc, out, _ = run(["queued", "alpha#10"], held)
     check(
@@ -2561,6 +2572,30 @@ def self_test():
     check(
         "wait --review: the threads are read again after the review",
         rc == 0 and "threads=1" in out and "Guard the empty list." in out,
+    )
+    # the same, with the rule: the blocker follows the threads read after the review
+    gh = SimGitHub({("alpha", 30): {"sha": "30" * 20}})
+    reads30 = []
+    real_get30 = gh.get
+
+    def ruled_thread_on_second_read(path):
+        if path.endswith("/pulls/30/ccr/review_threads"):
+            reads30.append(1)
+            if len(reads30) > 1:
+                return [{"resolved": False, "path": "x.py", "line": 3, "comment_ids": [7]}]
+            return []
+        got = real_get30(path)
+        if "/rules/branches/" in path:
+            return list(got) + [
+                {"type": "pull_request", "parameters": {"required_review_thread_resolution": True}}
+            ]
+        return got
+
+    gh.get = ruled_thread_on_second_read
+    rc, out, _ = wait_review(gh, "alpha#30")
+    check(
+        "wait --review: the blocker is recomputed from the threads read after the review",
+        rc == 0 and "blocked-by=threads threads=1" in out,
     )
 
     # --dry-run writes nothing; --json puts the events on stderr and results on stdout
