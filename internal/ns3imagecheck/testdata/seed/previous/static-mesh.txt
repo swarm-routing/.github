@@ -1,0 +1,1 @@
+##CONFIG## scenario=paper nNodes=50 time=300 runs=20 firstRun=1 pause=300 protocols=fixture

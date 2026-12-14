@@ -631,7 +631,11 @@ defaults in `templates/agents/agent-defaults.md`).
   review on it, or its summary comment marking it reviewed, "No actionable
   comments" included), for a draft, or for org-bot's PRs (opened by
   `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
-  templates reviewed here, and skipped by CodeRabbit as a bot's). A rate
+  templates reviewed here, and skipped by CodeRabbit as a bot's), or for
+  Dependabot's PRs whose head commit carries an APPROVED review from a user
+  with write access or more (input `approved-bot-authors`, default
+  `dependabot[bot]`; CodeRabbit skips them as a bot's; a new push needs a new
+  approval; maintainer decision of 2026-12-09, #1230). A rate
   limit, a skipped review ("Auto incremental reviews are disabled" after a
   new push) or a review of an older head is no pass: the gate waits 30
   minutes, then fails with CodeRabbit's reason and one comment on the head;
@@ -1020,9 +1024,17 @@ protocol repository that has `benchmark-cell.yml` and
    repository's `main`), the smoke's cells and seeds (20 paired per cell), and
    `isolates: image`, or `isolates: ns3` when the ns-3 release moves too;
 2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
-   (cost.py's fit over the repository's committed cells) is summed against
-   `BUDGET_MINUTES` per repository, and an estimate over that, or a job of
-   unknown cost, refuses the run;
+   (cost.py's fit, one curve per arm over nNodes and time) is seeded by
+   `ns3-image-check seed`: the repository's committed cells whose
+   `##CONFIG##` matches a smoke cell, else the smoke cells the newest
+   earlier check collected and kept in its artifact (7 days), else every committed cell,
+   so an anchor cell prices the smoke only when neither earlier source has a
+   cell of its shape, or while the pinned ci-tools image has no `seed`
+   (both seed every committed cell, as before) (#1247; `budget.txt` names
+   the source). The estimate is summed against
+   `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
+   gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
+   240), and an estimate over that, or a job of unknown cost, refuses the run;
 3. runs it in the repository with sim-tools at the lock's
    `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
    `collect`, `verdicts`;
@@ -2016,7 +2028,7 @@ rate limit and was archived from its tag by `zenodo.py create` on 2026-11-11
 | POSANT | [10.5281/zenodo.24834159](https://doi.org/10.5281/zenodo.24834159) | v0.1.0 [10.5281/zenodo.24834160](https://doi.org/10.5281/zenodo.24834160) |
 | Q-Swarm | [10.5281/zenodo.24835947](https://doi.org/10.5281/zenodo.24835947) | v0.1.0 [10.5281/zenodo.24835948](https://doi.org/10.5281/zenodo.24835948) |
 | sim-containers | [10.5281/zenodo.24202109](https://doi.org/10.5281/zenodo.24202109) | v1.1.0 [10.5281/zenodo.24542596](https://doi.org/10.5281/zenodo.24542596) |
-| sim-tools | [10.5281/zenodo.24136068](https://doi.org/10.5281/zenodo.24136068) | v1.2.0 [10.5281/zenodo.24639894](https://doi.org/10.5281/zenodo.24639894) |
+| sim-tools | [10.5281/zenodo.24136068](https://doi.org/10.5281/zenodo.24136068) | v1.3.0 [10.5281/zenodo.25175040](https://doi.org/10.5281/zenodo.25175040) |
 | swarm-adapter-ns3 | [10.5281/zenodo.24138628](https://doi.org/10.5281/zenodo.24138628) | v2.2.4 [10.5281/zenodo.24772927](https://doi.org/10.5281/zenodo.24772927) |
 | swarm-adapter-omnet | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |
 | swarm-core | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |

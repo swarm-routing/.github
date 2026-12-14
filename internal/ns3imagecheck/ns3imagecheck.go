@@ -16,6 +16,10 @@
 //     `isolates: image` (`ns3` when the ns-3 release moves too), every job
 //     and cell of the smoke plan with its inputs and seeds, only its arms
 //     replaced.
+//   - `seed` chooses the cells the cost store is seeded from (Seed): committed
+//     cells of a smoke cell's shape, else the newest earlier check's smoke
+//     cells, else every committed cell; it copies them to --out and prints
+//     which source it used.
 //   - `budget` is the guard before any dispatch: it sums the `limit` lines
 //     `ns3-campaign plan` prints (cost.py's estimated minutes per job) and
 //     refuses a total over --minutes, or any job, or a plan, whose cost is
@@ -33,7 +37,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -186,6 +192,208 @@ func Budget(planOutput string, max float64) (float64, int, error) {
 	return total, jobs, nil
 }
 
+// The seed sources of the cost store, in the order Seed tries them (#1208, the
+// orchestrator's decision of 2026-12-10 on #1247): cost.py fits one curve per
+// program, arm and profile over nNodes and time alone, so a heavier committed
+// cell (an anchor) prices the smoke cells far too high.
+const (
+	SeedCommittedMatch = "committed cells matching a smoke cell"
+	SeedPrevious       = "the smoke cells of the newest earlier image check"
+	SeedCommittedAll   = "all committed cells (none matches a smoke cell)"
+	SeedNone           = "none"
+)
+
+// keys that say how many seeds run or which arms, not what a run costs
+var seedIgnore = map[string]bool{"runs": true, "firstRun": true, "protocols": true, "seed": true, "diag": true, "harness": true}
+
+// smokeConfigs reads every cell's `--key=value` arguments of a derived plan.
+func smokeConfigs(plan []byte) ([]map[string]string, error) {
+	var p struct {
+		Cells map[string]struct {
+			Inputs map[string]any `json:"inputs"`
+		} `json:"cells"`
+		Jobs []struct {
+			Cells  any            `json:"cells"`
+			Inputs map[string]any `json:"inputs"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(plan, &p); err != nil {
+		return nil, fmt.Errorf("the plan: %v", err)
+	}
+	if len(p.Cells) == 0 {
+		return nil, fmt.Errorf("the plan has no cells")
+	}
+	names := make([]string, 0, len(p.Cells))
+	for n := range p.Cells {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parse := func(args string) map[string]string {
+		kv := map[string]string{}
+		for _, f := range strings.Fields(args) {
+			if k, v, ok := strings.Cut(strings.TrimPrefix(f, "--"), "="); ok && strings.HasPrefix(f, "--") {
+				kv[k] = v
+			}
+		}
+		return kv
+	}
+	// what each job dispatches: its inputs over each of its cells' inputs, as the
+	// campaign plan applies them (no jobs: every cell as it is)
+	var out []map[string]string
+	if len(p.Jobs) == 0 {
+		for _, n := range names {
+			args, _ := p.Cells[n].Inputs["args"].(string)
+			out = append(out, parse(args))
+		}
+		return out, nil
+	}
+	for _, j := range p.Jobs {
+		mine := names
+		switch c := j.Cells.(type) {
+		case string:
+			if c != "*" && c != "" {
+				mine = []string{c}
+			}
+		case []any:
+			mine = nil
+			for _, x := range c {
+				if s, ok := x.(string); ok {
+					mine = append(mine, s)
+				}
+			}
+		}
+		for _, n := range mine {
+			cell, ok := p.Cells[n]
+			if !ok {
+				continue
+			}
+			args, _ := cell.Inputs["args"].(string)
+			if a, ok := j.Inputs["args"].(string); ok {
+				args = a
+			}
+			out = append(out, parse(args))
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the plan's jobs name none of its cells")
+	}
+	return out, nil
+}
+
+// cellConfigs reads a cell's scenario lines, `##CONFIG## key=value ...` (not
+// the `##CONFIG## attr ...` ones).
+func cellConfigs(text string) []map[string]string {
+	var out []map[string]string
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "##CONFIG##" || !strings.Contains(f[1], "=") {
+			continue
+		}
+		kv := map[string]string{}
+		for _, t := range f[1:] {
+			if k, v, ok := strings.Cut(t, "="); ok {
+				kv[k] = v
+			}
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// sameShape: a cell's scenario line runs the smoke cell's configuration, so
+// its ##PERF## rows price that cell. Both name nNodes and time, equal, and
+// every other key they both name agrees (runs, seeds and arms aside).
+func sameShape(cfg, smoke map[string]string) bool {
+	for _, k := range []string{"nNodes", "time"} {
+		if cfg[k] == "" || cfg[k] != smoke[k] {
+			return false
+		}
+	}
+	for k, v := range smoke {
+		if seedIgnore[k] {
+			continue
+		}
+		if c, ok := cfg[k]; ok && c != v {
+			return false
+		}
+	}
+	return true
+}
+
+// cellFiles lists every .txt under dir, sorted; a missing dir has none.
+func cellFiles(dir string) ([]string, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return nil, nil
+	}
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Type().IsRegular() && strings.HasSuffix(p, ".txt") {
+			out = append(out, p)
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+// matching keeps the files with a scenario line of a smoke cell's shape.
+func matching(files []string, smoke []map[string]string) ([]string, error) {
+	var out []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		hit := false
+		for _, cfg := range cellConfigs(string(b)) {
+			for _, s := range smoke {
+				if sameShape(cfg, s) {
+					hit = true
+				}
+			}
+		}
+		if hit {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// Seed chooses the cells the cost store is seeded from: the committed cells
+// that match a smoke cell; else the cells the newest earlier image check
+// collected (the smoke's shape by construction, still matched); else every
+// committed cell, as before. It returns the source and its files.
+func Seed(plan []byte, committed, previous string) (string, []string, error) {
+	smoke, err := smokeConfigs(plan)
+	if err != nil {
+		return "", nil, err
+	}
+	all, err := cellFiles(committed)
+	if err != nil {
+		return "", nil, err
+	}
+	if m, err := matching(all, smoke); err != nil || len(m) > 0 {
+		return SeedCommittedMatch, m, err
+	}
+	prev, err := cellFiles(previous)
+	if err != nil {
+		return "", nil, err
+	}
+	if m, err := matching(prev, smoke); err != nil || len(m) > 0 {
+		return SeedPrevious, m, err
+	}
+	if len(all) > 0 {
+		return SeedCommittedAll, all, nil
+	}
+	return SeedNone, nil, nil
+}
+
 // Finding is one verdict line of the new image against the control.
 type Finding struct {
 	Cell, Proto, Line string
@@ -257,6 +465,7 @@ func Judge(verdicts string) []Finding {
 
 const usage = `usage: ns3-image-check bump BASE.lock HEAD.lock
        ns3-image-check derive SMOKE.yaml --source-sha SHA --old IMAGE --new IMAGE [--isolates image|ns3] [--out FILE]
+       ns3-image-check seed PLAN.json --committed DIR [--previous DIR] --out DIR
        ns3-image-check budget --minutes N PLAN-OUTPUT
        ns3-image-check judge [--repo R] VERDICTS
        ns3-image-check gate --bump-result RESULT [--bump true|false]
@@ -275,12 +484,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	sha := fs.String("source-sha", "", "derive: the commit every cell runs")
 	oldImg := fs.String("old", "", "derive: the locked image (the control)")
 	newImg := fs.String("new", "", "derive: the candidate image")
-	outPath := fs.String("out", "", "derive: write the plan here (default stdout)")
+	outPath := fs.String("out", "", "derive: write the plan here (default stdout); seed: copy the chosen cells here")
 	isolates := fs.String("isolates", "image", "derive: image, or ns3 when the ns-3 release moves too")
 	minutes := fs.Float64("minutes", 0, "budget: the runner-minutes the check may spend")
 	repo := fs.String("repo", "", "judge: the repository, for the lines")
 	bumpResult := fs.String("bump-result", "", "gate: the bump job's result (success, failure, cancelled, skipped)")
 	bumpOut := fs.String("bump", "", "gate: the bump job's `bump` output")
+	committed := fs.String("committed", "", "seed: the repository's committed cells (results/cells)")
+	previous := fs.String("previous", "", "seed: the cells the newest earlier image check collected")
 	// flags may follow the positional arguments
 	var pos []string
 	rest := args[1:]
@@ -353,6 +564,36 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		fmt.Fprintf(stdout, "ns3-image-check: wrote %s (%s against %s)\n", *outPath, short(*newImg), short(*oldImg))
+		return 0
+	case "seed":
+		if len(pos) != 1 || *committed == "" || *outPath == "" {
+			fs.Usage()
+			return 2
+		}
+		plan, ok := read(pos[0])
+		if !ok {
+			return 2
+		}
+		source, files, err := Seed([]byte(plan), *committed, *previous)
+		if err != nil {
+			fmt.Fprintf(stderr, "ns3-image-check: seed: %v\n", err)
+			return 2
+		}
+		if err := os.MkdirAll(*outPath, 0o755); err != nil {
+			fmt.Fprintf(stderr, "ns3-image-check: %v\n", err)
+			return 2
+		}
+		for i, f := range files {
+			b, err := os.ReadFile(f)
+			if err == nil {
+				err = os.WriteFile(filepath.Join(*outPath, fmt.Sprintf("%04d-%s", i, filepath.Base(f))), b, 0o644)
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "ns3-image-check: %v\n", err)
+				return 2
+			}
+		}
+		fmt.Fprintf(stdout, "seed: %s, %d cell file(s)\n", source, len(files))
 		return 0
 	case "budget":
 		if len(pos) != 1 || *minutes <= 0 {
