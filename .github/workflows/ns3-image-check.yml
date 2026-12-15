@@ -63,7 +63,7 @@ jobs:
       harness: ${{ steps.bump.outputs.harness }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -106,7 +106,7 @@ jobs:
       repos: ${{ steps.list.outputs.repos }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -175,7 +175,7 @@ jobs:
       XDG_CACHE_HOME: ${{ github.workspace }}/cache
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -302,7 +302,7 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
