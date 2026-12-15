@@ -72,7 +72,10 @@ review of an older head does not count (#507). Its check run does not count
 either: it completes `neutral` on a rate limit and `skipped` on a skipped
 review. It also passes on `exempt: ...` (a PR opened by one of `--bot-authors`
 from a branch under one of `--bot-branches`: org-bot's refresh PRs, rendered
-from templates reviewed here, which CodeRabbit skips as a bot's) and `draft`
+from templates reviewed here, which CodeRabbit skips as a bot's), `approved
+<sha7>: ...` (a PR opened by one of `--approved-bot-authors`, default
+Dependabot, whose head commit carries an APPROVED review, the reviewer's
+latest there, from a user with write access or more: #1230) and `draft`
 (CodeRabbit does not review drafts; the gate runs again when the PR is marked
 ready). While CodeRabbit has only said it will not review (a rate limit, a
 skipped review, a used-up quota) it keeps waiting, and `--timeout` seconds
@@ -163,7 +166,13 @@ are all this read-only command sees (membership itself is GraphQL only). Only
 the newest 100 `merge_group` runs of the repository are read. Otherwise the
 PR is `not queued`: its state and the auto-merge GitHub's REST API reports (merge
 method and who enabled it, or `none`; REST reports none for a PR the queue
-holds, so `none` alone never means "not queued"). Exit status 0.
+holds, so `none` alone never means "not queued"). Where the base branch's
+rules require review threads resolved (`required_review_thread_resolution`)
+and one is open, the line names it first: `not queued: blocked: N unresolved
+review thread(s), which the ruleset requires resolved (...); first: <thread>`
+(`blocked_by_threads` in --json), so a green PR held by a thread does not read
+as a queue problem; `list` marks such a PR `blocked-by=threads` and `wait
+--merged` stops with the same `blocked:` reason. Exit status 0.
 
 A REPO is a name in the swarm-routing org or `owner/name`. The org-wide API is
 not available to agent sessions, so `--repos` names the repositories (default:
@@ -478,8 +487,10 @@ def pr_state(gh, repo, number, cache=None, skip_coderabbit=False):
         raise Failure(f"pr_status: {short_repo(repo)}#{number} not found")
     sha = pr["head"]["sha"]
     base = (pr.get("base") or {}).get("ref") or "main"
-    required = required_checks(gh, repo, base, {} if cache is None else cache)
+    cache = {} if cache is None else cache
+    required = required_checks(gh, repo, base, cache)
     ts = threads(gh, repo, number)
+    held = bool(ts) and threads_required(gh, repo, base, cache)
     return {
         "repo": short_repo(repo),
         "number": number,
@@ -494,6 +505,9 @@ def pr_state(gh, repo, number, cache=None, skip_coderabbit=False):
         "ci": ci_summary(gh, repo, sha, required, skip_coderabbit),
         "unresolved": None if ts is None else len(ts),
         "threads": ts or [],
+        "base": base,
+        # the rules hold the merge until these threads are resolved
+        "blocked_by_threads": held,
     }
 
 
@@ -528,7 +542,8 @@ def pr_lines(p):
     th = "?" if p["unresolved"] is None else p["unresolved"]
     draft = " draft" if p["draft"] else ""
     title = clean(p["title"])
-    head = f"{p['repo']}#{p['number']} {p['head'][:7]} {ci} merge={p['mergeable_state']}{draft}"
+    blocked = " blocked-by=threads" if p.get("blocked_by_threads") else ""
+    head = f"{p['repo']}#{p['number']} {p['head'][:7]} {ci} merge={p['mergeable_state']}{blocked}{draft}"
     return [f"{head} threads={th} · {title}"] + [thread_line(t) for t in p["threads"]]
 
 
@@ -584,14 +599,15 @@ def merged_poll(gh, repo, n, cache):
         return "merged", head, ""
     if pr.get("state") == "closed":
         return "stopped", head, "closed unmerged"
+    base = (pr.get("base") or {}).get("ref") or "main"
     ts = threads(gh, repo, n)
     if ts:
         return (
             "stopped",
             head,
-            f"{len(ts)} unresolved thread(s), first: {thread_line(ts[0]).strip()}",
+            thread_blocker(gh, repo, base, ts, cache)
+            or f"{len(ts)} unresolved thread(s), first: {thread_line(ts[0]).strip()}",
         )
-    base = (pr.get("base") or {}).get("ref") or "main"
     required = required_checks(gh, repo, base, cache)
     failed = [c for c in head_checks(gh, repo, head, required)["failed"] if c in required]
     if failed:
@@ -680,6 +696,7 @@ def cmd_wait(args, gh, sleep=time.sleep, clock=time.monotonic, wall=time.time):
             if p["review"] == "reviewed":  # the threads the review opened, read after it
                 ts = threads(gh, repo, p["number"])
                 p["unresolved"], p["threads"] = (None if ts is None else len(ts)), ts or []
+                p["blocked_by_threads"] = bool(ts) and threads_required(gh, repo, p["base"], cache)
             if p["review"] != "reviewed" and p["review_age"] < review_wait:
                 unreviewed.append(p)
         if not (pending or unreviewed) or clock() - start >= args.timeout:
@@ -730,6 +747,31 @@ def branch_rules(gh, repo, base, cache):
                 strict = strict or bool(params.get("strict_required_status_checks_policy"))
         cache[key] = (names - {None}, strict, queue)
     return cache[key]
+
+
+def threads_required(gh, repo, base, cache):
+    """Whether the base branch's rules hold a merge until every review thread is
+    resolved (a `pull_request` rule's required_review_thread_resolution)."""
+    key = (repo, base, "threads")
+    if key not in cache:
+        cache[key] = any(
+            rule.get("type") == "pull_request"
+            and bool((rule.get("parameters") or {}).get("required_review_thread_resolution"))
+            for rule in gh.paged(f"repos/{repo}/rules/branches/{base}")
+        )
+    return cache[key]
+
+
+def thread_blocker(gh, repo, base, ts, cache):
+    """`blocked: N unresolved review thread(s) ...` when the rules require thread
+    resolution and threads `ts` are open, else "": a green PR held by a thread
+    otherwise looks like a queue problem."""
+    if not ts or not threads_required(gh, repo, base, cache):
+        return ""
+    return (
+        f"blocked: {len(ts)} unresolved review thread(s), which the ruleset requires resolved "
+        f"(required_review_thread_resolution); first: {thread_line(ts[0]).strip()}"
+    )
 
 
 def required_checks(gh, repo, base, cache):
@@ -911,6 +953,38 @@ def bot_exempt(pr, args):
     )
 
 
+WRITE_PERMISSIONS = ("admin", "maintain", "write")
+
+
+def approved_at_head(gh, pr, repo, args):
+    """`approved: ...` for a PR one of `--approved-bot-authors` opened whose
+    head commit carries an APPROVED review, the reviewer's latest at that
+    commit, from a user with write access or more; else "" (#1230:
+    Dependabot's PRs, which CodeRabbit skips as a bot's). An approval of an
+    older head does not count, so a new push needs a new approval."""
+    login = (pr.get("user") or {}).get("login") or ""
+    if login not in split_list(getattr(args, "approved_bot_authors", "")):
+        return ""
+    sha, latest = pr["head"]["sha"], {}
+    for r in gh.paged(f"repos/{repo}/pulls/{pr['number']}/reviews"):
+        who = (r.get("user") or {}).get("login")
+        if who and r.get("commit_id") == sha and r.get("state") != "COMMENTED":
+            latest[who] = r.get("state")  # oldest first: the last one stands
+    for who, state in sorted(latest.items()):
+        if state != "APPROVED":
+            continue
+        perm = gh.get(f"repos/{repo}/collaborators/{who}/permission") or {}
+        if (
+            perm.get("permission") in WRITE_PERMISSIONS
+            or perm.get("role_name") in WRITE_PERMISSIONS
+        ):
+            return (
+                f"approved {sha[:7]}: {login}'s PR, approved at its head by {who} "
+                "(write access); not reviewed by CodeRabbit (#1230)"
+            )
+    return ""
+
+
 def gate_poll(gh, repo, n, args):
     """One look at the PR: (the line that ends the gate, or None to poll again;
     CodeRabbit's last reason for not reviewing, or ""). Raises Failure when a
@@ -926,6 +1000,9 @@ def gate_poll(gh, repo, n, args):
     sha = pr["head"]["sha"]
     if coderabbit_reviewed_head(gh, repo, n, sha):
         return f"reviewed {sha[:7]}: CodeRabbit reviewed the head commit", ""
+    approved = approved_at_head(gh, pr, repo, args)
+    if approved:
+        return approved, ""
     return None, coderabbit_declined(gh, repo, n, last_ready(gh, repo, n))
 
 
@@ -1265,6 +1342,12 @@ def parser():
         default="org-bot/,bot/",
         help="comma-separated branch prefixes of the exempt bots' PRs (default %(default)s)",
     )
+    g.add_argument(
+        "--approved-bot-authors",
+        default="dependabot[bot]",
+        help="with --require-head: comma-separated PR authors whose PRs also pass on an "
+        "APPROVED review of the head by a user with write access (#1230; default %(default)s)",
+    )
     m = sub.add_parser("merge", help="wait for green, squash-merge in order")
     m.add_argument("refs", nargs="+", metavar="REPO#N")
     m.add_argument(
@@ -1363,6 +1446,13 @@ def cmd_queued(args, gh):
             if branch:  # a failed queue run: GitHub took the PR out of the queue
                 res.update(branch=branch, runs=states, queue_run_failed=True)
                 why = f"queue run failed ({shown}), "
+            if pr.get("state") == "open":
+                # an open review thread the rules require resolved holds it out of the queue
+                ts = threads(gh, repo, n)
+                blocker = thread_blocker(gh, repo, base, ts, cache)
+                if blocker:  # the thread first, then any queue detail
+                    res.update(blocked_by_threads=len(ts))
+                    why = f"{blocker}, {why}"
             lines.append(f"{name} not queued: {why}{pr.get('state')}, {auto}")
         results.append(res)
     emit(results, lines, args.json)
@@ -1763,6 +1853,47 @@ def self_test():
         all(not c.startswith("-") for c in gh.calls)
         and gh.calls.count(f"{q}/actions/runs?event=merge_group&per_page=100") == 1,
     )
+    # a green PR held by a review thread the rules require resolved names the thread,
+    # not a queue problem; without the rule, or with no open thread, the line is as before
+    thread_rule = {
+        "type": "pull_request",
+        "parameters": {"required_review_thread_resolution": True},
+    }
+    held = dict(qdata)
+    held[f"{q}/pulls/10/ccr/review_threads"] = [
+        {"resolved": True, "path": "a.go", "line": 1, "comment_ids": [200]},
+        {"resolved": False, "path": "b.go", "line": 9, "comment_ids": [201]},
+    ]
+    held[f"{q}/pulls/comments/201"] = {
+        "user": {"login": "coderabbitai[bot]"},
+        "body": "**Fix it.**",
+    }
+    held[f"{q}/rules/branches/main?per_page=100&page=1"] = [{"type": "deletion"}, thread_rule]
+    rc, out, _ = run(["queued", "alpha#10"], held)
+    check(
+        "queued: an open thread the rules require resolved is named as the blocker",
+        out.strip()
+        == "alpha#10 not queued: blocked: 1 unresolved review thread(s), which the ruleset "
+        "requires resolved (required_review_thread_resolution); first: - · Fix it. · b.go:9 · 201, "
+        "open, auto-merge squash by alice",
+    )
+    rc, out, _ = run(["queued", "alpha#10", "--json"], held)
+    check("queued --json: blocked_by_threads", json.loads(out)[0].get("blocked_by_threads") == 1)
+    # a failed queue run too: the thread blocker first, the queue detail kept after it
+    both = dict(held)
+    both[f"{q}/pulls/11/ccr/review_threads"] = held[f"{q}/pulls/10/ccr/review_threads"]
+    rc, out, _ = run(["queued", "alpha#11"], both)
+    check(
+        "queued: the thread blocker comes before a failed queue run",
+        out.startswith("alpha#11 not queued: blocked: 1 unresolved review thread(s)")
+        and ", queue run failed (gh-readonly-queue/main/pr-11-5555555 " in out,
+    )
+    held[f"{q}/rules/branches/main?per_page=100&page=1"] = [{"type": "deletion"}]
+    rc, out, _ = run(["queued", "alpha#10"], held)
+    check(
+        "queued: without the rule an open thread is not called a blocker",
+        out.strip() == "alpha#10 not queued: open, auto-merge squash by alice",
+    )
     rc, out, gh = run(["queued", "alpha#8", "--json"], qdata)
     got = json.loads(out)
     check(
@@ -1783,6 +1914,17 @@ def self_test():
     rc, out, gh = run(["list", "--repos", "alpha"])
     lines = out.splitlines()
     check("list rc", rc == 0)
+    ruled = fixture()
+    ruled["repos/swarm-routing/alpha/rules/branches/main?per_page=100&page=1"] = [
+        {"type": "pull_request", "parameters": {"required_review_thread_resolution": True}}
+    ]
+    _, rout, _ = run(["list", "--repos", "alpha"], ruled)
+    check(
+        "list: blocked-by=threads where the rules require threads resolved",
+        rout.splitlines()[0]
+        == "alpha#5 aaaaaaa ci=fail(failure=1,skipped=1,success=3) failed=lint merge=clean "
+        "blocked-by=threads threads=3 · feat(x): a change",
+    )
     check(
         "pr line",
         lines[0]
@@ -2431,6 +2573,30 @@ def self_test():
         "wait --review: the threads are read again after the review",
         rc == 0 and "threads=1" in out and "Guard the empty list." in out,
     )
+    # the same, with the rule: the blocker follows the threads read after the review
+    gh = SimGitHub({("alpha", 30): {"sha": "30" * 20}})
+    reads30 = []
+    real_get30 = gh.get
+
+    def ruled_thread_on_second_read(path):
+        if path.endswith("/pulls/30/ccr/review_threads"):
+            reads30.append(1)
+            if len(reads30) > 1:
+                return [{"resolved": False, "path": "x.py", "line": 3, "comment_ids": [7]}]
+            return []
+        got = real_get30(path)
+        if "/rules/branches/" in path:
+            return list(got) + [
+                {"type": "pull_request", "parameters": {"required_review_thread_resolution": True}}
+            ]
+        return got
+
+    gh.get = ruled_thread_on_second_read
+    rc, out, _ = wait_review(gh, "alpha#30")
+    check(
+        "wait --review: the blocker is recomputed from the threads read after the review",
+        rc == 0 and "blocked-by=threads threads=1" in out,
+    )
 
     # --dry-run writes nothing; --json puts the events on stderr and results on stdout
     gh = SimGitHub(
@@ -2529,8 +2695,12 @@ def self_test():
     # skipped review is waited out and then fails; org-bot's PRs are exempt by name
     tip, old = "a" * 40, "0" * 40  # the head and an older commit
 
-    def gate(prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=()):
+    def gate(
+        prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=(), perms=None
+    ):
         data = {}
+        for who, perm in (perms or {}).items():
+            data[f"repos/swarm-routing/ARA/collaborators/{who}/permission"] = {"permission": perm}
         pr = {"number": 7, "head": {"sha": tip, "ref": "claude/x"}, "user": {"login": "alice"}}
         pr.update(prfields)
         data["repos/swarm-routing/ARA/pulls/7"] = pr
@@ -2639,6 +2809,43 @@ def self_test():
     dependabot = {"user": {"login": "dependabot[bot]"}, "head": {"sha": tip, "ref": "dependabot/x"}}
     rc, out, _ = gate(dependabot, [[]], comments=[bot_skip], checks=skipped, timeout=60)
     check("gate: another bot is not exempt", rc == 1 and "(Review skipped)" in out)
+
+    # Dependabot (#1230): an APPROVED review of the head by a writer passes
+    def approval(who, sha=tip, state="APPROVED"):
+        return {"user": {"login": who}, "state": state, "commit_id": sha}
+
+    writers = {"maintainer": "admin", "helper": "write", "reader": "read"}
+    rc, out, slept = gate(
+        dependabot, [[approval("maintainer")]], comments=[bot_skip], perms=writers
+    )
+    check(
+        "gate: Dependabot's PR approved at its head by a writer passes",
+        rc == 0 and out.startswith("approved aaaaaaa: dependabot[bot]'s PR") and slept == [],
+    )
+    rc, out, _ = gate(dependabot, [[approval("helper")]], perms=writers)
+    check("gate: an approval by a user with write (not admin) passes", rc == 0)
+    rc, out, _ = gate(dependabot, [[approval("maintainer", sha=old)]], perms=writers, timeout=60)
+    check("gate: Dependabot's PR approved at an older head fails", rc == 1)
+    rc, out, _ = gate(dependabot, [[approval("reader")]], perms=writers, timeout=60)
+    check("gate: an approval by a read-only user fails", rc == 1)
+    rc, out, _ = gate(dependabot, [[approval("stranger")]], perms=writers, timeout=60)
+    check("gate: an approval by a user with no permission record fails", rc == 1)
+    later = [approval("maintainer"), approval("maintainer", state="CHANGES_REQUESTED")]
+    rc, out, _ = gate(dependabot, [later], perms=writers, timeout=60)
+    check("gate: an approval the same reviewer then turned to changes requested fails", rc == 1)
+    rc, out, _ = gate({}, [[approval("maintainer")]], perms=writers, timeout=60)
+    check(
+        "gate: a non-Dependabot PR with only a human approval still fails",
+        rc == 1 and "(no review yet)" in out,
+    )
+    rc, out, _ = gate(
+        dependabot,
+        [[approval("maintainer")]],
+        perms=writers,
+        timeout=60,
+        extra=["--approved-bot-authors", ""],
+    )
+    check("gate: no approval pass with --approved-bot-authors ''", rc == 1)
     rc, out, _ = gate(org_bot, [[]], timeout=60, extra=["--bot-authors", ""])
     check("gate: no exemption with --bot-authors ''", rc == 1)
     rc, out, _ = gate({}, [[]], comments=[cr("You have used all 10 included reviews this month.")])
@@ -2811,6 +3018,7 @@ def self_test():
         in_queue=False,
         timeline=(),
         queue=True,
+        thread_rule=False,
     ):
         sha = "c" * 40
         prs = iter(pr_seq)
@@ -2833,7 +3041,17 @@ def self_test():
                     "parameters": {"required_status_checks": [{"context": "ci"}]},
                 }
             ]
-            + ([{"type": "merge_queue"}] if queue else []),
+            + ([{"type": "merge_queue"}] if queue else [])
+            + (
+                [
+                    {
+                        "type": "pull_request",
+                        "parameters": {"required_review_thread_resolution": True},
+                    }
+                ]
+                if thread_rule
+                else []
+            ),
             f"repos/swarm-routing/beta/commits/{sha}/check-runs?per_page=100&page=1": {
                 "check_runs": list(runs)
             },
@@ -2882,6 +3100,18 @@ def self_test():
         "wait --merged: an unresolved thread stops, naming it",
         rc == 1
         and "1 unresolved thread(s), first: Minor · Add the missing failing fixtures." in out,
+    )
+    rc, out = landed(
+        [queued],
+        threads_=[{"resolved": False, "path": "b.py", "line": 58, "comment_ids": [700]}],
+        thread_rule=True,
+    )
+    check(
+        "wait --merged: a thread the rules require resolved is named as the merge blocker",
+        rc == 1
+        and "stopped: blocked: 1 unresolved review thread(s), which the ruleset requires "
+        "resolved (required_review_thread_resolution); first: Minor · Add the missing"
+        in out,
     )
     rc, out = landed([queued], runs=[dict(OK_RUN, conclusion="failure")])
     check(

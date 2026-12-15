@@ -297,7 +297,7 @@ monthly; nothing is added by hand):
 | Area | one or more | `protocol`, `adapter`, `ns3`, `benchmark`, `observability`, `packaging`, `ci`, `learn-site`, `literature` |
 | Model | exactly one, a suggestion: what a wrong first pass costs, not code volume; only models a Claude Pro plan includes (maintainer decision, #280) | `model:haiku-5.5` (mechanical), `model:sonnet-5.5` (plumbing, tooling, docs), `model:opus-5.5` (protocol semantics, root cause, adapter work, architecture: write the design first) |
 | Priority | exactly one on non-epic issues; never on an epic | `priority:P1` (blocks the current wave's release, breaks `main`, or invalidates published numbers; a protocol's gated v0.2.0 issue while its wave is current), `priority:P2` (gates a result or feature), `priority:P3` (valuable, not blocking). Infrastructure work holds at most 30% of the work in flight (maintainer decision, #262) |
-| Release | only when a release in the repository's own ladder (its `docs/roadmap.md`) gates the issue; never on infrastructure-track work that only rides along | `release:v0.1.0`, `release:v0.2.0`, `release:v0.3.0`, `release:v0.4.0`, `release:v0.5.0`, `release:v1.0.0`, `release:v1.1.0`, `release:v1.2.0`, `release:v1.3.0`, `release:v2.0.0` (shared, from `labels.json`); a repository with a longer ladder (AntHocNet) keeps its own `release:vX.Y.Z` labels: `labels.json` `own_release_labels` lists it, and neither label sync creates or updates a `release:*` label there (#998) |
+| Release | only when a release in the repository's own ladder (its `docs/roadmap.md`) gates the issue; never on infrastructure-track work that only rides along | `release:v0.1.0`, `release:v0.2.0`, `release:v0.3.0`, `release:v0.4.0`, `release:v0.5.0`, `release:v1.0.0`, `release:v1.1.0`, `release:v1.2.0`, `release:v1.3.0`, `release:v1.4.0`, `release:v2.0.0` (shared, from `labels.json`); a repository with a longer ladder (AntHocNet) keeps its own `release:vX.Y.Z` labels: `labels.json` `own_release_labels` lists it, and neither label sync creates or updates a `release:*` label there (#998) |
 | Contributor | any number, set by a maintainer when an outside contributor can pick the issue up | `good first issue` (small, well scoped, needs no history), `help wanted` (outside help welcome) |
 
 GitHub lists open `good first issue` issues on each repository's Contribute
@@ -358,8 +358,9 @@ An **RCAPA** (root cause analysis with corrective and preventive actions) is
 a ticket first, then a document: five whys, each cited; a reproducer;
 diagrams; the corrective and preventive actions, linked; a timeline
 ([ADR-0003](docs/adr/0003-rcapa-for-ns3-bugs-and-released-regressions.md);
-maintainer decisions 2026-11-16). It is required for upstream ns-3 bugs and
-for **regressions in a published library**, and for nothing else.
+maintainer decisions 2026-11-16, 2026-12-08). It is required for upstream ns-3
+bugs, upstream OMNeT++ and INET bugs, and **regressions in a published
+library**, and for nothing else.
 
 **Published** means a library another project consumes at a specific
 version: a swarm-core release (the protocols' `swarm-core.lock`, the vcpkg
@@ -371,6 +372,7 @@ is something that worked in such a version and broke in a later one.
 | Defect | RCAPA |
 |--------|-------|
 | A bug in upstream ns-3, or an investigation of one | **always**: `NS3-NNN` in swarm-routing/sim-tools ("ns-3 bugs (RCAPA)" below) |
+| A bug in upstream OMNeT++ or INET, or an investigation of one | **always**: `OMNET-NNN` in swarm-routing/sim-tools ("OMNeT++ and INET bugs (RCAPA)" below) |
 | A defect in how we carry an ns-3 report upstream | **always**: `PROC-NNN` in swarm-routing/sim-tools |
 | A regression in a published library (above) | **yes**: `<PREFIX>-NNN` in that library's repository |
 | A bug in a Docker image (the `ns3-dev` images, `ci-tools`, any image) | **no** by default; **yes** only when it is traced to the image's composition (its Dockerfile, `build-contrib.sh`, the configure line, the base image): then in the repository that owns that Dockerfile (`CNT-NNN` for swarm-routing/sim-containers) |
@@ -396,11 +398,12 @@ the fix is an ordinary bug in AntHocNet.
 
 **The ticket comes first, and the investigation is recorded on it**
 (maintainer decision 2026-11-26, #952). The moment a bug is suspected (an
-ns-3 bug, or a regression in a published release), its RCAPA ticket is
+ns-3, OMNeT++ or INET bug, or a regression in a published release), its RCAPA ticket is
 opened, before any investigation; a bug met during other work pauses that
 work long enough to open it. An issue opened through the API gets none of
 the form's labels, so whoever opens it that way sets them: `rcapa`,
 `ns3-upstream`, `verification` and `ns3` for ns-3 (`ISSUE_TEMPLATE/rcapa.yml`),
+`rcapa` and `verification` for OMNeT++ and INET (`ISSUE_TEMPLATE/rcapa-omnet.yml`),
 `rcapa` and `bug` for a regression (`ISSUE_TEMPLATE/rcapa-regression.yml`).
 `tools/rcapa/rcapa.py open` does it: the next free ID, the form's title,
 labels and sections, read from the form. Each investigation step is posted
@@ -441,7 +444,7 @@ adds its row here):
 |------------|--------|--------------|
 | swarm-routing/swarm-core | `SWC` (maintainer decision, 2026-11-29; was swarm-adapter-ns3's, no ticket renamed) | releases: `swarm-core.lock` in consumers, the `swarm-core` vcpkg port |
 | swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases and the commit consumers pin |
-| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
+| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
 | swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port, once published |
 | swarm-routing/ARA | `ARA` | the `ara-core` vcpkg port |
 | swarm-routing/BeeAdHoc | `BAH` | the `beeadhoc-core` vcpkg port |
@@ -631,7 +634,11 @@ defaults in `templates/agents/agent-defaults.md`).
   review on it, or its summary comment marking it reviewed, "No actionable
   comments" included), for a draft, or for org-bot's PRs (opened by
   `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
-  templates reviewed here, and skipped by CodeRabbit as a bot's). A rate
+  templates reviewed here, and skipped by CodeRabbit as a bot's), or for
+  Dependabot's PRs whose head commit carries an APPROVED review from a user
+  with write access or more (input `approved-bot-authors`, default
+  `dependabot[bot]`; CodeRabbit skips them as a bot's; a new push needs a new
+  approval; maintainer decision of 2026-12-09, #1230). A rate
   limit, a skipped review ("Auto incremental reviews are disabled" after a
   new push) or a review of an older head is no pass: the gate waits 30
   minutes, then fails with CodeRabbit's reason and one comment on the head;
@@ -656,6 +663,27 @@ defaults in `templates/agents/agent-defaults.md`).
   checking (#586).
 - `Closes #N` in a PR body closes the issue on merge; write `Part of #N` while
   acceptance criteria remain open.
+
+
+### OMNeT++ and INET bugs (RCAPA)
+
+A defect in upstream OMNeT++ or INET (the simulator and its model framework,
+not our code), or an investigation of one, gets an **RCAPA ticket** as an
+ns-3 bug does (maintainer decision 2026-12-08, swarm-routing/.github#1197;
+swarm-routing/sim-tools#487), in **swarm-routing/sim-tools** first, before
+investigating: `[rcapa] OMNET-NNN ...`, opened from the form *OMNeT++/INET bug
+(RCAPA)* (`ISSUE_TEMPLATE/rcapa-omnet.yml`: labels `rcapa`, `verification`;
+there is no `ns3-upstream` or `ns3` label on it, and the ns-3 bugs badge does
+not count it) or, through the API, with `python3 -I tools/rcapa/rcapa.py open
+--repo sim-tools auto "<short description>" --kind omnet`. `rcapa.py log`,
+`steps` and `doc` work on it as on an `NS3-NNN`. The register is sim-tools'
+`docs/omnet-bugs.md` (the index, one row per `OMNET-NNN`) and
+`docs/omnet-rcapa/` (one RCAPA per bug); a patch to OMNeT++ or INET lives in
+sim-tools' `omnetpp/patches/`. Every workaround links its `OMNET-NNN` ID. No
+upstream route is decided for OMNeT++ or INET: a session drafts the report on
+the ticket and never posts upstream, and the maintainer files it (the ns-3
+bridge, swarm-routing/ns3-upstream-report, carries ns-3 reports only). The
+ticket stays open until a release we run carries the fix.
 
 ### Tests
 
@@ -1020,9 +1048,17 @@ protocol repository that has `benchmark-cell.yml` and
    repository's `main`), the smoke's cells and seeds (20 paired per cell), and
    `isolates: image`, or `isolates: ns3` when the ns-3 release moves too;
 2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
-   (cost.py's fit over the repository's committed cells) is summed against
-   `BUDGET_MINUTES` per repository, and an estimate over that, or a job of
-   unknown cost, refuses the run;
+   (cost.py's fit, one curve per arm over nNodes and time) is seeded by
+   `ns3-image-check seed`: the repository's committed cells whose
+   `##CONFIG##` matches a smoke cell, else the smoke cells the newest
+   earlier check collected and kept in its artifact (7 days), else every committed cell,
+   so an anchor cell prices the smoke only when neither earlier source has a
+   cell of its shape, or while the pinned ci-tools image has no `seed`
+   (both seed every committed cell, as before) (#1247; `budget.txt` names
+   the source). The estimate is summed against
+   `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
+   gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
+   240), and an estimate over that, or a job of unknown cost, refuses the run;
 3. runs it in the repository with sim-tools at the lock's
    `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
    `collect`, `verdicts`;
@@ -2016,7 +2052,7 @@ rate limit and was archived from its tag by `zenodo.py create` on 2026-11-11
 | POSANT | [10.5281/zenodo.24834159](https://doi.org/10.5281/zenodo.24834159) | v0.1.0 [10.5281/zenodo.24834160](https://doi.org/10.5281/zenodo.24834160) |
 | Q-Swarm | [10.5281/zenodo.24835947](https://doi.org/10.5281/zenodo.24835947) | v0.1.0 [10.5281/zenodo.24835948](https://doi.org/10.5281/zenodo.24835948) |
 | sim-containers | [10.5281/zenodo.24202109](https://doi.org/10.5281/zenodo.24202109) | v1.1.0 [10.5281/zenodo.24542596](https://doi.org/10.5281/zenodo.24542596) |
-| sim-tools | [10.5281/zenodo.24136068](https://doi.org/10.5281/zenodo.24136068) | v1.2.0 [10.5281/zenodo.24639894](https://doi.org/10.5281/zenodo.24639894) |
+| sim-tools | [10.5281/zenodo.24136068](https://doi.org/10.5281/zenodo.24136068) | v1.3.0 [10.5281/zenodo.25175040](https://doi.org/10.5281/zenodo.25175040) |
 | swarm-adapter-ns3 | [10.5281/zenodo.24138628](https://doi.org/10.5281/zenodo.24138628) | v2.2.4 [10.5281/zenodo.24772927](https://doi.org/10.5281/zenodo.24772927) |
 | swarm-adapter-omnet | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |
 | swarm-core | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |

@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 5
     env:
       # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); sha-bd03540
-      IMG: ghcr.io/swarm-routing/ci-tools@sha256:6770597ccf9de06a200ae5b9372ee19a38042028d0dc857e1a1528979cd125a5
+      IMG: ghcr.io/swarm-routing/ci-tools@sha256:8d9d7dfd2fcb7e92df1c1368263e01f3b8bfd7a6b56f1e4f7cff1648904aa1c3
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -64,7 +64,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: The ci-tools image (pulled with retries)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@20f78390855f0be2caba597196d4bf5695eac80d # main@2026-12-09
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@eb96599f0df4227cbe860db6f6e428bae7d8b44f # main@2026-12-14
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
