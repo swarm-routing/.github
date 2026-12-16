@@ -233,7 +233,7 @@ jobs:
       build: ${{ steps.diff.outputs.docs-only != 'true' }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
@@ -612,7 +612,7 @@ jobs:
         # Report-only, like the coverage it imports: a scanner or SonarQube
         # Cloud failure must not fail the caller's CI.
         continue-on-error: true
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           projectBaseDir: src
           args: -Dsonar.cfamily.compile-commands=${{ steps.sonar.outputs.compile-commands }} ${{ steps.pycov.outputs.args }}
@@ -641,7 +641,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         timeout-minutes: 2  # its download and start take seconds (#164)
         with:
           egress-policy: audit
