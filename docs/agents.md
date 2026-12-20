@@ -307,9 +307,16 @@ Observed coordinating about 15 workers on 2026-12-02 and 2026-12-03. The
 AGENTS.md line is the short form of the first six.
 
 - **Agent sessions cannot create tags**: the proxy answers HTTP 403. A frozen
-  campaign's tags come from each repository's `campaign-tag.yml`, which the
-  maintainer dispatches; a release's tag from its bump PR's merge
-  (CONTRIBUTING "Cutting a release"). Report the tag that is needed.
+  campaign's tags come from each repository's `campaign-tag.yml`. The
+  maintainer dispatches it, or the orchestrating session does, for a frozen
+  plan (`freeze: true`) that merged to `main` through a reviewed PR, with
+  the plan's `generation` and its `ref`, a commit on `main` (maintainer
+  decision 2026-12-20). The workflow refuses a tag that already names
+  another commit, and its token cannot tag a commit whose
+  `.github/workflows/` differ from `main`'s (HTTP 403): report that one to
+  the maintainer, never retry another way. A worker never dispatches it;
+  it reports the tag that is needed. A release's tag comes from its bump
+  PR's merge (CONTRIBUTING "Cutting a release").
 - **The REST `git/refs` write is refused through the proxy.** Create a
   branch with `git push -u origin <branch>`, which is what the proxy's
   refusal points to.
