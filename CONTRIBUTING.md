@@ -2056,7 +2056,7 @@ rate limit and was archived from its tag by `zenodo.py create` on 2026-11-11
 | swarm-adapter-ns3 | [10.5281/zenodo.24138628](https://doi.org/10.5281/zenodo.24138628) | v2.2.4 [10.5281/zenodo.24772927](https://doi.org/10.5281/zenodo.24772927) |
 | swarm-adapter-omnet | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |
 | swarm-core | [10.5281/zenodo.24476619](https://doi.org/10.5281/zenodo.24476619) | v2.3.0 [10.5281/zenodo.24769520](https://doi.org/10.5281/zenodo.24769520) |
-| Termite | [10.5281/zenodo.24124722](https://doi.org/10.5281/zenodo.24124722) | v0.1.0 [10.5281/zenodo.24124723](https://doi.org/10.5281/zenodo.24124723) |
+| Termite | [10.5281/zenodo.24124722](https://doi.org/10.5281/zenodo.24124722) | v0.2.0 [10.5281/zenodo.25576958](https://doi.org/10.5281/zenodo.25576958) |
 <!-- zenodo:archived:end -->
 
 ### Cutting a release
