@@ -1050,7 +1050,9 @@ protocol repository that has `benchmark-cell.yml` and
 2. costs it before anything is dispatched. `ns3-campaign plan`'s estimate
    (cost.py's fit, one curve per arm over nNodes and time) is seeded by
    `ns3-image-check seed`: the repository's committed cells whose
-   `##CONFIG##` matches a smoke cell, else the smoke cells the newest
+   `##CONFIG##` matches a smoke cell and whose `##ARGS##` sets the same
+   protocol attributes (an A/B's switched-on arm prices itself, not the
+   smoke), else the smoke cells the newest
    earlier check collected and kept in its artifact (7 days), else every committed cell,
    so an anchor cell prices the smoke only when neither earlier source has a
    cell of its shape, or while the pinned ci-tools image has no `seed`

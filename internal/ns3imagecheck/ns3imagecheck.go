@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -206,6 +207,17 @@ const (
 // keys that say how many seeds run or which arms, not what a run costs
 var seedIgnore = map[string]bool{"runs": true, "firstRun": true, "protocols": true, "seed": true, "diag": true, "harness": true}
 
+// parseArgs reads a command line's `--key=value` arguments.
+func parseArgs(args string) map[string]string {
+	kv := map[string]string{}
+	for _, f := range strings.Fields(args) {
+		if k, v, ok := strings.Cut(strings.TrimPrefix(f, "--"), "="); ok && strings.HasPrefix(f, "--") {
+			kv[k] = v
+		}
+	}
+	return kv
+}
+
 // smokeConfigs reads every cell's `--key=value` arguments of a derived plan.
 func smokeConfigs(plan []byte) ([]map[string]string, error) {
 	var p struct {
@@ -228,22 +240,13 @@ func smokeConfigs(plan []byte) ([]map[string]string, error) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	parse := func(args string) map[string]string {
-		kv := map[string]string{}
-		for _, f := range strings.Fields(args) {
-			if k, v, ok := strings.Cut(strings.TrimPrefix(f, "--"), "="); ok && strings.HasPrefix(f, "--") {
-				kv[k] = v
-			}
-		}
-		return kv
-	}
 	// what each job dispatches: its inputs over each of its cells' inputs, as the
 	// campaign plan applies them (no jobs: every cell as it is)
 	var out []map[string]string
 	if len(p.Jobs) == 0 {
 		for _, n := range names {
 			args, _ := p.Cells[n].Inputs["args"].(string)
-			out = append(out, parse(args))
+			out = append(out, parseArgs(args))
 		}
 		return out, nil
 	}
@@ -271,7 +274,7 @@ func smokeConfigs(plan []byte) ([]map[string]string, error) {
 			if a, ok := j.Inputs["args"].(string); ok {
 				args = a
 			}
-			out = append(out, parse(args))
+			out = append(out, parseArgs(args))
 		}
 	}
 	if len(out) == 0 {
@@ -320,6 +323,30 @@ func sameShape(cfg, smoke map[string]string) bool {
 	return true
 }
 
+// attributes are the protocol attributes (`--ns3::...=value`) a command line sets.
+func attributes(kv map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range kv {
+		if strings.HasPrefix(k, "ns3::") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// sameAttributes: every `##ARGS##` line of the cell sets the attributes the
+// smoke cell sets, and no other: an arm that switches a mechanism on costs what
+// that mechanism costs. A cell from before `##ARGS##` has none to compare.
+func sameAttributes(text string, smoke map[string]string) bool {
+	want := attributes(smoke)
+	for _, line := range strings.Split(text, "\n") {
+		if args, ok := strings.CutPrefix(line, "##ARGS## "); ok && !maps.Equal(attributes(parseArgs(args)), want) {
+			return false
+		}
+	}
+	return true
+}
+
 // cellFiles lists every .txt under dir, sorted; a missing dir has none.
 func cellFiles(dir string) ([]string, error) {
 	if dir == "" {
@@ -342,7 +369,8 @@ func cellFiles(dir string) ([]string, error) {
 	return out, err
 }
 
-// matching keeps the files with a scenario line of a smoke cell's shape.
+// matching keeps the files with a scenario line of a smoke cell's shape, run
+// with that cell's protocol attributes.
 func matching(files []string, smoke []map[string]string) ([]string, error) {
 	var out []string
 	for _, f := range files {
@@ -353,7 +381,7 @@ func matching(files []string, smoke []map[string]string) ([]string, error) {
 		hit := false
 		for _, cfg := range cellConfigs(string(b)) {
 			for _, s := range smoke {
-				if sameShape(cfg, s) {
+				if sameShape(cfg, s) && sameAttributes(string(b), s) {
 					hit = true
 				}
 			}

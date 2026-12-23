@@ -362,3 +362,34 @@ func TestSeedJobArgs(t *testing.T) {
 		t.Errorf("a job's named cells only: %q", source)
 	}
 }
+
+// A cell whose arm sets a protocol attribute prices that arm, not the smoke
+// cell of the same scenario (swarm-routing/HOPNET's flood-jitter A/B put the
+// smoke's estimate over the budget on swarm-routing/.github#1330).
+func TestSeedAttributes(t *testing.T) {
+	const args = "--scenario=paper --nNodes=50 --time=300 --pause=30 --protocols=hopnet"
+	const attr = " --ns3::hopnet::RoutingProtocol::FloodJitter=0.01"
+	plan := func(args string) []byte {
+		return []byte(`{"cells": {"grid-rwp": {"inputs": {"args": "` + args + `"}}}}`)
+	}
+	dir := t.TempDir()
+	for name, extra := range map[string]string{"base.txt": "", "jitter.txt": attr} {
+		cell := "##ARGS## routing-compare " + args + " --firstRun=1" + extra + "\n" +
+			"##CONFIG## scenario=paper nNodes=50 time=300 runs=10 firstRun=1 pause=30 protocols=hopnet\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(cell), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ name, args, file string }{
+		{"the smoke at the defaults", args, "base.txt"},
+		{"a smoke that sets the attribute", args + attr, "jitter.txt"},
+	} {
+		source, files, err := Seed(plan(c.args), dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if source != SeedCommittedMatch || len(files) != 1 || filepath.Base(files[0]) != c.file {
+			t.Errorf("%s: %q %v, want %s alone", c.name, source, files, c.file)
+		}
+	}
+}
