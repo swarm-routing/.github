@@ -21,9 +21,8 @@ name: Reusable ns3-image pin
 # A repository with no benchmark-cell.yml, or with ns3-tools.lock (AntHocNet,
 # which moves through that lock by release), passes with a line saying so.
 # The checker is cmd/ns3-image-pin in swarm-routing/.github, run from the
-# ci-tools image by digest with `docker run` (ADR-0002); an image from before
-# cmd/ns3-image-pin lacks it, and the check then passes with a notice until
-# org-bot's ci-tools-digest task moves this pin.
+# ci-tools image by digest with `docker run` (ADR-0002); an image
+# without it fails the check (#1339).
 # Caller:
 #   jobs:
 #     ns3-image:
@@ -78,9 +77,11 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          if ! docker run --rm "$IMG" list | grep -qx ns3-image-pin; then
-            echo "::notice::the pinned ci-tools image has no ns3-image-pin yet; the check passes until org-bot's ci-tools-digest moves the pin"
-            exit 0
+          # the whole list first: piped into `grep -q`, docker dies of the closed pipe,
+          # which pipefail reads as "no such tool"
+          listed="$(docker run --rm "$IMG" list)"
+          if ! grep -qx ns3-image-pin <<< "$listed"; then
+            echo "::error::the pinned ci-tools image has no ns3-image-pin: the pins cannot be checked"; exit 1
           fi
           args=(--lock .org/ns3-image.lock --root "$ROOT")
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then

@@ -48,8 +48,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); an image from
-  # before cmd/ns3-image-check lacks it, and the check then passes with a notice
+  # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); one without
+  # cmd/ns3-image-check fails the check
   IMG: ghcr.io/swarm-routing/ci-tools@sha256:66694fb3c4bf46a8b9ede940b34993f7778446eff83d5708bdc919c2bd4c5698
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
@@ -92,9 +92,11 @@ jobs:
             echo "not a pull request from this repository: nothing to check"
             echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if ! docker run --rm "$IMG" list | grep -qx ns3-image-check; then
-            echo "::notice::the pinned ci-tools image has no ns3-image-check yet; the check passes until org-bot's ci-tools-digest moves the pin"
-            echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0
+          # the whole list first: piped into `grep -q`, docker dies of the closed pipe, which
+          # pipefail reads as "no such tool"; that let a bump pass unchecked on 2026-12-24
+          listed="$(docker run --rm "$IMG" list)"
+          if ! grep -qx ns3-image-check <<< "$listed"; then
+            echo "::error::the pinned ci-tools image has no ns3-image-check: the image cannot be checked"; exit 1
           fi
           git fetch -q --depth 1 origin "$BASE"
           git show "$BASE:ns3-image.lock" > "$RUNNER_TEMP/base.lock" 2> /dev/null || : > "$RUNNER_TEMP/base.lock"
@@ -377,7 +379,8 @@ jobs:
           tool=false
           for i in 1 2 3; do
             if docker pull -q "$IMG" > /dev/null 2>&1; then
-              docker run --rm "$IMG" list | grep -qx ns3-image-check && tool=true
+              listed="$(docker run --rm "$IMG" list)"
+              grep -qx ns3-image-check <<< "$listed" && tool=true
               break
             fi
             sleep $((i * 15))
