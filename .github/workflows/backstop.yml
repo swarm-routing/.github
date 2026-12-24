@@ -34,6 +34,10 @@ name: backstop
 # sends repository_dispatch `backstop-tick` here. GitHub drops each
 # repository's schedules independently. The payload (the sender's name) is not
 # read: a tick only starts this run from main's code.
+#
+# And 50 minutes after its own last run (#748): every clock above is GitHub cron or
+# traffic, and all of them stopped together for up to 5 hours; backstop-timer.yml
+# waits in an environment with a wait timer, then dispatches this workflow.
 on:
   schedule:
     - cron: '7 * * * *'

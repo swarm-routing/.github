@@ -18,3 +18,9 @@ required_checks = ["lint", "python / python", "title / title", "review / coderab
 # Merge through a merge queue (swarm-routing/.github#130); every workflow behind a required
 # check also runs on merge_group.
 merge_queue = true
+
+# The clock of .github/workflows/backstop-timer.yml (#748, maintainer decision 2026-12-24): its
+# job waits 50 minutes on GitHub's side, with no runner, then dispatches the backstop again.
+[settings.environments.backstop-timer]
+branches = ["main"]
+wait_timer = 50
