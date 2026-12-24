@@ -86,7 +86,7 @@ jobs:
       # minutes on 2026-11-17 (04:53-04:58Z, with no login in this job): the org's
       # one retry, three more tries before the gate fails (#578, #645)
       - name: The ci-tools image (pulled with retries)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@e5f41d4d4c7b9326db6b23a25b4cc301605fb488 # main@2026-12-23
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@ed6c009247997bdfc5f94b115a9c249728889604 # main@2026-12-24
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
