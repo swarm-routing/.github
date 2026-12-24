@@ -24,8 +24,10 @@ on:
 permissions:
   contents: read
 
+# A pull request's run gets a group of its own: `branches: [main]` lets a fork's branch
+# named main through, and its skipped run must not replace the waiter.
 concurrency:
-  group: backstop-timer
+  group: backstop-timer${{ github.event.workflow_run.event == 'pull_request' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
