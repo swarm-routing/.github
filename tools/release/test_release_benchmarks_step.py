@@ -20,7 +20,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/reusable-release.yml"
 SUITES = {
     "global.toml": '[admitted.termite]\nrepo = "swarm-routing/Termite"\n',
-    "other.toml": '[admitted.ara]\nrepo = "swarm-routing/ARA"\n',
+    # the same entry as TOML allows it to be written
+    "other.toml": '[admitted.ara]\n  repo="swarm-routing/ARA"  # compact\n',
+    "inline.toml": 'admitted = { hopnet = { repo = "swarm-routing/HOPNET" } }\n',
 }
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
@@ -77,20 +79,37 @@ def main():
         ok = ok and got
         print(f"{'ok  ' if got else 'FAIL'} {name}")
 
-    for repo in ("swarm-routing/Termite", "swarm-routing/termite", "swarm-routing/ARA"):
+    for repo in (
+        "swarm-routing/Termite",
+        "swarm-routing/termite",
+        "swarm-routing/ARA",
+        "swarm-routing/HOPNET",
+    ):
         rc, sent, _ = run(repo)
         check(f"{repo}: one event", rc == 0 and sent == [want[0].format(repo)])
     for repo in ("swarm-routing/swarm-core", "swarm-routing/Term"):
         rc, sent, text = run(repo)
         check(f"{repo}: not admitted, no event", rc == 0 and not sent and "No benchmark" in text)
-    for name, args in (
-        ("no token", {"token": ""}),
-        ("the list fails", {"fail": "/suites"}),
-        ("a suite cannot be read", {"fail": "/global.toml"}),
-        ("the dispatch fails", {"fail": "/dispatches"}),
+    payload = json.dumps(
+        {"repository": "swarm-routing/Termite", "tag": "v1.2.3", "commit": "a" * 40},
+        separators=(",", ":"),
+    )
+    for name, args, outcome in (
+        ("no token", {"token": ""}, "run not started"),
+        ("the list fails", {"fail": "/suites"}, "run not started"),
+        ("a suite cannot be read", {"fail": "/global.toml"}, "run not started"),
+        ("the dispatch fails", {"fail": "/dispatches"}, "run may not have started"),
     ):
         rc, sent, text = run("swarm-routing/Termite", **args)
-        check(f"{name}: a warning, not a failure", rc == 0 and not sent and "not started" in text)
+        check(f"{name}: a warning, not a failure", rc == 0 and not sent and outcome in text)
+        check(
+            f"{name}: the summary has the whole command",
+            f"payload='{payload}'" in text and "dry_run=false" in text,
+        )
+    wf = yaml.safe_load(WORKFLOW.read_text())
+    job = wf["jobs"]["notify-org"]
+    limits = sum(s.get("timeout-minutes", 0) for s in job["steps"])
+    check("the job outlasts its steps", job["timeout-minutes"] > limits)
     return 0 if ok else 1
 
 
