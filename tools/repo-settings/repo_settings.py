@@ -43,6 +43,7 @@ DIR/<repo>/.github/):
     reviewers = ["danieljoppi"]         # required reviewers (users); absent or []: none
     branches = ["main"]                 # deployment branches; absent or []: any branch
     prevent_self_review = false         # default false
+    wait_timer = 50                     # minutes a job waits before it starts; default 0
 
 A repository with no org-sync templates carries a settings-only file (no
 `kind`); org-sync and org-bot skip it.
@@ -96,14 +97,15 @@ set to null there or in the profile: that part is not managed):
 profile (a settings-only file too): its required reviewers (users, as the
 `release` environment), whether a reviewer may approve a run they started
 (`prevent_self_review`, default false, so the maintainer approves the runs
-his own account triggers) and its deployment branches (`branches`: a custom
-branch policy naming exactly those branches; absent or empty: any branch).
-`apply` creates a missing environment, sets its reviewers and branch policy,
+his own account triggers), its deployment branches (`branches`: a custom
+branch policy naming exactly those branches; absent or empty: any branch) and
+its wait timer (`wait_timer`, minutes, 0 to 43200; absent: none).
+`apply` creates a missing environment, sets its reviewers, wait timer and branch policy,
 adds the missing branch policies and removes the ones it does not declare.
 The `release` environment is `release_environment`'s alone: a table for it
 next to that key is refused. An environment no table names is never touched,
 and none is ever deleted. A private repository on the free plan has neither
-reviewers nor branch policies: reported unsupported, not drift.
+reviewers, wait timers nor branch policies: reported unsupported, not drift.
 
 The `main` ruleset's `code_scanning` and `code_quality` rules are kept only
 with `code_scanning = true` (a repository that never uploads CodeQL results
@@ -217,7 +219,8 @@ FORK_PR_POLICIES = (
 )
 SHARED = ("features", "security", "actions", "tag_ruleset", "release_environment")
 ENV_NAME = re.compile(r"[A-Za-z0-9._-]{1,255}")
-ENV_KEYS = ("reviewers", "branches", "prevent_self_review")
+ENV_KEYS = ("reviewers", "branches", "prevent_self_review", "wait_timer")
+WAIT_TIMER_MAX = 43200  # minutes (30 days), GitHub's limit
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 # the only DELETE the tool sends: a deployment branch policy an environment no longer declares
 DELETABLE = re.compile(rf"repos/{ORG}/[^/]+/environments/[^/]+/deployment-branch-policies/\d+")
@@ -490,6 +493,11 @@ def validate_environments(s):
             errors.append(f"environments.{name}.branches is not a list of branch names")
         if type(e.get("prevent_self_review", False)) is not bool:
             errors.append(f"environments.{name}.prevent_self_review is not true or false")
+        wait = e.get("wait_timer", 0)
+        if type(wait) is not int or not 0 <= wait <= WAIT_TIMER_MAX:
+            errors.append(
+                f"environments.{name}.wait_timer is not a number of minutes, 0 to {WAIT_TIMER_MAX}"
+            )
     if "release" in envs and "release_environment" in s:
         errors.append("environments.release next to release_environment: declare it once")
     return errors
@@ -503,6 +511,7 @@ def declared_environments(s):
             "reviewers": sorted(e.get("reviewers", []), key=str.lower),
             "branches": sorted(set(e.get("branches", []))),
             "prevent_self_review": e.get("prevent_self_review", False),
+            "wait_timer": e.get("wait_timer", 0),
         }
         for name, e in sorted(s.get("environments", {}).items())
     ]
@@ -987,17 +996,17 @@ def plan_environment(gh, res, full, env):
 
 
 def plan_declared_environment(gh, res, full, env):
-    """One `[settings.environments.<name>]` table: reviewers, self-review, branch policy."""
+    """One `[settings.environments.<name>]` table: reviewers, self-review, wait timer, branch policy."""
     name = env["name"]
     what = f"environment {name}"
-    if res["private"] and (env["reviewers"] or env["branches"]):
+    if res["private"] and (env["reviewers"] or env["branches"] or env["wait_timer"]):
         res["notes"].append(f"unsupported here: {what} protection (private repository)")
         return
     path = f"repos/{full}/environments/{urllib.parse.quote(name, safe='')}"
     got = probe(gh, res, what, path)
     if got is None:
         return
-    want = {"reviewers": env["reviewers"], "branches": env["branches"]}
+    want = {k: env[k] for k in ("reviewers", "branches", "wait_timer")}
     want_psr = env["prevent_self_review"] if env["reviewers"] else False
     policies = {}  # branch name -> policy id, of the live environment
     if got[0]:
@@ -1022,7 +1031,12 @@ def plan_declared_environment(gh, res, full, env):
             branches = sorted(policies) or ["(none)"]  # a custom policy naming no branch
         else:
             branches = ["(protected branches)"] if dbp else []  # [] = any branch
-        have = {"reviewers": reviewers, "branches": branches}
+        wait = sum(
+            r.get("wait_timer") or 0
+            for r in got[1].get("protection_rules", [])
+            if r.get("type") == "wait_timer"
+        )
+        have = {"reviewers": reviewers, "branches": branches, "wait_timer": wait}
         if have == want and psr == want_psr:
             return
     else:
@@ -1031,7 +1045,7 @@ def plan_declared_environment(gh, res, full, env):
     def body(gh):
         ids = [gh.api("GET", f"users/{login}")["id"] for login in env["reviewers"]]
         return {
-            "wait_timer": 0,
+            "wait_timer": env["wait_timer"],
             "prevent_self_review": want_psr,
             "reviewers": [{"type": "User", "id": i} for i in ids],
             "deployment_branch_policy": (
@@ -1059,7 +1073,8 @@ def plan_declared_environment(gh, res, full, env):
             return x
         r = ",".join(x["reviewers"]) or "none"
         b = ",".join(x["branches"]) or "any"
-        return f"reviewers {r}; branches {b}"
+        w = f"; wait {x['wait_timer']} min" if x["wait_timer"] else ""
+        return f"reviewers {r}; branches {b}{w}"
 
     item(res, what, show(have), show(want), *writes)
 
@@ -2471,6 +2486,21 @@ def self_test():
         and not any("deployment-branch-policies" in c[1] for c in writes(gh)),
     )
     check("an empty table in sync after apply", go("check", ["AntHocNet"], gh)[0] == 0)
+    toml["AntHocNet"] = plain_toml + "[settings.environments.open]\nwait_timer = 50\n"
+    rc, out = go("check", ["AntHocNet"], gh)
+    check(
+        "a missing wait timer is drift",
+        rc == 1 and '-> "reviewers none; branches any; wait 50 min"' in out,
+    )
+    rc, out = go("apply", ["AntHocNet"], gh)
+    check(
+        "apply sets the wait timer, in sync after",
+        rc == 0
+        and gh.envs[("AntHocNet", "open")]["protection_rules"][0]["wait_timer"] == 50
+        and go("check", ["AntHocNet"], gh)[0] == 0,
+    )
+    toml["AntHocNet"] = plain_toml + "[settings.environments.open]\n"
+    check("an undeclared wait timer is drift", go("check", ["AntHocNet"], gh)[0] == 1)
     toml["AntHocNet"] = plain_toml
     check(
         "a DELETE other than a branch policy is refused before gh runs",
@@ -2496,6 +2526,8 @@ def self_test():
         ("bad login", {"x": {"reviewers": ["-x"]}}, {}, "x.reviewers is not a list"),
         ("branches", {"x": {"branches": [""]}}, {}, "x.branches is not a list"),
         ("self review", {"x": {"prevent_self_review": 1}}, {}, "x.prevent_self_review"),
+        ("wait not a number", {"x": {"wait_timer": True}}, {}, "x.wait_timer is not a number"),
+        ("wait too long", {"x": {"wait_timer": 43201}}, {}, "x.wait_timer is not a number"),
         ("release twice", {"release": {}}, {"release_environment": True}, "declare it once"),
     ):
         check(

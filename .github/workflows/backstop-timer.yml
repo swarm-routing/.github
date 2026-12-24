@@ -1,0 +1,74 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: backstop timer
+
+# The backstop's clock that is not GitHub cron (#748, maintainer decision 2026-12-24).
+# Each backstop run on main that ends starts this workflow. Its job waits in the
+# backstop-timer environment, whose 50-minute wait timer GitHub keeps without a runner
+# ([settings.environments.backstop-timer] in .github/org-sync.toml), then dispatches
+# backstop.yml, whose end starts the next wait.
+#
+# A workflow of its own, not a last job of backstop.yml: a run that waits there would
+# hold the backstop's concurrency group for the 50 minutes and block every other tick.
+# A newer backstop run replaces the waiter (cancel-in-progress), so there is one chain
+# and it fires only after 50 minutes without a backstop run.
+#
+# If the chain breaks (a failed dispatch, an outage), the next backstop run from any
+# other clock starts it again.
+on:
+  workflow_run:
+    workflows: [backstop]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backstop-timer
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    # a pull request's dry run of the backstop starts no clock
+    if: github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: backstop-timer
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - name: Check that the environment made this job wait
+        # GitHub creates a missing environment with no timer: without this check the
+        # chain would then dispatch without a pause
+        env:
+          ENDED: ${{ github.event.workflow_run.updated_at }}
+        run: |
+          waited=$(( ($(date -u +%s) - $(date -u -d "$ENDED" +%s)) / 60 ))
+          echo "waited $waited min since the backstop run that ended at $ENDED"
+          if [ "$waited" -lt 40 ]; then
+            echo "::error::the backstop-timer environment has no wait timer (or a short one): not dispatching; repo-settings applies it from .github/org-sync.toml"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bot token
+        id: bot
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+      - name: Run the backstop
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/backstop.yml/dispatches" -f ref=main
