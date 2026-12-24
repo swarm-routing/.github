@@ -341,7 +341,7 @@ on:
         type: string
         default: 'ghcr.io/swarm-routing/ns3-dev:latest-debug'
       notify-org:
-        description: "After a release is published (and its zenodo and vcpkg jobs ended), send repository_dispatch `org-release` to swarm-routing/.github, so org-bot runs its release aftercare and moves the consumers' locks at once (report-only, #479); false in tests; a private repository never sends it"
+        description: "After a release is published (and its zenodo and vcpkg jobs ended), send repository_dispatch `org-release` to swarm-routing/.github, so org-bot runs its release aftercare and moves the consumers' locks at once (#479), and `protocol-release` to swarm-routing/benchmarks when a suite there admits this repository, which starts its recorded run (swarm-routing/benchmarks#24); report-only; false in tests; a private repository never sends it"
         type: boolean
         default: true
       vcpkg-ports:
@@ -1421,6 +1421,46 @@ jobs:
             echo "Sent org-release to swarm-routing/.github: ${GITHUB_REPOSITORY} ${TAG}" >> "$GITHUB_STEP_SUMMARY"
           else
             warn "repository_dispatch org-release to swarm-routing/.github failed or timed out for ${TAG} (the reason is above)"
+          fi
+      # A protocol's release starts its recorded benchmark run
+      # (swarm-routing/benchmarks#24): `protocol-release` to its release-run.yml,
+      # which plans every suite that admits the repository, refuses a plan over
+      # the suite's budget and opens the run's PR. Sent only when a suite there
+      # admits this repository, so admission is the one switch. Report-only.
+      - name: Tell the benchmarks
+        id: benchmarks
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          B=repos/swarm-routing/benchmarks
+          warn() {
+            echo "::warning::$1"
+            echo "Benchmark run not started: $1 (by hand: benchmarks' release-run.yml, type protocol-release)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ -n "$GH_TOKEN" ] || warn "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset), so no protocol-release event for ${TAG}"
+          names="$(timeout 30 gh api "$B/contents/suites" --jq '.[].name | select(endswith(".toml"))')" \
+            || warn "the suites of swarm-routing/benchmarks could not be listed"
+          admitted=false
+          for f in $names; do
+            text="$(timeout 30 gh api -H 'Accept: application/vnd.github.raw' "$B/contents/suites/$f")" \
+              || warn "suites/$f of swarm-routing/benchmarks could not be read"
+            if grep -qixF "repo = \"${GITHUB_REPOSITORY}\"" <<< "$text"; then admitted=true; fi
+          done
+          if [ "$admitted" != true ]; then
+            echo "No benchmark suite admits ${GITHUB_REPOSITORY}: no run started" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if timeout 45 gh api -X POST "$B/dispatches" \
+               -f event_type=protocol-release \
+               -f "client_payload[repository]=${GITHUB_REPOSITORY}" \
+               -f "client_payload[tag]=${TAG}" \
+               -f "client_payload[commit]=${COMMIT}" > /dev/null; then
+            echo "Sent protocol-release to swarm-routing/benchmarks: ${GITHUB_REPOSITORY} ${TAG}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            warn "repository_dispatch protocol-release failed or timed out for ${TAG} (the reason is above)"
           fi
 
   # Opt-in (`zenodo: true`, #232): the published release, archived on Zenodo
