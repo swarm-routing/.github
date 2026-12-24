@@ -66,7 +66,7 @@
   "build_floss_tools_status": "?",
   "build_floss_tools_justification": "No build file.",
   "test_status": "Met",
-  "test_justification": "An automated test suite: https://github.com/swarm-routing/.github/tree/main/tools/org-sync.",
+  "test_justification": "An automated test suite: https://github.com/swarm-routing/.github/tree/main/tools/checks.",
   "test_invocation_status": "Met",
   "test_invocation_justification": "Run with the commands in the CI workflow: https://github.com/swarm-routing/.github/blob/main/.github/workflows/ci.yml.",
   "test_most_status": "?",
