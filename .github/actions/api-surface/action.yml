@@ -1,0 +1,71 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: api-surface
+description: >-
+  The public C++ API record (docs/api-surface.txt) of swarm-core or
+  swarm-adapter-ns3 is current, and nothing in it was removed or changed
+  without a breaking mark (swarm-routing/swarm-adapter-ns3#272).
+# Runs tools/checks/check-api-surface.py of this repository at the commit the
+# caller pins, so both repositories run one script and org-bot's org-sync
+# refresh moves it like every other org workflow. The job, and so the name of
+# the required check, stays the caller's:
+#
+#   jobs:
+#     api-surface:
+#       steps:
+#         - uses: actions/checkout@…
+#           with: { fetch-depth: 0, persist-credentials: false }  # the base's record
+#         - uses: swarm-routing/.github/.github/actions/api-surface@<sha> # main@<date>
+#           timeout-minutes: 10
+#           with:
+#             ns3-image: ghcr.io/swarm-routing/ns3-dev:latest-debug  # only with an ns-3 module
+inputs:
+  ns3-image:
+    description: The ns3-dev image whose ns-3 headers an ns-3 module is read on; empty for a repository without one
+    required: false
+    default: ''
+  repo:
+    description: The checkout to check, relative to the workspace
+    required: false
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned clang
+      shell: bash
+      # one clang version for generate and check, so the record never changes
+      # with the runner image (swarm-routing/swarm-adapter-ns3#173)
+      run: |
+        set -euo pipefail
+        v=$(python3 -I "$GITHUB_ACTION_PATH/../../../tools/checks/check-api-surface.py" --clang-version)
+        if ! command -v "clang++-$v" > /dev/null; then
+          for delay in 15 30 0; do
+            timeout 180 sudo apt-get update -qq --error-on=any \
+              && timeout 300 sudo apt-get install -y -qq --no-install-recommends "clang-$v" && break
+            [ "$delay" -gt 0 ] || exit 1
+            echo "apt-get failed; retrying in $delay s" >&2; sleep "$delay"
+          done
+        fi
+        "clang++-$v" --version
+    - name: Check the record
+      shell: bash
+      env:
+        REPO: ${{ inputs.repo }}
+        NS3_IMAGE: ${{ inputs.ns3-image }}
+        TITLE: ${{ github.event.pull_request.title }}
+        BODY: ${{ github.event.pull_request.body }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ -n "$NS3_IMAGE" ]; then
+          timeout 300 docker pull --quiet "$NS3_IMAGE"
+          args+=(--ns3-image "$NS3_IMAGE")
+        fi
+        if [ -n "$BASE" ] && git -C "$REPO" cat-file -e "$BASE:./docs/api-surface.txt" 2> /dev/null; then
+          git -C "$REPO" show "$BASE:./docs/api-surface.txt" > "$RUNNER_TEMP/base-api-surface.txt"
+          args+=(--base-snapshot "$RUNNER_TEMP/base-api-surface.txt")
+        fi
+        printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.md"
+        python3 -I "$GITHUB_ACTION_PATH/../../../tools/checks/check-api-surface.py" check --repo "$REPO" \
+          --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md" --strict "${args[@]}"

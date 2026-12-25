@@ -1,0 +1,28 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: cxx-standard
+description: >-
+  A swarm-core core/ targets at least the C++ standard of an ns-3 tree
+  (swarm-routing/swarm-adapter-ns3#141, #272).
+# Runs tools/checks/check-cxx-standard.py of this repository at the commit the
+# caller pins (api-surface/action.yml says why), in a job on an ns3-dev image:
+#
+#   - uses: swarm-routing/.github/.github/actions/cxx-standard@<sha> # main@<date>
+#     with:
+#       cmakelists: core/CMakeLists.txt
+inputs:
+  cmakelists:
+    description: The core/CMakeLists.txt to check
+    required: true
+  ns3:
+    description: The ns-3 tree whose minimum standard it must meet
+    required: false
+    default: /opt/ns-3
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CMAKELISTS: ${{ inputs.cmakelists }}
+        NS3: ${{ inputs.ns3 }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../tools/checks/check-cxx-standard.py" --ns3 "$NS3" "$CMAKELISTS"
