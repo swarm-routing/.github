@@ -2280,7 +2280,7 @@ actor), so the bump goes through a PR and the tag follows the merge
    GitHub rate limit itself. A re-run keeps the workflow of the first
    attempt, so when the fix is one made here, bump by hand instead: a PR to
    the registry with `python3 -I tools/port_bump.py bump --port <port> --tag
-   <tag>`, which is the sanctioned recovery. It closes the issue once the PR is open
+   <tag>`, which is the sanctioned recovery. `vcpkg-watch` closes the issue once the PR is open
    or the baseline holds the version.
 
 Two read-only checks bracket these steps (`tools/release/release_check.py`,
