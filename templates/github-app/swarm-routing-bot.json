@@ -1,0 +1,295 @@
+{
+  "app": "swarm-routing-bot",
+  "repository_selection": "all",
+  "permissions": [
+    {
+      "title": "Actions",
+      "api": "actions",
+      "level": "write",
+      "used_by": [
+        "backstop.yml",
+        "backstop-timer.yml",
+        "ns3-image-check.yml",
+        "org-bot.yml (release-rebuild, release-sync-watch, vcpkg-watch)"
+      ]
+    },
+    {
+      "title": "Actions variables",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Administration",
+      "api": "administration",
+      "level": "write",
+      "used_by": [
+        "repo-settings.yml",
+        "repo-metadata.yml"
+      ]
+    },
+    {
+      "title": "Artifact metadata",
+      "api": "artifact_metadata",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Attestations API",
+      "api": "attestations",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Checks",
+      "api": "checks",
+      "level": "write",
+      "used_by": [
+        "org-bot.yml (release-lock reads a PR's check runs)",
+        "repo-settings.yml (reads the required checks' runs)"
+      ]
+    },
+    {
+      "title": "Code",
+      "api": "contents",
+      "level": "write",
+      "used_by": [
+        "org-bot.yml",
+        "epics-refresh.yml",
+        "reusable-release.yml (tag, bump and vcpkg branches, repository_dispatch)",
+        "reusable-security-autofix.yml",
+        "settings-apply.yml, epics-changed.yml, bestpractices-evidence.yml and backstop-tick.yml in every repository (repository_dispatch)",
+        "swarm-routing/AntHocNet benchmark, chart and rescue PRs (its bot-pr action)"
+      ]
+    },
+    {
+      "title": "Code quality",
+      "api": "code_quality",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Code scanning alerts",
+      "api": "security_events",
+      "level": "read",
+      "used_by": [
+        "bestpractices.yml (internal/bestpractices/owner.go readAlerts)",
+        "org-bot.yml (security-alerts)"
+      ]
+    },
+    {
+      "title": "Custom repository roles",
+      "api": "organization_custom_roles",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Dependabot alerts",
+      "api": "vulnerability_alerts",
+      "level": "write",
+      "used_by": [
+        "bestpractices.yml",
+        "org-bot.yml (security-alerts)"
+      ]
+    },
+    {
+      "title": "Discussions",
+      "api": "discussions",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Environments",
+      "api": "environments",
+      "level": "write",
+      "used_by": [
+        "repo-settings.yml",
+        "settings-facts (cmd/settings-facts)",
+        "swarm-routing/ns3-upstream-report rotate.yml (the environment secret it writes)"
+      ]
+    },
+    {
+      "title": "Issue fields",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Issue types",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Issues",
+      "api": "issues",
+      "level": "write",
+      "used_by": [
+        "backstop.yml",
+        "bestpractices.yml",
+        "labels.yml",
+        "ns3-image-check.yml",
+        "org-bot.yml (release-aftercare, security-alerts, ticket-audit, vcpkg-watch)",
+        "swarm-routing/ns3-upstream-report lifecycle.yml"
+      ]
+    },
+    {
+      "title": "License compliance alerts",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Members",
+      "api": "members",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Merge queues",
+      "api": "merge_queues",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Metadata",
+      "api": "metadata",
+      "level": "read",
+      "used_by": [
+        "every API call"
+      ]
+    },
+    {
+      "title": "Organization API insights",
+      "api": "",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization actions variables",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization administration",
+      "api": "organization_administration",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization agent secrets",
+      "api": "",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization campaigns",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization events",
+      "api": "organization_events",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization innersource vulnerabilities",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization network configurations",
+      "api": "",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization plan",
+      "api": "organization_plan",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Organization projects",
+      "api": "organization_projects",
+      "level": "write",
+      "used_by": [
+        "org-bot.yml (project-sync)"
+      ]
+    },
+    {
+      "title": "Organization secrets",
+      "api": "organization_secrets",
+      "level": "read",
+      "used_by": [
+        "settings-facts (cmd/settings-facts)"
+      ]
+    },
+    {
+      "title": "Packages",
+      "api": "packages",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Pages",
+      "api": "pages",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Pull requests",
+      "api": "pull_requests",
+      "level": "write",
+      "used_by": [
+        "swarm-routing/AntHocNet benchmark, chart and rescue PRs (its bot-pr action)",
+        "org-bot.yml",
+        "epics-refresh.yml",
+        "reusable-release.yml",
+        "reusable-security-autofix.yml"
+      ]
+    },
+    {
+      "title": "Repository creation",
+      "api": "",
+      "level": "write",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Repository license policy",
+      "api": "",
+      "level": "read",
+      "reserved": "unused, kept by decision 2026-11-16 (#542)"
+    },
+    {
+      "title": "Secret scanning alerts",
+      "api": "secret_scanning_alerts",
+      "level": "write",
+      "used_by": [
+        "bestpractices.yml",
+        "org-bot.yml (security-alerts)"
+      ]
+    },
+    {
+      "title": "Secrets",
+      "api": "secrets",
+      "level": "write",
+      "used_by": [
+        "swarm-routing/ns3-upstream-report rotate.yml (P7, the GitLab token's rotation)",
+        "settings-facts (cmd/settings-facts)"
+      ]
+    },
+    {
+      "title": "Workflows",
+      "api": "workflows",
+      "level": "write",
+      "used_by": [
+        "org-bot.yml (org-sync, action-pins, ci-tools-digest)"
+      ]
+    }
+  ]
+}

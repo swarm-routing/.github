@@ -145,6 +145,12 @@ jobs:
             echo "::error::templates/ pins an action at another commit than .github/workflows/: run \`go run ./cmd/action-pins --write .\` and commit the result (org-bot's action-pins sweep does it on Dependabot's pull requests)"
             exit 1
           }
+      - name: The org App's declared permissions are valid (settings-facts, #542)
+        timeout-minutes: 5
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -buildvcs=false
+        run: go run ./cmd/settings-facts validate templates/github-app/swarm-routing-bot.json
 
   # The reusable workflows run here from this checkout, so a PR that changes
   # one is tested with its own version.

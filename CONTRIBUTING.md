@@ -1554,8 +1554,10 @@ Creating the App (an org owner, once):
    "Resource not accessible by integration", the check cannot apply the
    vulnerability answers' age guard and `no_leaked_credentials` stays `?`;
    granted 2026-11-17, #612). Metadata: Read-only (set
-   automatically). No
-   organization or account permissions. Contents: write on every repository is
+   automatically). Since 2026-11-16 the App also holds permissions nothing
+   uses yet, organization ones included: the whole granted set is declared in
+   `templates/github-app/swarm-routing-bot.json` ("The App's permissions are
+   declared" below). Contents: write on every repository is
    also what lets `reusable-release.yml` send the `repository_dispatch`
    event `org-release` to `swarm-routing/swarm-routing.github.io` after each
    release (#388): GitHub requires Contents write on the target repository
@@ -1579,6 +1581,22 @@ Creating the App (an org owner, once):
 9. After the App's runs have worked for a few days, delete the
    `ORG_BOT_TOKEN` (and `REPO_SETTINGS_TOKEN`) secrets and revoke the personal
    token. The fallback then does nothing, and can be removed in a later PR.
+
+**The App's permissions are declared** (#542) in
+`templates/github-app/swarm-routing-bot.json`: one row per granted permission
+with its level and either `used_by` (the workflows and tools that need it) or
+`reserved` (unused, kept by the maintainer's decision of 2026-11-16).
+
+- A new permission starts with a PR to that file; the maintainer then changes
+  the App on its settings page and accepts it on the installation. GitHub has
+  no API for either step.
+- The PR that adds a reserved permission's first user also moves its row to
+  `used_by`.
+- `settings-facts report` (`cmd/settings-facts`, #537) reads the
+  installation with the App's own JWT and fails on drift either way: a
+  permission granted but not declared, declared but not granted, or at another
+  level. A row whose `api` is empty has no confirmed API name yet and counts
+  as drift; the first run lists the granted names to fill in.
 
 ### Security alerts
 
