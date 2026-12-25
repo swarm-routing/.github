@@ -1168,7 +1168,7 @@ jobs:
       # would be the caller's checkout.
       - name: Bot token
         id: bot
-        uses: swarm-routing/.github/.github/actions/bot-token@91119c310b5116c744cfc1bef69efb6b57ed2f7d # main@2026-12-25
+        uses: swarm-routing/.github/.github/actions/bot-token@c24fc1058a070cebdea7ea6ca8c9bc87750187f9 # main@2026-12-25
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
@@ -1396,7 +1396,7 @@ jobs:
         id: bot
         continue-on-error: true
         timeout-minutes: 2
-        uses: swarm-routing/.github/.github/actions/bot-token@91119c310b5116c744cfc1bef69efb6b57ed2f7d # main@2026-12-25
+        uses: swarm-routing/.github/.github/actions/bot-token@c24fc1058a070cebdea7ea6ca8c9bc87750187f9 # main@2026-12-25
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
@@ -1625,7 +1625,7 @@ jobs:
       # would be the caller's checkout.
       - name: Bot token
         id: bot
-        uses: swarm-routing/.github/.github/actions/bot-token@91119c310b5116c744cfc1bef69efb6b57ed2f7d # main@2026-12-25
+        uses: swarm-routing/.github/.github/actions/bot-token@c24fc1058a070cebdea7ea6ca8c9bc87750187f9 # main@2026-12-25
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
@@ -1733,7 +1733,7 @@ jobs:
       # would be the caller's checkout.
       - name: Bot token
         id: bot
-        uses: swarm-routing/.github/.github/actions/bot-token@91119c310b5116c744cfc1bef69efb6b57ed2f7d # main@2026-12-25
+        uses: swarm-routing/.github/.github/actions/bot-token@c24fc1058a070cebdea7ea6ca8c9bc87750187f9 # main@2026-12-25
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
