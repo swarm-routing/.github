@@ -15,8 +15,9 @@ is the long form.
    [ADR-0028](https://github.com/swarm-routing/AntHocNet/blob/main/docs/adr/0028-core-is-dual-licensed.md)).
    A simulator-free `core/` and the standalone tooling (`tools/`, Python CLIs,
    CI and image scripts) are `MIT OR GPL-2.0-only`; ns-3 modules, the site,
-   docs and data are `GPL-2.0-only`. Each repo carries `LICENSE` (GPL-2.0),
-   `LICENSE-MIT` and a `LICENSING.md` map. Every original `.h`, `.hpp`, `.cc`,
+   docs and data are `GPL-2.0-only`. Each repo carries `LICENSE` (GPL-2.0)
+   and a `LICENSING.md` map, and `LICENSE-MIT` where it has a dual-licensed
+   part (`dual` in `.github/org-sync.toml`, #740). Every original `.h`, `.hpp`, `.cc`,
    `.cpp`, `.go`, `.py`, `.sh` starts with
    ```cpp
    // Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)

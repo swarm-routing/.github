@@ -47,6 +47,8 @@ jobs:
           python3 -I tools/checks/check-cxx-standard.py --self-test
       - name: tool list self-test (ns3-image-check.yml, reusable-ns3-image-pin.yml)
         run: python3 -I tools/checks/test_tool_list.py
+      - name: licence texts self-test (reusable-licence-check.yml)
+        run: python3 -I tools/checks/test_licence_texts.py
       - name: backstop timer self-test (backstop-timer.yml, #748)
         run: python3 -I tools/checks/test_backstop_timer.py
       - name: base image tag self-test (reusable-benchmark-cell.yml, sim-containers#364)
