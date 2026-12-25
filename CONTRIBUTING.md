@@ -168,7 +168,9 @@ is the long form.
    a manual `workflow_dispatch` that passes `ns3-versions` (a JSON list such as
    `["3.48"]`), on images
    `sim-containers` publishes once (history) or builds on request. A
-   published number pins a versioned `-<sha7>` image instead, never `latest`.
+   published number pins a versioned, immutable image tag instead, never
+   `latest`: `-<sha7>`, or `-<sha7>-r<run id>-<attempt>` for a rebuild of the
+   same commit (swarm-routing/sim-containers#364).
    **C++ follows the same release**: every org `core/` and module targets the
    C++ standard of the ns-3 release we support, ns-3's own
    `CMAKE_CXX_STANDARD_MINIMUM` (C++23 from ns-3.46, so C++23 today), and
