@@ -94,7 +94,7 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             false` (#811) gets the shipped block from its GitHub releases, no
             DOI, and no row in the table. The PR gets auto-merge as any
             bot PR. Then tools/release/release_check.py after runs for that
-            release, and what it still finds (WARN and FAIL lines) is posted
+            release, and what it still finds (WARN, FAIL, SKIP lines) is posted
             as one comment, updated in place, on the site's
             `[release-sync] <name> <tag>` issue.
   bestpractices  the Go tool `bestpractices answers <clone> --slug swarm-routing/<repo>
@@ -1142,7 +1142,7 @@ def recent(published, days, now=None):
 
 
 def leftovers(gh, repo, tag, pr, dry_run, run_url):
-    """release_check.py after's WARN and FAIL lines, posted on the site's release-sync issue."""
+    """release_check.py after's WARN, FAIL and SKIP lines, posted on the site's release-sync issue."""
     r = sh(
         [sys.executable, "-I", RELEASE_CHECK, "after", f"{ORG}/{repo}", "--tag", tag],
         env=gh.env,
@@ -1151,7 +1151,7 @@ def leftovers(gh, repo, tag, pr, dry_run, run_url):
     left = [
         ln
         for ln in r.stdout.splitlines()
-        if ln.startswith(("WARN", "FAIL")) and "see above" not in ln
+        if ln.startswith(("WARN", "FAIL", "SKIP")) and "see above" not in ln
     ]
     if r.returncode > 1:
         left.append(f"FAIL  release_check.py after: {(r.stderr.strip() or 'crashed')[:300]}")
@@ -3011,6 +3011,25 @@ def self_test():
         and "swarm-routing/mu#42" in posted[0][2]["body"],
     )
     body = posted[0][2]["body"] if posted else ""
+
+    def skip_sh(cmd, cwd=None, env=None, check=True):
+        text = "OK    release: v0.2.0 published\nSKIP  zenodo: not read (HTTP 403)\n"
+        return subprocess.CompletedProcess(cmd, 0, text, "")
+
+    globals()["sh"] = skip_sh
+    try:
+        gh = RouteGitHub(aroutes)
+        with contextlib.redirect_stdout(io.StringIO()):
+            leftovers(gh, "mu", "v0.2.0", None, False, "")
+    finally:
+        globals()["sh"] = real_sh
+    skipped = [c[2]["body"] for c in gh.calls if c[0] == "POST"]
+    check(
+        "release-aftercare: a check that was only skipped is a leftover, with its reason",
+        len(skipped) == 1
+        and "- `SKIP  zenodo: not read (HTTP 403)`" in skipped[0]
+        and "Nothing left" not in skipped[0],
+    )
     aroutes[f"repos/{ORG}/{SITE}/issues/77/comments?per_page=100"] = [{"id": 5, "body": body}]
     globals()["sh"] = after_sh
     try:
