@@ -319,6 +319,15 @@ def load_profile(name):
     return prof
 
 
+def requires_threads_resolved(ruleset):
+    """Whether a ruleset holds the merge until every review thread is resolved."""
+    return any(
+        r["type"] == "pull_request"
+        and r.get("parameters", {}).get("required_review_thread_resolution") is True
+        for r in ruleset["rules"]
+    )
+
+
 def read_settings(gh, repo, local=None):
     """The repository's `[settings]` table, or None when it declares none."""
     if local:
@@ -1474,6 +1483,20 @@ def self_test():
             and all(k in prof for k in SHARED)
             and prof["repo"]["allow_squash_merge"] is True
             and prof["repo"]["squash_merge_commit_title"] == "PR_TITLE",
+        )
+        # the review gate passes on one review and leaves open threads to this rule (#1354)
+        check(
+            f"profile {f} requires every review thread resolved",
+            prof["ruleset"] is None or requires_threads_resolved(prof["ruleset"]),
+        )
+    off = {"required_review_thread_resolution": False}
+    for name, rules in (
+        ("set to false", [{"type": "pull_request", "parameters": off}]),
+        ("left out", [{"type": "pull_request", "parameters": {}}]),
+        ("no pull_request rule", [{"type": "deletion"}]),
+    ):
+        check(
+            f"thread resolution {name} is refused", not requires_threads_resolved({"rules": rules})
         )
     for name in ("../x", DEFAULTS):
         try:
