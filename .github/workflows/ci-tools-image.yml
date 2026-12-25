@@ -271,6 +271,7 @@ jobs:
           grep -qx security-alerts list.txt
           grep -qx labels list.txt
           grep -qx project-sync list.txt
+          grep -qx stale-runs list.txt
           grep -qx ci-tools-digest list.txt
           # ci-tools-digest: its usage, no network (#533)
           rc=0; docker run --rm "$img" ci-tools-digest 2> /dev/null || rc=$?

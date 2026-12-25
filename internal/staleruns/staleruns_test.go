@@ -1,0 +1,272 @@
+// Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+// SPDX-License-Identifier: MIT OR GPL-2.0-only
+
+package staleruns
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const (
+	before = "2026-11-10T10:00:00Z" // the runs' usual creation
+	closed = "2026-11-10T12:00:00Z"
+	after  = "2026-11-10T12:00:03Z"
+)
+
+func run(id int, event, branch, sha string, more ...string) string {
+	created, repo := before, "swarm-routing/alpha"
+	if len(more) > 0 {
+		created = more[0]
+	}
+	if len(more) > 1 {
+		repo = more[1]
+	}
+	return fmt.Sprintf(`{"id":%d,"name":"CI","event":%q,"status":"queued","head_branch":%q,"head_sha":%q,"created_at":%q,"head_repository":{"full_name":%q}}`,
+		id, event, branch, sha, created, repo)
+}
+
+func pr(state, ref, sha, repo string) string {
+	at := "null"
+	if state == "closed" {
+		at = `"` + closed + `"`
+	}
+	return fmt.Sprintf(`{"state":%q,"closed_at":%s,"head":{"ref":%q,"sha":%q,"repo":{"full_name":%q}}}`, state, at, ref, sha, repo)
+}
+
+// cases: run id -> its class. Every id outside superseded and gone must
+// survive --cancel.
+var cases = []struct {
+	run, class string
+}{
+	{run(1, "pull_request", "claude/x", "new"), Current},
+	{run(2, "pull_request", "claude/x", "old"), Superseded},
+	{run(3, "push", "claude/x", "old"), Superseded},
+	{run(4, "pull_request", "claude/merged", "m"), Gone},
+	{run(5, "pull_request", "claude/merged", "m", after), Protected}, // the cleanup of its `closed` event
+	{run(6, "push", "claude/deleted", "d"), Gone},
+	// dynamic runs: refs/pull/N/head is a PR, not a branch name (the 2026-11-16 mistake)
+	{run(10, "dynamic", "refs/pull/7/head", "new"), Current},
+	{run(11, "dynamic", "refs/pull/7/head", "old"), Superseded},
+	{run(12, "dynamic", "refs/pull/8/head", "m"), Gone},
+	{run(13, "dynamic", "refs/pull/8/head", "m", after), Protected},
+	{run(14, "dynamic", "refs/pull/404/head", "x"), Unresolved},
+	{run(15, "dynamic", "refs/pull/9/head", "f"), Unresolved}, // closed, from a fork
+	{run(16, "dynamic", "main", "old"), Protected},
+	// protected, whatever their commit
+	{run(20, "push", "main", "old"), Protected},
+	{run(21, "push", "trunk", "old"), Protected}, // the default branch
+	{run(22, "push", "v1.2.3", "old"), Protected},
+	{run(23, "pull_request", "bot/release", "old"), Protected},
+	{run(24, "push", "release/1.x", "old"), Protected},
+	{run(25, "merge_group", "gh-readonly-queue/main/pr-1-abc", "old"), Protected},
+	{run(26, "schedule", "claude/x", "old"), Protected},
+	{run(27, "workflow_dispatch", "claude/x", "old"), Protected},
+	{run(28, "repository_dispatch", "claude/deleted", "old"), Protected},
+	{run(29, "release", "v1.2.3", "old"), Protected},
+	{run(30, "workflow_run", "claude/deleted", "old"), Protected},
+	{run(31, "pull_request_target", "claude/deleted", "old"), Protected},
+	// kept: not readable, or no PR says when the branch went
+	{run(40, "pull_request", "claude/broken", "x"), Unresolved},
+	{run(41, "pull_request", "claude/nopr", "x"), Unresolved},
+	{run(42, "push", "", "x"), Unresolved},
+	// a fork's branch is resolved through the open PRs, never as a branch here
+	{run(50, "pull_request", "claude/x", "f-new", before, "someone/alpha"), Current},
+	{run(51, "pull_request", "claude/x", "f-old", before, "someone/alpha"), Superseded},
+	{run(52, "pull_request", "claude/y", "f", before, "someone/alpha"), Unresolved},
+}
+
+type fake struct {
+	routes map[string]string
+	status map[string]int // METHOD path -> status, default 200 (202 for a POST)
+	posts  []string
+}
+
+func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.RequestURI(), "/repos/swarm-routing/")
+	if r.Method != "GET" {
+		f.posts = append(f.posts, path)
+		if s := f.status["POST "+path]; s != 0 {
+			w.WriteHeader(s)
+			_, _ = w.Write([]byte(`{"message":"no"}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{}`))
+		return
+	}
+	if strings.Contains(path, "actions/runs?status=") && f.routes[path] == "" {
+		_, _ = w.Write([]byte(`{"workflow_runs":[]}`))
+		return
+	}
+	if s := f.status["GET "+path]; s != 0 {
+		w.WriteHeader(s)
+		return
+	}
+	body, ok := f.routes[path]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	_, _ = w.Write([]byte(body))
+}
+
+func ref(sha string) string { return `{"object":{"sha":"` + sha + `"}}` }
+
+func org() *fake {
+	var runs []string
+	for _, c := range cases {
+		runs = append(runs, c.run)
+	}
+	const own = "swarm-routing/alpha"
+	return &fake{status: map[string]int{"GET alpha/git/ref/heads/claude/broken": 500}, routes: map[string]string{
+		"/orgs/swarm-routing/repos?type=all&sort=full_name&per_page=100&page=1": `[
+			{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"trunk"},
+			{"name":"hush","full_name":"swarm-routing/hush","private":true,"default_branch":"main"},
+			{"name":"old","full_name":"swarm-routing/old","archived":true}]`,
+		"alpha": `{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"trunk"}`,
+		"alpha/actions/runs?status=queued&per_page=100&page=1":      `{"workflow_runs":[` + strings.Join(runs, ",") + `]}`,
+		"alpha/actions/runs?status=in_progress&per_page=100&page=1": `{"workflow_runs":[` + runs[0] + `]}`, // moved between two listings
+		"alpha/git/ref/heads/claude/x":                              ref("new"),
+		"alpha/git/ref/tags/v1.2.3":                                 ref("t"),
+		"alpha/pulls/7":                                             pr("open", "claude/x", "new", own),
+		"alpha/pulls/8":                                             pr("closed", "claude/merged", "m", own),
+		"alpha/pulls/9":                                             pr("closed", "claude/z", "f", "someone/alpha"),
+		"alpha/pulls?state=all&per_page=100&head=swarm-routing%3Aclaude%2Fmerged": "[" + pr("closed", "claude/merged", "m", own) + "]",
+		"alpha/pulls?state=all&per_page=100&head=swarm-routing%3Aclaude%2Fnopr":   "[]",
+		"alpha/pulls?state=open&per_page=100&head=someone%3Aclaude%2Fx":           "[" + pr("open", "claude/x", "f-new", "someone/alpha") + "]",
+		"alpha/pulls?state=open&per_page=100&head=someone%3Aclaude%2Fy":           "[]",
+		"hush/actions/runs?status=queued&per_page=100&page=1":                     `{"workflow_runs":[` + run(90, "push", "secret-topic", "x", before, "swarm-routing/hush") + `]}`,
+	}}
+}
+
+func sweep(t *testing.T, f *fake, args ...string) (int, string) {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	var so, se bytes.Buffer
+	code := Main(args, func(string) string { return "" }, srv.Client(), srv.URL, &so, &se)
+	return code, so.String() + se.String()
+}
+
+func TestClassify(t *testing.T) {
+	f := org()
+	code, out := sweep(t, f, "--verbose")
+	if code != 0 || len(f.posts) != 0 {
+		t.Fatalf("exit %d, writes %v (the default only reads)\n%s", code, f.posts, out)
+	}
+	for _, c := range cases {
+		var r Run
+		if err := json.Unmarshal([]byte(c.run), &r); err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("  alpha run %d (CI, %s, queued): %s: ", r.ID, r.HeadBranch, c.class)
+		if strings.Count(out, want) != 1 {
+			t.Errorf("want once %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+	for _, hidden := range []string{"hush", "secret-topic", "old:"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("%q is in the output\n%s", hidden, out)
+		}
+	}
+	if !strings.Contains(out, "private repository 1 run 90: branch gone") {
+		t.Errorf("the private repository's run\n%s", out)
+	}
+}
+
+// --cancel posts for the superseded and branch-gone runs and no other.
+func TestCancelTouchesNoOtherRun(t *testing.T) {
+	f := org()
+	code, out := sweep(t, f, "--cancel", "--repos", "alpha")
+	var want []string
+	for _, c := range cases {
+		var r Run
+		_ = json.Unmarshal([]byte(c.run), &r)
+		if c.class == Superseded || c.class == Gone {
+			want = append(want, fmt.Sprintf("alpha/actions/runs/%d/cancel", r.ID))
+		}
+	}
+	if code != 0 || strings.Join(f.posts, " ") != strings.Join(want, " ") {
+		t.Errorf("exit %d\n got %v\nwant %v\n%s", code, f.posts, want, out)
+	}
+	if !strings.Contains(out, fmt.Sprintf("stale-runs: %d cancelled, 0 force-cancelled, 0 already finished, 0 zombie, 0 left for the next run, 0 failed", len(want))) {
+		t.Error(out)
+	}
+}
+
+func TestCancelRefused(t *testing.T) {
+	f := org()
+	f.status["POST alpha/actions/runs/2/cancel"] = 409 // still queued: force-cancel works
+	f.routes["alpha/actions/runs/2"] = `{"id":2,"status":"queued"}`
+	f.status["POST alpha/actions/runs/3/cancel"] = 409 // refuses both
+	f.status["POST alpha/actions/runs/3/force-cancel"] = 409
+	f.routes["alpha/actions/runs/3"] = `{"id":3,"status":"queued"}`
+	f.status["POST alpha/actions/runs/4/cancel"] = 409 // finished meanwhile
+	f.routes["alpha/actions/runs/4"] = `{"id":4,"status":"completed"}`
+	f.status["POST alpha/actions/runs/6/cancel"] = 403
+	code, out := sweep(t, f, "--cancel", "--repos", "alpha")
+	for _, want := range []string{
+		"run 2 (CI, claude/x, queued): superseded: the branch moved on: force-cancelled",
+		"run 3 (CI, claude/x, queued): superseded: the branch moved on: zombie",
+		"run 4 (CI, claude/merged, queued): branch gone: the branch was deleted: already finished",
+		"run 6 (CI, claude/deleted, queued): branch gone: the branch was deleted: FAILED: ",
+		"report them to its support: alpha run 3\n",
+		" 1 zombie, 0 left for the next run, 1 failed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	for _, p := range f.posts {
+		if p == "alpha/actions/runs/4/force-cancel" || p == "alpha/actions/runs/6/force-cancel" {
+			t.Errorf("%s: force only an unfinished run GitHub answered 409 for", p)
+		}
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+func TestCancelIsBounded(t *testing.T) {
+	f := org()
+	var runs []string
+	for i := 0; i < MaxCancels+3; i++ {
+		runs = append(runs, run(1000+i, "push", "claude/x", "old"))
+	}
+	f.routes["alpha/actions/runs?status=queued&per_page=100&page=1"] = `{"workflow_runs":[` + strings.Join(runs[:100], ",") + `]}`
+	f.routes["alpha/actions/runs?status=queued&per_page=100&page=2"] = `{"workflow_runs":[` + strings.Join(runs[100:], ",") + `]}`
+	_, out := sweep(t, f, "--cancel", "--repos", "alpha")
+	if len(f.posts) != MaxCancels || !strings.Contains(out, "3 left for the next run") {
+		t.Errorf("%d cancels\n%s", len(f.posts), out[len(out)-300:])
+	}
+}
+
+func TestUsageAndFailures(t *testing.T) {
+	for _, args := range [][]string{{"--x"}, {"--repos"}, {"--repos", " , "}} {
+		if code, _ := sweep(t, org(), args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	if code, out := sweep(t, org(), "--repos", "nope"); code != 1 || strings.Contains(out, "nope") {
+		t.Errorf("an unreadable repository: exit %d %s", code, out)
+	}
+	f := org()
+	f.status["GET alpha/actions/runs?status=queued&per_page=100&page=1"] = 500
+	delete(f.routes, "alpha/actions/runs?status=queued&per_page=100&page=1")
+	f.routes["alpha/actions/runs?status=queued&per_page=100&page=1"] = "{"
+	if code, out := sweep(t, f); code != 1 || !strings.Contains(out, "alpha: FAILED") || !strings.Contains(out, "private repository 1: ") {
+		t.Errorf("one repository's failure does not stop the others: exit %d\n%s", code, out)
+	}
+}
