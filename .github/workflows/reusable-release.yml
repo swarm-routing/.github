@@ -876,7 +876,7 @@ jobs:
           set -o pipefail   # the checker's exit 1 must survive the tee
           tool="$RUNNER_TEMP/release_check.py"   # the org release tools step's
           if ! python3 -I "$tool" ladder . --version "$RELEASE_VERSION" | tee "$RUNNER_TEMP/ladder.txt"; then
-            echo "::error::docs/roadmap.md has no row for ${RELEASE_TAG}: add the version and its exit criteria to the ladder in a PR, then dispatch again (CONTRIBUTING \"Cutting a release\", #430)"
+            echo "::error::docs/roadmap.md has no row for ${RELEASE_TAG} (nor, for a patch, for its minor): add the version and its exit criteria to the ladder in a PR, then dispatch again (CONTRIBUTING \"Cutting a release\", #430)"
             exit 1
           fi
           if grep -q '^WARN' "$RUNNER_TEMP/ladder.txt"; then
@@ -1583,7 +1583,13 @@ jobs:
   # Opt-in (`vcpkg-ports`, #439): the published release's port bump in
   # swarm-routing/vcpkg-registry, rendered by the registry's own script from
   # the published asset (never a typed hash), as a PR from the bot's branch.
-  # No code of the caller's runs; the registry's script runs without a token.
+  # No code of the caller's runs; the registry's script gets the job's
+  # read-only GITHUB_TOKEN: without one its API read shares the runner IP's
+  # anonymous limit, and swarm-core v2.1.0's and sim-tools v1.3.0's bumps died
+  # on "403: rate limit exceeded" (#939). A rate limit that still comes is
+  # waited out; the script writes nothing before its last read, so a retry is
+  # a clean start. Nothing here reads a run artifact and the branch is rebuilt
+  # each time, so "Re-run failed jobs" re-runs this job alone.
   vcpkg:
     needs: [route, build, publish]
     if: ${{ inputs.vcpkg-ports != '' && needs.route.outputs.mode == 'release' && !github.event.repository.private }}
@@ -1614,10 +1620,22 @@ jobs:
           persist-credentials: false
       - name: Render the bump (the registry's tools/port_bump.py)
         working-directory: registry
+        env:
+          GH_TOKEN: ${{ github.token }}   # contents: read
         run: |
+          set -o pipefail   # the script's exit code must survive the tee
+          log="$RUNNER_TEMP/port_bump.log"
           for p in $PORTS; do
             case "$p" in *[!a-z0-9-]*|'') echo "::error::vcpkg-ports: '$p' is not a port name"; exit 1 ;; esac
-            python3 -I tools/port_bump.py bump --port "$p" --tag "$TAG"
+            for wait in 30 60 120 0; do
+              if python3 -I tools/port_bump.py bump --port "$p" --tag "$TAG" 2>&1 | tee "$log"; then break; fi
+              if [ "$wait" = 0 ] || ! grep -qiE 'rate limit|HTTP Error 429' "$log"; then
+                echo "::error::${p}: the port bump failed; ${TAG} is published. Once the cause is gone, re-run this job alone (\"Re-run failed jobs\"), or run the registry's tools/port_bump.py by hand (CONTRIBUTING \"Cutting a release\")"
+                exit 1
+              fi
+              echo "::warning::${p}: GitHub rate limit; the next try in ${wait} s"
+              sleep "$wait"
+            done
           done
           python3 -I tools/port_bump.py check
           git status --short

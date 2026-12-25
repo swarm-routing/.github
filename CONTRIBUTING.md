@@ -297,7 +297,7 @@ monthly; nothing is added by hand):
 | Area | one or more | `protocol`, `adapter`, `ns3`, `benchmark`, `observability`, `packaging`, `ci`, `learn-site`, `literature` |
 | Model | exactly one, a suggestion: what a wrong first pass costs, not code volume; only models a Claude Pro plan includes (maintainer decision, #280) | `model:haiku-5.5` (mechanical), `model:sonnet-5.5` (plumbing, tooling, docs), `model:opus-5.5` (protocol semantics, root cause, adapter work, architecture: write the design first) |
 | Priority | exactly one on non-epic issues; never on an epic | `priority:P1` (blocks the current wave's release, breaks `main`, or invalidates published numbers; a protocol's gated v0.2.0 issue while its wave is current), `priority:P2` (gates a result or feature), `priority:P3` (valuable, not blocking). Infrastructure work holds at most 30% of the work in flight (maintainer decision, #262) |
-| Release | only when a release in the repository's own ladder (its `docs/roadmap.md`) gates the issue; never on infrastructure-track work that only rides along | `release:v0.1.0`, `release:v0.2.0`, `release:v0.3.0`, `release:v0.4.0`, `release:v0.5.0`, `release:v1.0.0`, `release:v1.1.0`, `release:v1.2.0`, `release:v1.3.0`, `release:v1.4.0`, `release:v2.0.0` (shared, from `labels.json`); a repository with a longer ladder (AntHocNet) keeps its own `release:vX.Y.Z` labels: `labels.json` `own_release_labels` lists it, and neither label sync creates or updates a `release:*` label there (#998) |
+| Release | only when a release in the repository's own ladder (its `docs/roadmap.md`) gates the issue; never on infrastructure-track work that only rides along | `release:v0.1.0`, `release:v0.2.0`, `release:v0.3.0`, `release:v0.4.0`, `release:v0.5.0`, `release:v1.0.0`, `release:v1.1.0`, `release:v1.2.0`, `release:v1.3.0`, `release:v1.4.0`, `release:v2.0.0` (shared, from `labels.json`, which takes every minor and major a ladder names; a patch's label is created in its repository when an issue is first scoped to it, #938); a repository with a longer ladder (AntHocNet) keeps its own `release:vX.Y.Z` labels: `labels.json` `own_release_labels` lists it, and neither label sync creates or updates a `release:*` label there (#998) |
 | Contributor | any number, set by a maintainer when an outside contributor can pick the issue up | `good first issue` (small, well scoped, needs no history), `help wanted` (outside help welcome) |
 
 GitHub lists open `good first issue` issues on each repository's Contribute
@@ -421,7 +421,10 @@ For a regression in a published library:
    *Regression in a release (RCAPA)* (`ISSUE_TEMPLATE/rcapa-regression.yml`)
    or `python3 -I tools/rcapa/rcapa.py open --repo <repo> auto "<short
    description>" --kind regression`: title `[rcapa] <PREFIX>-NNN <short description>`, labels
-   `rcapa` and `bug`, a priority and a model suggestion. `NNN` is the next
+   `rcapa` and `bug`, a priority and a model suggestion, never a `release:`
+   label: the ticket closes only once a release carries the fix, so it cannot
+   gate that release (#938; the pull request or issue that fixes it takes the
+   label). `NNN` is the next
    free number in that repository's `docs/rcapa/README.md` and its `[rcapa]`
    issues.
 2. Copy `docs/rcapa/_template.md` (seeded by org-sync from
@@ -2132,7 +2135,10 @@ actor), so the bump goes through a PR and the tag follows the merge
    (`docs/roadmap.md`), a bump or dry-run whose version has no row there
    fails before anything is proposed (`release_check.py ladder`, the same
    check `ready` makes); add the version and its exit criteria in a PR
-   first. A repository with no ladder gets a warning. A dry run then runs
+   first. A patch (`vX.Y.Z`, Z > 0) needs no row of its own: the row of its
+   minor, or of an earlier version on the same minor, covers it (#938), and
+   the release notes say what it shipped. A repository with no ladder gets a
+   warning. A dry run then runs
    `release_check.py preflight` before the build: a `downstream-consumers`
    list that does not name the repository by its current name, or a PyPI
    project whose URLs name another repository, fails it there. If
@@ -2268,7 +2274,13 @@ actor), so the bump goes through a PR and the tag follows the merge
    it keeps `[vcpkg] <repo> <tag>: port not bumped` open here (`bug`,
    `packaging`, `priority:P2`), with the port, its baseline and what to do:
    read the run's `vcpkg` job, fix the cause, re-run it or bump with the
-   registry's `tools/port_bump.py`. It closes the issue once the PR is open
+   registry's `tools/port_bump.py`. When only the `vcpkg` job failed, "Re-run
+   failed jobs" re-runs it without publishing again (#939): it takes nothing
+   from the run but the tag, and rebuilds its branch. The job waits out a
+   GitHub rate limit itself. A re-run keeps the workflow of the first
+   attempt, so when the fix is one made here, bump by hand instead: a PR to
+   the registry with `python3 -I tools/port_bump.py bump --port <port> --tag
+   <tag>`, which is the sanctioned recovery. It closes the issue once the PR is open
    or the baseline holds the version.
 
 Two read-only checks bracket these steps (`tools/release/release_check.py`,
@@ -2282,7 +2294,7 @@ repository by that name; where the release publishes to PyPI, the project on
 PyPI and TestPyPI, a pending publisher to add when it is not there yet, its
 URLs naming no other or old repository, and the trusted publisher to confirm
 on its settings page, which PyPI's API does not show; no open
-`release:vX.Y.Z` issue, a `bot/release` PR behind `main`; the sim-tools
+`release:vX.Y.Z` issue, an `rcapa` ticket excepted, a `bot/release` PR behind `main`; the sim-tools
 v1.1.3 dry runs failed on the ladder row, the list and the publisher after a
 rename), and
 `after <owner>/<repo> --tag vX.Y.Z` once the bump PR merged (the release and
@@ -2345,7 +2357,9 @@ pushed. `release-selftest.yml`'s `release-major` leg dry-runs
 **A publish that fails, or waits.** Where a repository has the `release`
 environment gate (Automation; off for now, #215, review #214), approving the
 publish job is the maintainer's alone: an agent reports the waiting run and
-never approves it. To recover a failed publish of a merged bump, re-run the
+never approves it. (A release that is out and lacks only its vcpkg bump is
+another case: "The vcpkg port bump is watched too", above.) To recover a
+failed publish of a merged bump, re-run the
 release run with **"Re-run all jobs"** (`gh api -X POST
 repos/<owner>/<repo>/actions/runs/<id>/rerun`), never "Re-run failed jobs":
 a partial re-run reuses the reusable workflow at the commit of the first

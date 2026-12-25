@@ -9,9 +9,9 @@
   ROADMAP's release train) gates the issue: that label set is the version's
   scope, released when its issues are done (CONTRIBUTING "Cutting a
   release"). Labels come from `.github`'s `labels.json`, applied to every
-  repository as soon as it changes (never deleting one); a release version
-  it lacks is added there (and to CONTRIBUTING's label table), or, in a
-  repository that keeps its own release labels (AntHocNet), created with
+  repository as soon as it changes (never deleting one); a minor or major
+  it lacks is added there (and to CONTRIBUTING's label table); a patch, or any
+  version where the repository keeps its own (AntHocNet), is created with
   `gh label create release:vX.Y.Z`.
 - Issue bodies: **Context** (evidence, numbers, links) · **Scope** ·
   **Acceptance criteria** (checkboxes) · **Depends on** (cross-repo form

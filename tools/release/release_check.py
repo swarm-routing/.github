@@ -35,12 +35,14 @@ CONTRIBUTING "Cutting a release" is the procedure; this checks its steps.
     `ladder`); without a ladder, the org ROADMAP's release train applies (a
     WARN);
   - the `preflight` checks below;
-  - with --repo and --version, no open issue is labelled `release:vX.Y.Z`;
+  - with --repo and --version, no open issue is labelled `release:vX.Y.Z`
+    (an `rcapa` ticket is a WARN: it closes with the release, #938);
   - with --repo, an open `bot/release` PR behind `main` (dispatch `bump`
     again; never update or push that branch by hand).
 
 `ladder` is the ladder gate alone, offline: FAIL (exit 1) when
-`docs/roadmap.md` has no row for vX.Y.Z, WARN when the repository keeps no
+`docs/roadmap.md` has no row for vX.Y.Z (a patch, Z > 0, also passes on a row
+of its minor or of an earlier version on it, #938), WARN when the repository keeps no
 ladder. reusable-release.yml's bump and dry-run run it on the bumped version
 before anything is built or proposed (swarm-routing/.github#430).
 
@@ -79,6 +81,10 @@ the sim-tools v1.1.3 dry runs, after the rename ns3-tools -> sim-tools):
   - where the release workflow publishes to PyPI, PyPI has the version;
   - `docs/roadmap.md` on main marks the version shipped (WARN, #430);
   - NEXT: the Zenodo version DOI, read with `zenodo.py status` (never typed).
+
+A check of `after` that cannot be read (a 403, a network error) is a `SKIP`
+with the reason, a consumer whose contents cannot be read a WARN naming it,
+and the rest still runs (#939, #1117); neither fails the run.
 
 GitHub reads go through `gh api` (GH_TOKEN); PyPI through its JSON API.
 Stdlib only, Python 3.11+ (tomllib).
@@ -173,6 +179,9 @@ class Report:
     def add(self, level, msg):
         self.lines.append((level, msg))
         print(f"{level:<5} {msg}")
+
+    def skipped(self):
+        return sum(level == "SKIP" for level, _ in self.lines)
 
     def failed(self):
         return any(level == "FAIL" for level, _ in self.lines)
@@ -296,8 +305,24 @@ def gate_rows(text, tag):
     return out
 
 
+def minor_rows(text, version):
+    """The rows that cover a PATCH version X.Y.Z (swarm-routing/.github#938): its
+    minor's (`v0.2`, `v0.2.x`) or an earlier version's on the same minor; none for X.Y.0."""
+    m = re.fullmatch(r"(\d+\.\d+)\.(\d+)", version)
+    patch = int(m.group(2)) if m else 0
+    if not patch:
+        return []
+    tags = [f"v{m.group(1)}", f"v{m.group(1)}.x"]
+    # the versions the ladder names, never a count up to the patch number
+    for z in re.findall(rf"(?<![\w.])v{re.escape(m.group(1))}\.(\d+)(?![\w.-]|\.\d)", text):
+        if int(z) < patch:
+            tags.append(f"v{m.group(1)}.{z}")
+    return [row for t in dict.fromkeys(tags) for row in gate_rows(text, t)]
+
+
 def ladder(repo_dir, version, r=None):
-    """The ladder gate: the version's row in docs/roadmap.md (swarm-routing/.github#430)."""
+    """The ladder gate: the version's row in docs/roadmap.md (swarm-routing/.github#430);
+    a PATCH passes on its minor's (#938)."""
     r = r or Report()
     roadmap = read(os.path.join(repo_dir, "docs", "roadmap.md"))
     if roadmap is None:
@@ -306,6 +331,12 @@ def ladder(repo_dir, version, r=None):
         r.add("WARN", "ladder: pass --version X.Y.Z (the dry-run's version) to check its row")
     elif gate_rows(roadmap, f"v{version}"):
         r.add("OK", f"ladder: docs/roadmap.md has v{version}")
+    elif minor_rows(roadmap, version):
+        r.add(
+            "OK",
+            f"ladder: v{version} is a patch of a minor docs/roadmap.md has; it needs no row "
+            "of its own (swarm-routing/.github#938)",
+        )
     else:
         r.add(
             "FAIL",
@@ -746,6 +777,17 @@ def ready(repo_dir, repo, version, gh, increment=None, run=subprocess.run):
         label = f"release:v{version}"
         listed = gh.get_all(f"repos/{repo}/issues?state=open&labels={label}")
         issues = [i for i in listed or [] if "pull_request" not in i]
+        # an RCAPA stays open until a release carries its fix: never a gate on it (#938)
+        rcapa = [i for i in issues if "rcapa" in (x["name"] for x in i.get("labels", []))]
+        issues = [i for i in issues if i not in rcapa]
+        if rcapa:
+            tickets = ", ".join(f"#{i['number']}" for i in rcapa[:10])
+            r.add(
+                "WARN",
+                f"scope: RCAPA ticket(s) {tickets} "
+                f"labelled {label} close with this release and do not gate it; remove the label "
+                "(an RCAPA ticket never carries a `release:` label, swarm-routing/.github#938)",
+            )
         if listed is None:
             r.add("FAIL", f"scope: cannot read {repo}'s issues (wrong --repo, or no access)")
         elif issues:
@@ -755,7 +797,7 @@ def ready(repo_dir, repo, version, gh, increment=None, run=subprocess.run):
                 + ", ".join(f"#{i['number']}" for i in issues[:10]),
             )
         else:
-            r.add("OK", f"scope: no open issue labelled {label}")
+            r.add("OK", f"scope: no open issue labelled {label} gates it")
     if repo:
         owner = repo.split("/")[0]
         pulls = gh.get(f"repos/{repo}/pulls?state=open&head={owner}:bot/release") or []
@@ -813,82 +855,82 @@ def roadmap_repos(path=ROADMAP):
     return epics.roadmap_repos(path)
 
 
+def reason(e):
+    """An error's first line, short: what a SKIP or WARN line quotes; `gh` puts the
+    status at the end, so that is kept."""
+    line = (str(e).strip().splitlines() or [type(e).__name__])[0]
+    status = re.search(r"HTTP \d{3}", str(e))
+    cut = line[:120]
+    return f"{cut} ({status.group(0)})" if status and status.group(0) not in cut else cut
+
+
 def after(repo, tag, org, gh, consumers=None, roadmap=ROADMAP):
     r = Report()
     owner, name = repo.split("/", 1)
     version = tag.lstrip("v")
-    rel = gh.get(f"repos/{repo}/releases/tags/{tag}")
-    if not rel or rel.get("draft"):
-        r.add(
-            "FAIL",
-            f"release: no published GitHub release {tag}; read the release run "
-            "(a failed publish: Re-run all jobs, never Re-run failed jobs)",
-        )
-    else:
-        assets = [a["name"] for a in rel.get("assets", [])]
-        missing = [
-            m
-            for m, ok in (
-                ("SHA256SUMS", "SHA256SUMS" in assets),
-                ("*.intoto.jsonl", any(a.endswith(".intoto.jsonl") for a in assets)),
-            )
-            if not ok
-        ]
-        if missing:
-            r.add("FAIL", f"release: {tag} lacks {', '.join(missing)}")
-        else:
-            r.add("OK", f"release: {tag} published, {len(assets)} asset(s)")
-        # the notes above the verify block are never empty (#524)
-        body = rel.get("body") or ""
-        notes = "" if body.startswith(VERIFY) else body.split("\n" + VERIFY, 1)[0]
-        if any(ln.strip() for ln in notes.splitlines()[1:]):
-            r.add("OK", f"notes: {tag} has notes above '{VERIFY}'")
-        else:
+
+    def attempt(what, check):
+        """Run one check; what it cannot read is a SKIP, and the rest still runs (#939)."""
+        try:
+            check()
+        except (RuntimeError, OSError, ValueError) as e:
+            r.add("SKIP", f"{what}: unreadable, not checked ({reason(e)})")
+
+    def release():
+        rel = gh.get(f"repos/{repo}/releases/tags/{tag}")
+        if not rel or rel.get("draft"):
             r.add(
                 "FAIL",
-                f"notes: {tag}'s notes are empty (a heading at most); write the paragraph under "
-                f"'## {tag}' in CHANGELOG.md on main (a PR), then dispatch the release workflow "
-                f"with mode=release-notes tag={tag} (swarm-routing/.github#524)",
+                f"release: no published GitHub release {tag}; read the release run "
+                "(a failed publish: Re-run all jobs, never Re-run failed jobs)",
             )
-    # the site's release-sync ticket (CONTRIBUTING "Cutting a release", step 6)
-    want = f"[release-sync] {name} {tag}"
-    issues = gh.get_all(f"repos/{SITE}/issues?state=all&sort=created") or []
-    hit = [i for i in issues if i.get("title", "").strip() == want]
-    if hit:
-        r.add("OK", f"site: {SITE}#{hit[0]['number']} {want}")
-    else:
-        r.add(
-            "WARN",
-            f"site: no '{want}' issue yet; an hour after the release, org-bot's hourly "
-            f"release-sync-watch dispatches the site's release-sync.yml with "
-            f"repository={repo} tag={tag} (swarm-routing/.github#571)",
-        )
-    # consumers: every org repository whose root *.lock names this one
-    if consumers is not None:
-        candidates = [{"full_name": c if "/" in c else f"{org}/{c}"} for c in consumers]
-    else:
-        try:
-            candidates = gh.get_all(f"orgs/{org}/repos?type=public") or []
-        except RuntimeError as e:
-            names = roadmap_repos(roadmap)
-            candidates = [{"full_name": f"{org}/{n}"} for n in names]
-            why = str(e).splitlines()[0][:120]
-            if names:
-                r.add(
-                    "OK",
-                    f"lock: {org}'s repositories from ROADMAP.md#epics ({len(names)}), "
-                    f"as the org listing is refused ({why})",
+        else:
+            assets = [a["name"] for a in rel.get("assets", [])]
+            missing = [
+                m
+                for m, ok in (
+                    ("SHA256SUMS", "SHA256SUMS" in assets),
+                    ("*.intoto.jsonl", any(a.endswith(".intoto.jsonl") for a in assets)),
                 )
+                if not ok
+            ]
+            if missing:
+                r.add("FAIL", f"release: {tag} lacks {', '.join(missing)}")
+            else:
+                r.add("OK", f"release: {tag} published, {len(assets)} asset(s)")
+            # the notes above the verify block are never empty (#524)
+            body = rel.get("body") or ""
+            notes = "" if body.startswith(VERIFY) else body.split("\n" + VERIFY, 1)[0]
+            if any(ln.strip() for ln in notes.splitlines()[1:]):
+                r.add("OK", f"notes: {tag} has notes above '{VERIFY}'")
             else:
                 r.add(
-                    "WARN",
-                    f"lock: cannot list {org}'s repositories ({why}) and ROADMAP.md#epics "
-                    "names none; pass --repos A,B to name the consumers",
+                    "FAIL",
+                    f"notes: {tag}'s notes are empty (a heading at most); write the paragraph under "
+                    f"'## {tag}' in CHANGELOG.md on main (a PR), then dispatch the release workflow "
+                    f"with mode=release-notes tag={tag} (swarm-routing/.github#524)",
                 )
-    for c in candidates:
-        if c.get("archived") or c["full_name"] == repo:
-            continue
-        for entry in gh.get(f"repos/{c['full_name']}/contents") or []:
+
+    def site():
+        # the site's release-sync ticket (CONTRIBUTING "Cutting a release", step 6)
+        want = f"[release-sync] {name} {tag}"
+        issues = gh.get_all(f"repos/{SITE}/issues?state=all&sort=created") or []
+        hit = [i for i in issues if i.get("title", "").strip() == want]
+        if hit:
+            r.add("OK", f"site: {SITE}#{hit[0]['number']} {want}")
+        else:
+            r.add(
+                "WARN",
+                f"site: no '{want}' issue yet; an hour after the release, org-bot's hourly "
+                f"release-sync-watch dispatches the site's release-sync.yml with "
+                f"repository={repo} tag={tag} (swarm-routing/.github#571)",
+            )
+
+    def consumer(c):
+        entries = gh.get(f"repos/{c['full_name']}/contents")
+        if entries is None:
+            raise RuntimeError("HTTP 404 (no such repository, no access, or empty)")
+        for entry in entries:
             if not (isinstance(entry, dict) and entry.get("name", "").endswith(".lock")):
                 continue
             vals = lock_values(contents_text(gh, c["full_name"], entry["name"]) or "")
@@ -926,69 +968,127 @@ def after(repo, tag, org, gh, consumers=None, roadmap=ROADMAP):
                     "an asset the release renamed makes it fail, and then the bump is a hand "
                     'PR (release_lock.py render, CONTRIBUTING "Dependencies")',
                 )
-    flows = []
-    # the workflows as they were at the tag: what that release ran
-    for entry in gh.get(f"repos/{repo}/contents/.github/workflows?ref={tag}") or []:
-        if isinstance(entry, dict) and entry.get("name", "").endswith((".yml", ".yaml")):
-            flows.append((entry["name"], contents_text(gh, repo, entry["path"], ref=tag) or ""))
-    callers = caller_workflows(flows) or [(n, t) for n, t in flows if n == "release.yml"]
-    inputs = {}
-    for _, t in callers:
-        inputs.update(with_inputs(t))
-    ports = sorted(set(inputs.get("vcpkg-ports", "").split()))
-    if ports:
-        baseline = json.loads(contents_text(gh, REGISTRY, "versions/baseline.json") or "{}")
-        for port in ports:
-            have = baseline.get("default", {}).get(port, {}).get("baseline")
-            if have == version:
-                r.add("OK", f"vcpkg: {port} {version} is the registry baseline")
+
+    def locks():
+        # consumers: every org repository whose root *.lock names this one
+        if consumers is not None:
+            candidates = [{"full_name": c if "/" in c else f"{org}/{c}"} for c in consumers]
+        else:
+            try:
+                candidates = gh.get_all(f"orgs/{org}/repos?type=public") or []
+            except RuntimeError as e:
+                names = roadmap_repos(roadmap)
+                candidates = [{"full_name": f"{org}/{n}"} for n in names]
+                why = str(e).splitlines()[0][:120]
+                if names:
+                    r.add(
+                        "OK",
+                        f"lock: {org}'s repositories from ROADMAP.md#epics ({len(names)}), "
+                        f"as the org listing is refused ({why})",
+                    )
+                else:
+                    r.add(
+                        "WARN",
+                        f"lock: cannot list {org}'s repositories ({why}) and ROADMAP.md#epics "
+                        "names none; pass --repos A,B to name the consumers",
+                    )
+        for c in candidates:
+            if c.get("archived") or c["full_name"] == repo:
                 continue
-            pulls = gh.get(f"repos/{REGISTRY}/pulls?state=open&head=swarm-routing:bot/vcpkg-{name}")
-            if pulls:
-                r.add(
-                    "WARN",
-                    f"vcpkg: {port} baseline {have}; {REGISTRY}#{pulls[0]['number']} "
-                    "is open (shepherd it)",
+            try:
+                consumer(c)
+            except (RuntimeError, OSError, ValueError) as e:
+                r.add("WARN", f"lock: {c['full_name']} is unreadable, not checked ({reason(e)})")
+
+    def workflows():
+        flows = []
+        # the workflows as they were at the tag: what that release ran
+        for entry in gh.get(f"repos/{repo}/contents/.github/workflows?ref={tag}") or []:
+            if isinstance(entry, dict) and entry.get("name", "").endswith((".yml", ".yaml")):
+                flows.append((entry["name"], contents_text(gh, repo, entry["path"], ref=tag) or ""))
+        callers = caller_workflows(flows) or [(n, t) for n, t in flows if n == "release.yml"]
+        inputs = {}
+        for _, t in callers:
+            inputs.update(with_inputs(t))
+        return callers, inputs
+
+    def vcpkg():
+        _, inputs = workflows()
+        ports = sorted(set(inputs.get("vcpkg-ports", "").split()))
+        if ports:
+            baseline = json.loads(contents_text(gh, REGISTRY, "versions/baseline.json") or "{}")
+            for port in ports:
+                have = baseline.get("default", {}).get(port, {}).get("baseline")
+                if have == version:
+                    r.add("OK", f"vcpkg: {port} {version} is the registry baseline")
+                    continue
+                pulls = gh.get(
+                    f"repos/{REGISTRY}/pulls?state=open&head=swarm-routing:bot/vcpkg-{name}"
                 )
+                if pulls:
+                    r.add(
+                        "WARN",
+                        f"vcpkg: {port} baseline {have}; {REGISTRY}#{pulls[0]['number']} "
+                        "is open (shepherd it)",
+                    )
+                else:
+                    r.add(
+                        "FAIL",
+                        f"vcpkg: {port} baseline {have}, no bot/vcpkg-{name} PR: re-run the "
+                        "release's vcpkg job, or tools/port_bump.py bump by hand (registry README)",
+                    )
+
+    def pypi():
+        callers, inputs = workflows()
+        if any(re.search(r"(?i)pypi", t) for _, t in callers):
+            wd = inputs.get("working-directory", "").strip("./")
+            project = pyproject_name(lambda p: contents_text(gh, repo, p, ref=tag), wd)[0]
+            if not project:
+                r.add(
+                    "WARN", "pypi: the release workflow names PyPI, but no pyproject [project] name"
+                )
+            elif gh.url(f"https://pypi.org/pypi/{project}/{version}/json"):
+                r.add("OK", f"pypi: {project} {version} is on PyPI")
             else:
                 r.add(
                     "FAIL",
-                    f"vcpkg: {port} baseline {have}, no bot/vcpkg-{name} PR: re-run the "
-                    "release's vcpkg job, or tools/port_bump.py bump by hand (registry README)",
+                    f"pypi: {project} {version} is not on PyPI; read the release run's "
+                    "pypi job (trusted publishing)",
                 )
-    if any(re.search(r"(?i)pypi", t) for _, t in callers):
-        wd = inputs.get("working-directory", "").strip("./")
-        project = pyproject_name(lambda p: contents_text(gh, repo, p, ref=tag), wd)[0]
-        if not project:
-            r.add("WARN", "pypi: the release workflow names PyPI, but no pyproject [project] name")
-        elif gh.url(f"https://pypi.org/pypi/{project}/{version}/json"):
-            r.add("OK", f"pypi: {project} {version} is on PyPI")
+
+    def marked():
+        shipped = contents_text(gh, repo, "docs/roadmap.md")
+        if shipped is not None:
+            rows = ladder_row(shipped, tag)
+            if any(SHIPPED.search(row) and not NOT_SHIPPED.search(row) for row in rows):
+                r.add("OK", f"ladder: docs/roadmap.md marks {tag} shipped")
+            else:
+                r.add(
+                    "WARN",
+                    f"ladder: docs/roadmap.md does not mark {tag} shipped; org-bot's "
+                    "release-aftercare opens that PR (the shipped block, the version DOI read "
+                    "from Zenodo) within the hour once Zenodo has it (swarm-routing/.github#465)",
+                )
+
+    def zenodo():
+        if zenodo_opted_out(contents_text(gh, repo, ".github/org-sync.toml")):
+            r.add(
+                "OK", "zenodo: none (zenodo = false: no Zenodo archive, swarm-routing/.github#811)"
+            )
         else:
             r.add(
-                "FAIL",
-                f"pypi: {project} {version} is not on PyPI; read the release run's "
-                "pypi job (trusted publishing)",
+                "NEXT",
+                f"zenodo: python3 -I tools/zenodo/zenodo.py status --repo {repo} (the version DOI "
+                "from Zenodo, never typed; missing after the grace period: sync --dry-run, then ask)",
             )
-    roadmap = contents_text(gh, repo, "docs/roadmap.md")
-    if roadmap is not None:
-        rows = ladder_row(roadmap, tag)
-        if any(SHIPPED.search(row) and not NOT_SHIPPED.search(row) for row in rows):
-            r.add("OK", f"ladder: docs/roadmap.md marks {tag} shipped")
-        else:
-            r.add(
-                "WARN",
-                f"ladder: docs/roadmap.md does not mark {tag} shipped; org-bot's "
-                "release-aftercare opens that PR (the shipped block, the version DOI read "
-                "from Zenodo) within the hour once Zenodo has it (swarm-routing/.github#465)",
-            )
-    if zenodo_opted_out(contents_text(gh, repo, ".github/org-sync.toml")):
-        r.add("OK", "zenodo: none (zenodo = false: no Zenodo archive, swarm-routing/.github#811)")
-    else:
-        r.add(
-            "NEXT",
-            f"zenodo: python3 -I tools/zenodo/zenodo.py status --repo {repo} (the version DOI "
-            "from Zenodo, never typed; missing after the grace period: sync --dry-run, then ask)",
-        )
+
+    attempt("release", release)
+    attempt("site", site)
+    attempt("lock", locks)
+    attempt("vcpkg", vcpkg)
+    attempt("pypi", pypi)
+    attempt("ladder", marked)
+    attempt("zenodo", zenodo)
     return r
 
 
@@ -1140,10 +1240,24 @@ def self_test():
             "ready: a behind bot/release says dispatch bump again",
             has(rep, "WARN", "2 commit(s) behind main: dispatch bump again"),
         )
-        rep = quiet(ready, d, None, "0.4.1", gh)
+        rep = quiet(ready, d, None, "0.5.0", gh)
         expect(
             "ready: a version with no ladder row fails (#430)",
-            has(rep, "FAIL", "no row for v0.4.1") and rep.failed(),
+            has(rep, "FAIL", "no row for v0.5.0") and rep.failed(),
+        )
+        scope = "repos/o/r/issues?state=open&labels=release:v0.4.0"
+        rcapa = {"number": 8, "labels": [{"name": "rcapa"}, {"name": "bug"}]}
+        rep = quiet(ready, d, "o/r", "0.4.0", FakeGh({scope: [rcapa]}))
+        expect(
+            "ready: an open RCAPA ticket labelled with the release warns, never gates it (#938)",
+            has(rep, "WARN", "RCAPA ticket(s) #8")
+            and has(rep, "OK", "scope: no open issue")
+            and not has(rep, "FAIL", "scope"),
+        )
+        rep = quiet(ready, d, "o/r", "0.4.0", FakeGh({scope: [rcapa, {"number": 7}]}))
+        expect(
+            "ready: another open issue beside an RCAPA ticket still fails",
+            has(rep, "FAIL", "1 open issue(s) labelled release:v0.4.0: #7"),
         )
         expect(
             "ready: v0.4.0 does not match v0.4.01 or v0.4.0-rc",
@@ -1394,6 +1508,24 @@ def self_test():
             "ladder: a bold first cell and a heading are rows",
             not quiet(ladder, d, "0.6.0").failed() and not quiet(ladder, d, "0.7.0").failed(),
         )
+        expect(
+            "ladder: a patch passes on its minor's row or an earlier patch's (#938)",
+            not quiet(ladder, d, "0.3.2").failed()
+            and not quiet(ladder, d, "0.4.2").failed()
+            and has(quiet(ladder, d, "0.3.2"), "OK", "a patch of a minor"),
+        )
+        expect(
+            "ladder: a patch of a minor the ladder lacks fails, a mention or a later patch is no row",
+            quiet(ladder, d, "0.5.1").failed()
+            and not minor_rows("| v0.8.3 | x |", "0.8.2")
+            and not minor_rows("| v0.8.0 | x |", "0.9.1"),
+        )
+        expect(
+            "ladder: `v0.8` and `v0.8.x` are a minor's rows; X.Y.0 never uses the rule",
+            bool(minor_rows("| v0.8 | x |", "0.8.2"))
+            and bool(minor_rows("| v0.8.x | x |", "0.8.2"))
+            and not minor_rows("| v0.8 | x |", "0.8.0"),
+        )
         rep = quiet(ladder, d, "0.5.0")
         expect(
             "ladder: a version missing from the ladder fails (#430)",
@@ -1544,6 +1676,35 @@ def self_test():
     expect(
         "after: --repos names the consumers",
         has(rep, "OK", "o/a swarm-core.lock") and not any("o/b" in m for _, m in rep.lines),
+    )
+
+    class Unreadable(FakeGh):
+        """A session's token: another repository's endpoints answer 403 (#1010)."""
+
+        denied = ()
+
+        def get(self, path):
+            if path.startswith(self.denied):
+                raise RuntimeError(f"gh api {path}: gh: not enabled for this session (HTTP 403)")
+            return super().get(path)
+
+    gh403 = Unreadable(routes)
+    gh403.denied = (f"repos/{SITE}/", "repos/o/b/", f"repos/{REGISTRY}/")
+    rep = quiet(after, "o/r", "v0.4.0", "o", gh403, ["b", "a", "gone"])
+    expect(
+        "after: a consumer that answers 403 or 404 warns by name, the scan goes on (#1117)",
+        has(rep, "WARN", "o/b is unreadable")
+        and has(rep, "WARN", "HTTP 403")
+        and has(rep, "OK", "o/a swarm-core.lock locks v0.4.0")
+        and has(rep, "WARN", "o/gone is unreadable, not checked (HTTP 404"),
+    )
+    expect(
+        "after: a check it cannot read is a SKIP with the reason, the rest runs (#939)",
+        has(rep, "SKIP", "site: unreadable")
+        and has(rep, "SKIP", "vcpkg: unreadable")
+        and rep.skipped() == 2
+        and has(rep, "OK", "marks v0.4.0 shipped")
+        and has(rep, "NEXT", "zenodo"),
     )
 
     class Refused(FakeGh):
@@ -1742,15 +1903,20 @@ def self_test():
         )
         os.makedirs(os.path.join(d, "docs"))
         with open(os.path.join(d, "docs/roadmap.md"), "w", encoding="utf-8") as fh:
-            fh.write("| v1.1.2 | shipped |\n| v1.2.0 | planned |\n")
+            fh.write("| v1.1.2 | shipped |\n| v1.3.0 | planned |\n")
         with open(os.path.join(d, ".cz.toml"), "w", encoding="utf-8") as fh:
             fh.write(cz)
         with open(os.path.join(d, "Makefile"), "w", encoding="utf-8") as fh:
             fh.write("dist:\n\ttrue\n")
         rep = quiet(ready, d, None, None, gh, "PATCH", Run("v1.1.2\n", "1.1.3\n"))
         expect(
-            "ready: the bump's version, with no ladder row, fails before a dispatch (v1.1.3)",
-            has(rep, "OK", "version: 1.1.3") and has(rep, "FAIL", "no row for v1.1.3"),
+            "ready: a patch bump passes the ladder on its minor's row (#938)",
+            has(rep, "OK", "version: 1.1.3") and has(rep, "OK", "v1.1.3 is a patch of a minor"),
+        )
+        rep = quiet(ready, d, None, None, gh, "MINOR", Run("v1.1.2\n", "1.2.0\n"))
+        expect(
+            "ready: the bump's version, with no ladder row, fails before a dispatch",
+            has(rep, "OK", "version: 1.2.0") and has(rep, "FAIL", "no row for v1.2.0"),
         )
         expect(
             "ready: runs the preflight (no --repo, no origin: a WARN)",
@@ -1820,7 +1986,8 @@ def main(argv=None):
     except RuntimeError as e:
         print(f"release_check: {e}", file=sys.stderr)
         return 2
-    print("FAIL  see above" if rep.failed() else "OK    nothing failed")
+    skips = f", {rep.skipped()} check(s) skipped, unreadable" if rep.skipped() else ""
+    print("FAIL  see above" if rep.failed() else f"OK    nothing failed{skips}")
     return 1 if rep.failed() else 0
 
 
