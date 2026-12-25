@@ -1036,6 +1036,12 @@ or checks them. `cmd/ns3-image-pin` reads and moves the pins:
 A repository with no cell workflow has nothing to pin. AntHocNet, with its
 own `ns3-tools.lock`, moves by release.
 
+**A new ns-3 release starts the benchmark runs.** When a push to `main` raises
+the lock's `NS3_VERSION`, `ns3-release.yml` sends `ns3-release` with the locked
+campaign image to swarm-routing/benchmarks, which reruns every admitted
+protocol. A new image of the same release starts nothing
+(swarm-routing/sim-containers#93).
+
 **The image check** (`ns3-image-check.yml`, `cmd/ns3-image-check`; #1208)
 runs before a new campaign image is accepted. It runs on a pull request that
 changes the lock's `IMAGE_OPTIMIZED_DIGEST`. On any other pull request, on a

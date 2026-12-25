@@ -1,0 +1,119 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: ns-3 release event
+
+# A new ns-3 release in ns3-image.lock starts the recorded benchmark runs
+# (swarm-routing/sim-containers#93, swarm-routing/benchmarks#24): on a push to
+# main that raises the lock's NS3_VERSION, `ns3-release` {ref, digest} goes to
+# swarm-routing/benchmarks' release-run.yml, which plans every admitted protocol
+# at its latest release and refuses a plan over the suite's budget. It is sent
+# from here because release-run.yml refuses an image the lock on main does not
+# name yet. The ref is the lock's NS3_IMAGE_REPO:IMAGE_OPTIMIZED_TAG and the
+# digest its IMAGE_OPTIMIZED_DIGEST, never rebuilt from a version or a commit.
+#
+# A new image of the same NS3_VERSION, or an older version (a revert), sends
+# nothing. What cannot be decided or sent fails the run, and the summary has the
+# command that sends it by hand; no other check waits on this one.
+#
+# Dry runs send nothing: a pull request that changes the lock says what its
+# merge would send, and a workflow_dispatch prints the current lock's payload.
+# Self-test: tools/checks/test_ns3_release_event.py.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ns3-image.lock  # only the lock: a change of this file sends nothing
+  pull_request:
+    paths:
+      - ns3-image.lock
+      - .github/workflows/ns3-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # a push has its own group: a queued run is never replaced, so no event is lost
+  group: ns3-release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - name: Bot token
+        if: github.event_name == 'push'
+        id: bot
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+      - name: Tell the benchmarks
+        id: benchmarks
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          # the lock's version before the change; empty: print the payload only
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+          SEND: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          key() { sed -n "s/^$2=//p" "$1"; }
+          ref="$(key ns3-image.lock NS3_IMAGE_REPO):$(key ns3-image.lock IMAGE_OPTIMIZED_TAG)"
+          digest="$(key ns3-image.lock IMAGE_OPTIMIZED_DIGEST)"
+          now="$(key ns3-image.lock NS3_VERSION)"
+          stop() {  # a push fails; a dry run only warns
+            if [ "$SEND" = true ]; then echo "::error::$1"; else echo "::warning::$1"; fi
+            {
+              echo "**ns3-release ${2:-not sent}:** $1."
+              echo
+              echo "If ns-3 ${now} is a new release, first look for its run in https://github.com/swarm-routing/benchmarks/actions/workflows/release-run.yml; only if there is none, start it by hand:"
+              echo
+              echo '```'
+              echo "gh workflow run release-run.yml -R swarm-routing/benchmarks -f type=ns3-release -f dry_run=false \\"
+              echo "  -f payload='{\"ref\":\"${ref}\",\"digest\":\"${digest}\"}'"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$SEND" = true ]; then exit 1; else exit 0; fi
+          }
+          if [ -n "$BEFORE" ]; then
+            if ! { git fetch -q --depth 1 origin "$BEFORE" && git show "$BEFORE:ns3-image.lock" > "$RUNNER_TEMP/before.lock"; }; then
+              stop "ns3-image.lock at ${BEFORE} could not be read, so whether NS3_VERSION changed is unknown"
+            fi
+            was="$(key "$RUNNER_TEMP/before.lock" NS3_VERSION)"
+            [[ "$was" =~ ^[0-9]+\.[0-9]+$ && "$now" =~ ^[0-9]+\.[0-9]+$ ]] \
+              || stop "NS3_VERSION '${was}' or '${now}' is not X.Y"
+            if [ "$(printf '%s\n' "$was" "$now" | sort -V | tail -n 1)" = "$was" ]; then
+              say "NS3_VERSION ${was} -> ${now}: no new ns-3 release, nothing to send"
+              exit 0
+            fi
+          fi
+          [[ "$ref" =~ ^ghcr\.io/swarm-routing/ns3-dev:${now//./\\.}-optimized-[0-9a-f]{7}(-r[0-9]+-[0-9]+)?$ ]] \
+            || stop "the lock has no immutable tag of ns-3 ${now}'s campaign image (IMAGE_OPTIMIZED_TAG; got ${ref})"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || stop "IMAGE_OPTIMIZED_DIGEST '${digest}' is not a digest"
+          if [ "$SEND" != true ]; then
+            say "Dry run, nothing sent. ns3-release for ns-3 ${now}: ref=${ref} digest=${digest}"
+            exit 0
+          fi
+          [ -n "$GH_TOKEN" ] || stop "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset)"
+          # a timeout may follow an event GitHub accepted
+          timeout 45 gh api -X POST repos/swarm-routing/benchmarks/dispatches \
+            -f event_type=ns3-release \
+            -f "client_payload[ref]=${ref}" \
+            -f "client_payload[digest]=${digest}" > /dev/null \
+            || stop "repository_dispatch ns3-release failed or timed out (the reason is above)" "may not have been sent"
+          say "Sent ns3-release to swarm-routing/benchmarks: ns-3 ${was} -> ${now}, ${ref}@${digest}"
