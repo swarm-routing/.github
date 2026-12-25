@@ -2,7 +2,15 @@
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16820/badge)](https://www.bestpractices.dev/projects/16820)
 
-Org-wide defaults for every `swarm-routing` repository.
+This repository holds what every `swarm-routing` repository shares. The org
+implements routing protocols for wireless ad-hoc networks that work the way
+ant and bee colonies do, one repository per protocol, and measures them in
+network simulators. Here are the rules those repositories follow, the CI and
+release workflows they call, the templates their common files are rendered
+from, and the bots that keep all of it current. It contains no protocol code:
+to see or run a protocol, start at the
+[org page](https://github.com/swarm-routing) or
+[its page on the site](https://swarm-routing.github.io/projects/org-commons/).
 
 | Path | Purpose |
 |---|---|
@@ -39,10 +47,16 @@ New here? [docs/development.md](docs/development.md) is the developer guide:
 the tools to install, how to run every self-test and lint, how to try a
 change against another repository, what CI checks and how to read a red
 run. How changes are proposed, reviewed and released is
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Every other page is on the
+[documentation map](docs/README.md).
 Whether a regression here gets an RCAPA (root cause analysis with corrective
 and preventive actions): [docs/rcapa/README.md](docs/rcapa/README.md) (it
 does not, for this repository's own changes).
+
+## License
+
+Per directory: [LICENSING.md](LICENSING.md). The tooling is
+`MIT OR GPL-2.0-only`, the documentation `GPL-2.0-only`.
 
 ## Epics
 
