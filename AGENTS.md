@@ -9,9 +9,7 @@ before changing anything. Org-wide conventions:
 
 Org-wide defaults for every `swarm-routing` repository: the profile page,
 default issue forms and PR template, the label taxonomy, the C++ style, and the
-reusable workflows other repos call (`reusable-ns3-ci.yml`, `reusable-ns3-image.yml`,
-`reusable-release.yml`, `reusable-benchmark-cell.yml`, `reusable-python-ci.yml`,
-`reusable-go-ci.yml`, `reusable-doxygen.yml`, `sync-labels.yml`). Pipelines (code a workflow runs) are
+reusable workflows other repos call (`reusable-*.yml`, `sync-labels.yml`). Pipelines (code a workflow runs) are
 written in Go, skill scripts stay Python ([ADR-0002](docs/adr/0002-pipelines-are-go.md),
 CONTRIBUTING § Languages; the existing Python tools move one at a time, #531).
 Files here only take effect from `main` (GitHub reads community defaults from
@@ -25,7 +23,7 @@ SECURITY.md, CODE_OF_CONDUCT.md, SUPPORT.md, DCO, .github/FUNDING.yml   the org 
 .clang-format, ruff.toml           the C++ style and the Python lint baseline
 .clang-tidy                        the clang-tidy checks the protocol cores' `core` check runs, findings as errors (#635)
 go.mod, cmd/<tool>/, internal/, docker/ci-tools/   the Go pipeline tools and the ci-tools image (ADR-0002)
-tools/<tool>/                       the org's scripts, each with --self-test (checks, org-sync, org-bot, epics, zenodo, docs-review, fidelity, protocol-review, pr-status, lit-search, repo-settings, release)
+tools/<tool>/                       the org's scripts, each with --self-test (docs/tools.md lists them)
 templates/                          what org-sync renders into each repository; templates/rulesets/: the settings profiles
 .github/workflows/, .github/actions/   the reusable workflows other repos call, this repo's CI and bots, the bot token
 docs/                               tools.md (every file, tool, workflow and self-test), where-to-look.md (the full task table), adr/ (the org's decisions)
@@ -123,7 +121,7 @@ Org-wide (1–9), then this repo's own.
    cause of a red run.
 9. **Nothing shipped depends on `.claude/`.** Skills hold procedures; scripts
    that anything shipped needs live in `tools/` (AntHocNet ADR-0014).
-10. **Reusable workflows are a public contract.** Callers pin them by commit: every `uses: swarm-routing/.github/...` names the commit the caller's `.github/org-sync.lock` pins (`@<sha> # main@<date>`), and org-bot's org-sync refresh PR moves the lock and every reference together; `check / org-sync` fails on any other ref, `@main` included ([ADR-0004](docs/adr/0004-callers-pin-the-org-workflows-by-commit.md), #716; amended 2026-11-22, was "callers pin `@main`"). Inside this repository a top-level workflow calls `./.github/workflows/...`; a reusable workflow calls this repository's actions and workflows pinned too (`org_sync.py refs`). Never rename or remove an input, never change a default's meaning; add inputs with backward-compatible defaults. A breaking change needs a new file or a tag, announced in an issue in every caller repo.
+10. **Reusable workflows are a public contract.** Callers pin them by commit: every `uses: swarm-routing/.github/...` names the commit the caller's `.github/org-sync.lock` pins (`@<sha> # main@<date>`), and org-bot's org-sync refresh PR moves the lock and every reference together; `check / org-sync` fails on any other ref, `@main` included ([ADR-0004](docs/adr/0004-callers-pin-the-org-workflows-by-commit.md), #716). Inside this repository a top-level workflow calls `./.github/workflows/...`; a reusable workflow calls this repository's actions and workflows pinned too (`org_sync.py refs`). Never rename or remove an input, never change a default's meaning; add inputs with backward-compatible defaults. A breaking change needs a new file or a tag, announced in an issue in every caller repo.
 11. **`labels.json` is the taxonomy.** Change it together with `CONTRIBUTING.md` and the issue forms; `sync-labels` never deletes labels, nor does the `labels` workflow that applies it to every repository on change, so a rename is a manual migration recorded in an issue.
 12. **The issue forms stay AntHocNet's shape.** Same fields, same body sections; org-specific additions only (areas, Depends on, literature).
 
@@ -334,26 +332,26 @@ changing what the row names.
 | Publish a C++ core as a vcpkg port, or consume one from outside the org | swarm-routing/vcpkg-registry; `reusable-release.yml` input `vcpkg-ports`; CONTRIBUTING "Dependencies" |
 | Cut a release of any org repository, or change how releases are made | `.github/workflows/reusable-release.yml` |
 | Turn on SonarQube Cloud or Codecov for a C++ repo | `reusable-ns3-ci.yml` input `sonar`, `reusable-codecov.yml`, `templates/quality/` |
-| Build a C++ repository's class documentation (Doxygen), or its install guide | CONTRIBUTING "Class documentation and install guide"; `reusable-doxygen.yml`, `templates/workflows/api-docs.yml`, `templates/api/Doxyfile.in`, `templates/install/` |
+| Build a C++ repository's class documentation (Doxygen), or its install guide | CONTRIBUTING "Class documentation and install guide"; `reusable-doxygen.yml`, `templates/install/` |
 | Change the Python lint/coverage or the PR-title rule | `reusable-python-ci.yml` + `ruff.toml`; `reusable-pr-title.yml` |
 | Choose a language, or write a Go pipeline tool and its CI | `docs/adr/0002-pipelines-are-go.md`, CONTRIBUTING § Languages, `reusable-go-ci.yml`; migration epic #531 |
-| Add a Go tool or run one from a workflow (the `ci-tools` image) | `cmd/<tool>/`, `internal/`, `docker/ci-tools/Dockerfile`, `ci-tools-image.yml`; `docker run --user … -v …:ro ghcr.io/swarm-routing/ci-tools@sha256:… <tool>` in a `run:` step, never `uses: docker://` (ADR-0002) |
+| Add a Go tool or run one from a workflow (the `ci-tools` image) | `cmd/<tool>/`, `internal/`, `ci-tools-image.yml`; `docker run` by digest in a `run:` step, never `uses: docker://` (ADR-0002) |
 | Change the licence rules or their gate | `cmd/check-headers` (Go; run locally by `tools/checks/check-headers.sh`), `reusable-licence-check.yml`, CONTRIBUTING rule 1 |
 | Change how outside contributions are accepted (DCO, contributor copyright lines) | CONTRIBUTING "Outside contributions", `tools/checks/check-dco.py`, `reusable-dco.yml` |
 | Add or rename a label | `labels.json` + `CONTRIBUTING.md` + `ISSUE_TEMPLATE/` |
 | List an org skill in every repo's AGENTS.md | `templates/agents/skills.md` |
-| Change what every repo shares (org sections, badges, SECURITY, ADR template, Makefile) | `templates/` + `tools/org-sync/org_sync.py`; each repo is checked at the commit its `.github/org-sync.lock` pins, so a template change turns nothing red: org-bot's refresh PR moves the pin and the text together (#586) |
+| Change what every repo shares (org sections, badges, SECURITY, ADR template, Makefile) | `templates/` + `tools/org-sync/org_sync.py`; org-bot's refresh PR brings it to each repo, which stays green until then (#586) |
 | Bring a repo onto the templates | `tools/org-sync/org_sync.py init` (new repo) or `plan` → `apply` → `check` |
 | Change the org security policy | `SECURITY.md`, `templates/SECURITY.md.in`; write no claim a repo cannot back |
 | Record an ns-3 bug, or look one up (RCAPA) | swarm-routing/sim-tools `docs/ns3-bugs.md`, `docs/ns3-rcapa/`; form `ISSUE_TEMPLATE/rcapa.yml` |
 | Record an OMNeT++ or INET bug, or look one up (RCAPA) | swarm-routing/sim-tools `docs/omnet-bugs.md`, `docs/omnet-rcapa/`; form `ISSUE_TEMPLATE/rcapa-omnet.yml` |
-| Record a regression in a published library (RCAPA), or change the rule | CONTRIBUTING "RCAPA", ADR-0003, `templates/rcapa/` (seeded into each repo's `docs/rcapa/`), form `ISSUE_TEMPLATE/rcapa-regression.yml` |
+| Record a regression in a published library (RCAPA), or change the rule | CONTRIBUTING "RCAPA", ADR-0003, `templates/rcapa/`, form `ISSUE_TEMPLATE/rcapa-regression.yml` |
 | Change the C++ style | `.clang-format` |
 | Change the org landing page | `profile/README.md` |
 | Give a workflow the bot's token, or check the org App's permissions | `.github/actions/bot-token`; CONTRIBUTING "The bot's GitHub App" |
 | Keep epic lists, org-managed files and protocol repositories' swarm-core pins current without hand PRs | `tools/org-bot/org_bot.py`, `org-bot.yml` |
-| Move or check every protocol's simulator image and harness pins (`ns3-image / pin`) | `cmd/ns3-image-pin`, org-bot task `ns3-image-pin`, `reusable-ns3-image-pin.yml`, `templates/workflows/ns3-image-pin.yml` (#1207); the image check of a lock bump: `ns3-image-check.yml`, `cmd/ns3-image-check` (#1208) |
-| Change how security alerts are ticketed or fixed (the tickets, the SLA, the agent, its rules, the guard) | `cmd/security-alerts`, `reusable-security-autofix.yml`, `templates/security-autofix/prompt.md`, `cmd/security-autofix`; CONTRIBUTING "Security alerts" (#629) |
+| Move or check every protocol's simulator image and harness pins (`ns3-image / pin`) | `cmd/ns3-image-pin` (#1207); the image check of a lock bump: `cmd/ns3-image-check` (#1208) |
+| Change how security alerts are ticketed or fixed | `cmd/security-alerts`, `cmd/security-autofix`, `reusable-security-autofix.yml`; CONTRIBUTING "Security alerts" (#629) |
 | Check that every release is on Zenodo, or archive a missed one | `tools/zenodo/zenodo.py`, `zenodo.yml` |
 | Register a repository for the OpenSSF Best Practices badge, or check its entry | `cmd/bestpractices` (Go), `bestpractices.yml`, org-bot task `bestpractices` |
 | Write a README or docs/ page, or hold a repo's to the standard | `docs/documentation-standard.md`; `tools/docs-review/check_docs.py`, `ai_files_review.py` |
@@ -367,6 +365,6 @@ changing what the row names.
 | See the org's layers and hosts on one page | `docs/architecture.md` |
 | Know where the org is going beyond ns-3, and which decisions wait on the maintainer | `ROADMAP.md` "Architecture and migration"; epics #672, #674, #252, #272 |
 | Make the agent files shorter, or the org's state readable by a new session | #277, #278, #281 under epic #141 |
-| The org's invariants, labels, issue shape | [`swarm-routing/.github` CONTRIBUTING.md](https://github.com/swarm-routing/.github/blob/main/CONTRIBUTING.md) |
-| The reference implementation and its history | [`swarm-routing/AntHocNet`](https://github.com/swarm-routing/AntHocNet) (`AGENTS.md`, `CONTEXT.md`, `docs/adr/`) |
+| The org's invariants, labels, issue shape | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| The reference implementation and its history | swarm-routing/AntHocNet (`AGENTS.md`, `CONTEXT.md`, `docs/adr/`) |
 | Pick up open work | this repo's issues — highest open `priority:P*` first; newest open `handoff` issue for work in flight |
