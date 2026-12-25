@@ -179,8 +179,13 @@ BUMP_BRANCH = "org-bot/swarm-core-pin"  # org_bot.py's FIXED_BRANCH for the task
 STALE_MODES = ("fail", "warn", "bump-pr")
 
 
+# no background maintenance: git starts it after a fetch, and it may still write into a
+# scratch clone's .git while the clone is being deleted ("Directory not empty")
+GIT = ("git", "-c", "maintenance.auto=false", "-c", "gc.auto=0")
+
+
 def git(*args, cwd=None):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run([*GIT, *args], cwd=cwd, capture_output=True, text=True)
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
@@ -1047,6 +1052,11 @@ def self_test():
         sc = os.path.join(t, "swarm-core")
         os.makedirs(sc)
         git("init", "-q", "-b", "main", cwd=sc)
+        check(
+            "git leaves no background maintenance in a scratch clone",
+            [git("config", k, cwd=sc)[1] for k in ("maintenance.auto", "gc.auto")]
+            == ["false", "0"],
+        )
         a = commit(sc, {"core/a.h": "int a;\n", "README.md": "x\n"}, "a")
         b = commit(sc, {"README.md": "y\n", "model/m.cc": "int m;\n"}, "outside core/")
         url = sc
