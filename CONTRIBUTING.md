@@ -1560,7 +1560,9 @@ Creating the App (an org owner, once):
    event `org-release` to `swarm-routing/swarm-routing.github.io` after each
    release (#388): GitHub requires Contents write on the target repository
    for `POST /repos/{owner}/{repo}/dispatches`, and the App, installed on
-   all repositories, has it there. The same permission on this repository
+   all repositories, has it there. The same workflow sends
+   `protocol-release` to `swarm-routing/benchmarks` when a suite there admits
+   the released repository (swarm-routing/benchmarks#24). The same permission on this repository
    lets every repository's `settings-apply.yml` send `repo-settings` here
    when its `[settings]` change merges (#569).
 4. **Where can this GitHub App be installed?** *Only on this account*. Create
