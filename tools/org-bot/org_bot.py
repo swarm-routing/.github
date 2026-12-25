@@ -3011,6 +3011,25 @@ def self_test():
         and "swarm-routing/mu#42" in posted[0][2]["body"],
     )
     body = posted[0][2]["body"] if posted else ""
+
+    def skip_sh(cmd, cwd=None, env=None, check=True):
+        text = "OK    release: v0.2.0 published\nSKIP  zenodo: not read (HTTP 403)\n"
+        return subprocess.CompletedProcess(cmd, 0, text, "")
+
+    globals()["sh"] = skip_sh
+    try:
+        gh = RouteGitHub(aroutes)
+        with contextlib.redirect_stdout(io.StringIO()):
+            leftovers(gh, "mu", "v0.2.0", None, False, "")
+    finally:
+        globals()["sh"] = real_sh
+    skipped = [c[2]["body"] for c in gh.calls if c[0] == "POST"]
+    check(
+        "release-aftercare: a check that was only skipped is a leftover, with its reason",
+        len(skipped) == 1
+        and "- `SKIP  zenodo: not read (HTTP 403)`" in skipped[0]
+        and "Nothing left" not in skipped[0],
+    )
     aroutes[f"repos/{ORG}/{SITE}/issues/77/comments?per_page=100"] = [{"id": 5, "body": body}]
     globals()["sh"] = after_sh
     try:

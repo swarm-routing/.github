@@ -96,7 +96,10 @@ def main():
     check("any other failure fails at once", rc == 1 and calls == [one] and not waits)
     rc, calls, _, _ = run([], "a;b")
     check("a value that is no port name runs nothing", rc == 1 and not calls)
-    check("the script reads GitHub with the job's token", "GH_TOKEN" in step().get("env", {}))
+    check(
+        "the script reads GitHub with the job's token",
+        step().get("env", {}).get("GH_TOKEN") == "${{ github.token }}",
+    )
     return 0 if ok else 1
 
 

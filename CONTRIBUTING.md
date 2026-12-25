@@ -423,8 +423,9 @@ For a regression in a published library:
    description>" --kind regression`: title `[rcapa] <PREFIX>-NNN <short description>`, labels
    `rcapa` and `bug`, a priority and a model suggestion, never a `release:`
    label: the ticket closes only once a release carries the fix, so it cannot
-   gate that release (#938; the pull request or issue that fixes it takes the
-   label). `NNN` is the next
+   gate that release (#938). Where the release must wait for the fix, a
+   separate issue for the fix takes the label; a label on its pull request
+   gates nothing, a version's scope is its issues. `NNN` is the next
    free number in that repository's `docs/rcapa/README.md` and its `[rcapa]`
    issues.
 2. Copy `docs/rcapa/_template.md` (seeded by org-sync from
