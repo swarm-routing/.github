@@ -45,7 +45,8 @@ name: Reusable benchmark cell
 # (sim-tools#94); the artifact is then `benchmark-cell-<key>`, so a later
 # campaign finds the cell by its key and does not run it again. Without a key
 # the line and the artifact name are as before. base= names
-# the ns3-dev base by its immutable <version>-<profile>-<sha7> tag when the
+# the ns3-dev base by its immutable <version>-<profile>-<sha7> tag (a rebuild of
+# the same commit: -<sha7>-r<run id>-<attempt>, sim-containers#364) when the
 # registry has one for that digest, else by the image's own base tag. No other
 # 40-hex value appears in the line: swarm-routing/benchmarks' validate_run.py
 # takes every one as a module commit. `ns3-campaign collect`
@@ -314,8 +315,9 @@ jobs:
       - name: The base's immutable tag
         run: |
           set -euo pipefail
-          # The ns3-dev <version>-<profile>-<sha7> tag that points at the base
-          # digest, read from the registry (sim-tools' campaign-cell.yml does the
+          # The ns3-dev <version>-<profile>-<sha7> tag, or a rebuild's
+          # ...-<sha7>-r<run id>-<attempt> (sim-containers#364), that points at the
+          # base digest, read from the registry (sim-tools' campaign-cell.yml does the
           # same); the rolling tag when there is none (an older on-demand build).
           if [ "$BUILD" = true ]; then repo=${IMAGE%@*}; else repo=${BASE_TAG%:*}; fi
           path=${repo#ghcr.io/}
@@ -329,7 +331,7 @@ jobs:
               "application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
               "application/vnd.docker.distribution.manifest.list.v2+json",
               "application/vnd.docker.distribution.manifest.v2+json"])
-          pat = re.escape(os.environ["VER"]) + "-" + re.escape(os.environ["PROF"] or "x") + r"-[0-9a-f]{7}"
+          pat = re.escape(os.environ["VER"]) + "-" + re.escape(os.environ["PROF"] or "x") + r"-[0-9a-f]{7}(-r[0-9]+-[0-9]+)?"
           url = f"https://ghcr.io/v2/{path}/tags/list?n=1000"
           while url:
               with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=30) as r:
