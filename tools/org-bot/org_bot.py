@@ -72,7 +72,11 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             commit, each asset's sha256 from its SHA256SUMS, the asset found
             by its hash in the locked release and named the same with the
             version moved); an asset the new release renamed or dropped fails
-            that repository, for a person. Its PR lives on
+            that repository, for a person. With swarm-adapter-ns3.lock or
+            ns3-tools.lock, `<repo>@<old commit>` moves too in the
+            `dependencies: |` block of benchmark-cell.yml (#1379); a block
+            that does not name the old commit fails that repository, no
+            file or no block changes nothing. Its PR lives on
             org-bot/release-lock, updated in place, and runs the consumer's
             CI like any PR: the merge queue lands it only when that CI is
             green, so a release that changes the consumer's outputs waits for
@@ -265,6 +269,9 @@ VCPKG_REGISTRY = os.environ.get(
 RELEASES = os.environ.get("ORG_BOT_RELEASES", "https://github.com")
 # the lock swarm-core-pin owns: its pin lines move with it
 SWARM_CORE_LOCK = "swarm-core.lock"
+# the locks whose commit benchmark-cell.yml's `dependencies: |` block names too (#1379),
+# each with its key prefix
+CELL_DEPS = {"swarm-adapter-ns3.lock": "ADAPTER", "ns3-tools.lock": "NS3_TOOLS"}
 # tasks whose PR lives on one branch, updated in place when the change moves on
 FIXED_BRANCH = {"swarm-core-pin", "ns3-image-pin", "release-lock"}
 # a task that carries its partner's change too, leaving the partner's PR open (#478)
@@ -331,7 +338,9 @@ TASKS = {
         "`tools/checks/release_lock.py bump --write`: the tag, the commit it names, the "
         "version and each asset's sha256 are read from the new release (an asset is found by "
         "its hash in the locked release's `SHA256SUMS` and named the same in the new one, the "
-        "version moved), never typed; every other line of the lock stays. This repository's "
+        "version moved), never typed; every other line of the lock stays. The "
+        "`dependencies: |` block of `benchmark-cell.yml`, where there is one, moves to the "
+        "commits of `swarm-adapter-ns3.lock` and `ns3-tools.lock` with them. This repository's "
         "CI judges the new release on this PR: where it changes an output a gate compares, "
         "the PR stays red and waits for a person (never merged around the gate). When the "
         "dependency releases again before this merges, the bot updates this PR in place.",
@@ -578,6 +587,45 @@ def lock_files(clone):
     return found
 
 
+def lock_pin(text, lock):
+    """`<repo>@<commit>` of a release lock's text, by the key prefix CELL_DEPS gives it."""
+    kv = dict(ln.strip().split("=", 1) for ln in text.splitlines() if "=" in ln and ln[0] != "#")
+    return f"{kv[CELL_DEPS[lock] + '_REPO']}@{kv[CELL_DEPS[lock] + '_COMMIT']}"
+
+
+def move_cell_dep(clone, lock, before):
+    """`lock` moved from the text `before`: `<repo>@<old commit>` becomes the new one in
+    each `dependencies: |` block of benchmark-cell.yml (#1379), nothing else in the file.
+    The line said as moved; None when the lock is no cell's, its commit stayed, or there
+    is no such file or block. A block without the old commit is a Failure: its lock
+    and its cell disagreed before this bump, for a person."""
+    path = os.path.join(clone, ".github", "workflows", "benchmark-cell.yml")
+    if lock not in CELL_DEPS or not os.path.exists(path):
+        return None
+    with open(os.path.join(clone, lock), encoding="utf-8") as fh:
+        old, new = lock_pin(before, lock), lock_pin(fh.read(), lock)
+    with open(path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    # the key's line, then every blank or deeper-indented line
+    block = r"^([ ]*)dependencies:[ ]*[|>][^\n]*\n(?:\1[ ]+[^\n]*(?:\n|\Z)|[ \t\r]*\n)*"
+
+    def move(m):
+        out, n = re.subn(rf"(?<=[=\s]){re.escape(old)}(?=[:\s]|\Z)", lambda _: new, m[0])
+        if not n:
+            raise Failure(
+                f"{lock} moves {old} to {new}, but benchmark-cell.yml's `dependencies: |` "
+                "block does not name the old commit: bring the two together by hand"
+            )
+        return out
+
+    moved = text if old == new else re.sub(block, move, text, flags=re.M)
+    if moved == text:
+        return None
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(moved)
+    return f"{lock}: benchmark-cell.yml's {old} -> {new}"
+
+
 def may_lock(gh, full):
     """False when the repository's root lists no `<name>.lock` but swarm-core.lock, so the
     release-lock task need not clone it; True when it does or the listing is unreadable."""
@@ -738,6 +786,8 @@ def generate(task, repo, clone, data, out, skip=None):
                 out.append(f"{lock}: left alone, {skip[lock]}")
                 print(f"{repo} release-lock: {lock} left alone, {skip[lock]}")
                 continue
+            with open(os.path.join(clone, lock), encoding="utf-8") as fh:
+                before = fh.read()
             r = sh(
                 [sys.executable, "-I", LOCK_TOOL, "bump", lock, "--write", "--base", RELEASES],
                 cwd=clone,
@@ -748,6 +798,8 @@ def generate(task, repo, clone, data, out, skip=None):
                     f"release_lock.py bump {lock}: {r.stdout.strip() or r.stderr.strip()}"
                 )
             out.append(r.stdout.strip())
+            if note := move_cell_dep(clone, lock, before):
+                out.append(note)
         return out
     elif task == "release-aftercare":
         if repo == ".github":
@@ -3083,10 +3135,75 @@ def self_test():
     )
     protocols = "anthocnet https://github.com/x/y 0123 v1.0.0\n"  # not a release lock
 
-    def lock_repo(name):
+    cell_rel = ".github/workflows/benchmark-cell.yml"
+    cell = (
+        "      dependencies: |\n"
+        f"        swarm-core=swarm-routing/swarm-adapter-ns3@{'a' * 40}\n"
+        f"        routing-bench={nt_repo}@{'b' * 40}:ns3/routing-bench\n"
+        "\n"
+        "        other=o/r@" + "a" * 40 + "\n"
+        "      # after\n"
+        f"      note: swarm-routing/swarm-adapter-ns3@{'a' * 40} {nt_repo}@{'b' * 40}\n"
+    )
+    # move_cell_dep (#1379): each lock moves its own entry, in the block only
+    cdir = os.path.join(work, "celldep")
+    os.makedirs(os.path.join(cdir, os.path.dirname(cell_rel)))
+    lock_text = {
+        "swarm-adapter-ns3.lock": "# c=d\nADAPTER_REPO=swarm-routing/swarm-adapter-ns3\nADAPTER_COMMIT=",
+        "ns3-tools.lock": f"NS3_TOOLS_REPO={nt_repo}\nNS3_TOOLS_COMMIT=",
+        "other.lock": "X_REPO=o/r\nX_COMMIT=",
+    }
+
+    def moved_cell(lock, text, old, new):
+        """(the note or the error, the workflow after) of `lock` going from commit `old`
+        to `new` with the workflow `text` (None: no such file)."""
+        path = os.path.join(cdir, cell_rel)
+        if os.path.exists(path):
+            os.remove(path)
+        if text is not None:
+            with open(path, "w") as fh:
+                fh.write(text)
+        with open(os.path.join(cdir, lock), "w") as fh:
+            fh.write(lock_text[lock] + new + "\n")
+        try:
+            note = move_cell_dep(cdir, lock, lock_text[lock] + old + "\n")
+        except Failure as e:
+            note = f"error: {e}"
+        if text is None:
+            return note, None
+        with open(path) as fh:
+            return note, fh.read()
+
+    A, B, C = "a" * 40, "b" * 40, "c" * 40
+    block, after = cell.split("      # after\n")
+    note, got = moved_cell("swarm-adapter-ns3.lock", cell, A, C)
+    check(
+        "release-lock: swarm-adapter-ns3.lock moves its entry in the cell's block only",
+        got == block.replace(A, C, 1) + "      # after\n" + after and C in note,
+    )
+    note, got = moved_cell("ns3-tools.lock", cell, B, C)
+    check(
+        "release-lock: ns3-tools.lock moves its entry in the cell's block only, subdir kept",
+        got == block.replace(B, C) + "      # after\n" + after and C in note,
+    )
+    check(
+        "release-lock: no cell file, no block, the same commit or another lock: no change",
+        moved_cell("ns3-tools.lock", None, B, C) == (None, None)
+        and moved_cell("ns3-tools.lock", after, B, C) == (None, after)
+        and moved_cell("ns3-tools.lock", cell, B, B) == (None, cell)
+        and moved_cell("other.lock", cell, B, C) == (None, cell),
+    )
+    note, got = moved_cell("ns3-tools.lock", cell, "e" * 40, C)
+    check(
+        "release-lock: a block without the old commit stops, naming the lock, no change",
+        note.startswith("error: ns3-tools.lock moves") and "by hand" in note and got == cell,
+    )
+
+    def lock_repo(name, workflow=None):
         src = os.path.join(work, "src", name)
-        os.makedirs(src)
-        for fn, text in (("ns3-tools.lock", nt_lock), ("protocols.lock", protocols)):
+        os.makedirs(os.path.join(src, os.path.dirname(cell_rel)))
+        files = [("ns3-tools.lock", nt_lock), ("protocols.lock", protocols)]
+        for fn, text in files + ([(cell_rel, workflow)] if workflow else []):
             with open(os.path.join(src, fn), "w") as fh:
                 fh.write(text)
         sh(["git", "init", "-q", "-b", "main", src], env=env)
@@ -3109,7 +3226,8 @@ def self_test():
             check=False,
         ).stdout
 
-    lock_repo("nu")
+    nu_cell = cell.replace("b" * 40, nt_tags["v0.1.0"], 1)
+    lock_repo("nu", nu_cell)
     ndata = os.path.join(work, "ndata.json")
     with open(ndata, "w") as fh:
         json.dump({"org": ORG, "repos": [{"name": "nu", "epics": []}]}, fh)
@@ -3152,6 +3270,26 @@ def self_test():
         and f"NS3_TOOL_WHEEL_SHA256={n2['nt-0.2.0.whl']}" in got
         and shown("nu", "protocols.lock") == protocols
         and gh.auto_merged() == ["PR_42"],
+    )
+    nt_v2 = release_lock.tags(rbase, nt_repo)["v0.2.0"]
+    check(
+        "release-lock: the same PR moves the cell's routing-bench entry (#1379)",
+        shown("nu", cell_rel) == cell.replace("b" * 40, nt_v2, 1),
+    )
+    lock_repo("cellold", cell)  # its block names another commit than its lock
+    xdata = os.path.join(work, "xdata.json")
+    with open(xdata, "w") as fh:
+        json.dump({"org": ORG, "repos": [{"name": n, "epics": []} for n in ("cellold", "nu")]}, fh)
+    gh = FakeGitHub()
+    refused = ""
+    try:
+        go(gh, task="release-lock", data=xdata)
+    except Failure as e:
+        refused = str(e)
+    heads = [c[1] for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
+    check(
+        "release-lock: a cell block without the old commit fails that repository only (#1379)",
+        refused == "org-bot: 1 repositories failed: cellold" and heads == [f"repos/{ORG}/nu/pulls"],
     )
     bot_pr = {
         "number": 42,
