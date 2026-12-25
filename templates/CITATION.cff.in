@@ -1,9 +1,11 @@
 # Citation File Format (https://citation-file-format.github.io), seeded by
-# swarm-routing/.github org-sync (`citation = true`; `citation_type` and
-# `[[references]]` in .github/org-sync.toml); the repository's own once
-# written. Commitizen keeps `version:` in step (`.cz.toml` version_files
-# "CITATION.cff:^version:"); swarm-routing/.github tools/zenodo reads the
-# concept DOI from `doi:` once the first release is archived on Zenodo.
+# swarm-routing/.github org-sync (`citation = true` and `citation_type` in
+# .github/org-sync.toml); the repository's own once written, except the works
+# it cites, which org-sync renders from docs/references.bib once it has an
+# entry (else from the config's `[[references]]`). Commitizen keeps `version:`
+# in step (`.cz.toml` version_files "CITATION.cff:^version:");
+# swarm-routing/.github tools/zenodo reads the concept DOI from `doi:` once the
+# first release is archived on Zenodo.
 cff-version: 1.2.0
 message: "@MESSAGE@"
 title: "@TITLE@"
