@@ -1,0 +1,3 @@
+# header
+SWARM_CORE_REPO=swarm-routing/swarm-core
+SWARM_CORE_TAG=v0.9.0

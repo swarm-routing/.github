@@ -1,0 +1,5 @@
+docs(bench): the v0.2.0 anchor verdict (#159)
+chore(core): lock swarm-core v1.0.0 (#161)
+ci(release): forward the increment input (#162)
+docs: fix a link (#163)
+chore(release): bump version 0.2.0 to 0.2.1 (#165)
