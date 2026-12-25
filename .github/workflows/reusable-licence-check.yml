@@ -6,7 +6,9 @@ name: Reusable licence check
 # every tracked .h/.hpp/.cc/.cpp/.py/.sh carries an SPDX line in its first five
 # lines; files under the dual roots carry exactly `MIT OR GPL-2.0-only`; C++
 # under a core root includes only the standard library and its own files.
-# Also requires LICENSE (GPL-2.0), LICENSE-MIT and LICENSING.md at the root.
+# Also requires LICENSE (GPL-2.0) and LICENSING.md at the root, and LICENSE-MIT
+# where it applies: LICENSING.md names it, or a file carries the dual licence
+# (#740: a GPL-2.0-only repository has no MIT text).
 # `core-deps` names other repositories' dual-licensed cores a core builds on
 # (a protocol's core/ on swarm-core's), as `owner/repo@ref:subdir`: each is
 # fetched at that ref, and a core may include its files when they carry
@@ -57,7 +59,13 @@ jobs:
           persist-credentials: false
       - name: Licence texts present
         run: |
-          for f in LICENSE LICENSE-MIT LICENSING.md; do
+          need=(LICENSE LICENSING.md)
+          # the SPDX line itself, in any comment style, not a text that quotes it
+          spdx='^[^[:alnum:]]*SPDX-License-Identifier: MIT OR GPL-2\.0-only'
+          if grep -qs 'LICENSE-MIT' LICENSING.md || git grep -qE "$spdx" -- ':!LICENSE-MIT' ':!*.md'; then
+            need+=(LICENSE-MIT)
+          fi
+          for f in "${need[@]}"; do
             [ -f "$f" ] || { echo "::error file=$f::missing $f (see AntHocNet LICENSING.md / ADR-0028)"; exit 1; }
           done
           grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE || { echo "::error file=LICENSE::LICENSE must be the GPL-2.0 text"; exit 1; }

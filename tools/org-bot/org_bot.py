@@ -541,6 +541,10 @@ def branch_has(clone, branch, env):
         theirs = sh(["git", "-C", clone, "show", f"FETCH_HEAD:{path}"], env=env, check=False)
         if path == ORG_SYNC_LOCK and not theirs.returncode:
             continue  # an older template pin with the same render (#586)
+        if not os.path.exists(os.path.join(clone, path)):
+            if not theirs.returncode:
+                return False  # this run removes it, the branch still holds it (#740)
+            continue
         with open(os.path.join(clone, path), encoding="utf-8", errors="replace") as fh:
             if theirs.returncode or theirs.stdout != fh.read():
                 return False
@@ -1459,6 +1463,9 @@ def run(args, gh=None, clone_url=None):
                 ["git", "clone", "-q", "--depth", "1", clone_url.format(org=ORG, repo=repo), clone],
                 env=env,
             )
+            if not sh(["git", "-C", clone, "rev-list", "-n", "1", "--all"], env=env).stdout.strip():
+                print(f"{repo}: empty repository (no commit yet), skipped")  # #714
+                continue
             base_sha = sh(["git", "-C", clone, "rev-parse", "HEAD"], env=env).stdout.strip()
             for task in mine:
                 # every task starts from the cloned commit, never from the last task's
@@ -1653,6 +1660,38 @@ def self_test():
     res, out = go(gh, token=None)
     check("dry run without token", "ORG_BOT_TOKEN is not set" in out and "would open a PR" in out)
     check("dry run: no API call", gh.calls == [])
+
+    # an org repository created but not pushed to yet is skipped, never a failure (#714)
+    sh(["git", "init", "-q", "--bare", os.path.join(remotes, ORG, "hollow.git")], env=env)
+    hollow = os.path.join(work, "hollow.json")
+    with open(hollow, "w") as fh:
+        json.dump(
+            {
+                "org": ORG,
+                "repos": [
+                    {"name": n, "url": f"https://github.com/{ORG}/{n}", "epics": e}
+                    for n, e in (("hollow", []), ("alpha", [epic]))
+                ],
+            },
+            fh,
+        )
+    _, out = go(FakeGitHub(), token=None, data=hollow)
+    check(
+        "an empty repository is logged and skipped, the next one still runs",
+        "hollow: empty repository" in out and "FAILED" not in out and "would open a PR" in out,
+    )
+
+    # branch_has: a file this run removes is on the branch only while it is not up to date (#740)
+    gone = os.path.join(work, "gone")
+    sh(["git", "clone", "-q", clone_url.format(org=ORG, repo="alpha"), gone], env=env)
+    os.remove(os.path.join(gone, "README.md"))
+    check("branch_has: the branch still holds the removed file", not branch_has(gone, "main", env))
+    sh(["git", "-C", gone, "commit", "-q", "-a", "-m", "rm"], env=env)
+    sh(["git", "-C", gone, "push", "-q", "origin", "HEAD:refs/heads/removed"], env=env)
+    sh(["git", "-C", gone, "reset", "-q", "--hard", "HEAD~1"], env=env)
+    os.remove(os.path.join(gone, "README.md"))
+    check("branch_has: the branch removed it too", branch_has(gone, "removed", env))
+    sh(["git", "-C", gone, "push", "-q", "origin", ":refs/heads/removed"], env=env)
     heads = sh(
         [
             "git",

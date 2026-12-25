@@ -735,7 +735,9 @@ def swarm_core_mode(repo_dir):
     """How the repository gets swarm-core's core/: "vcpkg-adapter-lock" (vcpkg mode
     with the adapter's own swarm-adapter-ns3.lock beside swarm-core.lock, the
     ns-3 module's release: AntHocNet, swarm-routing/AntHocNet#1218), "vcpkg"
-    (swarm-core.lock and a vcpkg.json that depends on swarm-core, #489), "adapter" (swarm-core.lock read by
+    (swarm-core.lock and a vcpkg.json that depends on swarm-core, #489), "vcpkg-root"
+    (the same with no core/, the root CMakeLists.txt finding the package:
+    swarm-routing/swarm-routingd, #894), "adapter" (swarm-core.lock read by
     the root CMakeLists.txt, no core/: the ns-3 adapter, swarm-routing/swarm-adapter-ns3#258),
     "lock" (swarm-core.lock), "pin"
     (a commit SWARM_CORE_REF in core/CMakeLists.txt) or None. The `dependencies`
@@ -748,10 +750,16 @@ def swarm_core_mode(repo_dir):
         except (ValueError, AttributeError):
             deps = []
         names = [d.get("name") if isinstance(d, dict) else d for d in deps]
+        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
         if "swarm-core" in names:
             adapter_lock = os.path.join(repo_dir, "swarm-adapter-ns3.lock")
-            return "vcpkg-adapter-lock" if os.path.exists(adapter_lock) else "vcpkg"
-        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
+            if os.path.exists(adapter_lock):
+                return "vcpkg-adapter-lock"
+            if not os.path.exists(os.path.join(repo_dir, "core", "CMakeLists.txt")) and re.search(
+                r"^[^#\n]*find_package\(\s*swarm-core\b", root, re.M
+            ):
+                return "vcpkg-root"
+            return "vcpkg"
         if not os.path.exists(os.path.join(repo_dir, "core", "CMakeLists.txt")) and re.search(
             r"^[^#\n]*file\(\s*(?:STRINGS|READ)\b[^#\n]*swarm-core\.lock", root, re.M
         ):
@@ -1495,6 +1503,15 @@ def calls_workflow(repo_dir, reusable):
     )
 
 
+def uses_ns3_image(cfg, repo_dir):
+    """True where "built on the ns3-dev image" holds: every protocol repository,
+    and a c-cpp one whose workflows name the image or call an ns-3 workflow
+    (swarm-core; not the daemon or the OMNeT++ adapter, #902)."""
+    return cfg["kind"] != "c-cpp" or any(
+        calls_workflow(repo_dir, s) for s in ("ghcr.io/swarm-routing/ns3-dev", "reusable-ns3-")
+    )
+
+
 def uploads_coverage(cfg, repo_dir):
     """True when a workflow of the repository sends coverage to Codecov (the
     reusable-codecov.yml job, or codecov-action itself as AntHocNet's quality.yml),
@@ -1669,7 +1686,7 @@ def badges_by_kind(cfg, repo_dir):
             out[b] = (
                 f"[![Colony Arena: {arena_id(cfg)}]({shield('Colony Arena', 'project page', 'orange')})]({url})"
             )
-        elif b == "ns3dev":
+        elif b == "ns3dev" and uses_ns3_image(cfg, repo_dir):
             out[b] = (
                 f"[![Built on: ns3-dev]({shield('built on', 'ns3-dev image', 'blue')}?logo=docker)]"
                 "(https://github.com/orgs/swarm-routing/packages/container/package/ns3-dev)"
@@ -2051,7 +2068,12 @@ def items(cfg):
         ("file", "LICENSE", "../LICENSE", None),
         ("seed", "LICENSING.md", "LICENSING.md.in", None),
         # the licence texts and the header check: the org's, refreshed (#615)
-        ("section", "LICENSING.md", "licensing-texts.md", "licence-texts"),
+        (
+            "section",
+            "LICENSING.md",
+            "licensing-texts.md" if cfg["dual"] else "licensing-texts-gpl.md",  # #740
+            "licence-texts",
+        ),
         ("file", "docs/adr/0000-template.md", "adr/0000-template.md", None),
         ("seed", "docs/adr/README.md", "adr/README.md", None),
         (
@@ -2110,6 +2132,8 @@ def items(cfg):
     out += [("seed", p, p, None) for p in PROFILE_PAGES.get(profile, ())]
     if cfg["dual"]:
         out.insert(12, ("seed", "LICENSE-MIT", "LICENSE-MIT.in", None))
+    else:
+        out.append(("absent", "LICENSE-MIT", None, None))  # no MIT text without MIT code (#740)
     if cfg.get("swarm_core_mode"):
         # only where the repository builds on swarm-core, in the text that is true for it
         mode = cfg["swarm_core_mode"]
@@ -2401,9 +2425,13 @@ def pinned_json_template(repo_dir, name):
     return doc if isinstance(doc, dict) else None
 
 
+# templates/LICENSE-MIT.in's opening words, before the repository's name
+MIT_SEED_HEAD = "The MIT option for the dual-licensed parts of "
+
+
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
-    unchanged, adopt, conflict, missing."""
+    unchanged, adopt, conflict, missing, remove."""
     kind, path, src, name = item
     full = os.path.join(repo_dir, path)
     cur = read(full)
@@ -2414,6 +2442,12 @@ def evaluate(cfg, repo_dir, item):
         if ref_key(new) == ref_key(cur):
             return "unchanged", None, ""
         return "update", new, "references to swarm-routing/.github not at the pinned commit"
+    if kind == "absent":
+        # only the org's own seed goes, with or without a note added to it; any
+        # other file at that path is the repository's
+        if cur is None or not cur.startswith(MIT_SEED_HEAD):
+            return "unchanged", None, ""
+        return "remove", None, "the repository has no dual-licensed part (`dual` is empty)"
     want = render(cfg, repo_dir, item)
     if kind == "targets":
         if cur is None:
@@ -2704,6 +2738,9 @@ def apply_once(cfg, repo_dir, force):
             status = "adopt"
         if status in ("create", "update", "adopt") and new is not None:
             write(repo_dir, item[1], new)
+            changed.append(f"{status:9} {name}")
+        elif status == "remove":
+            os.remove(os.path.join(repo_dir, item[1]))
             changed.append(f"{status:9} {name}")
         elif status == "conflict":
             conflicts.append(f"conflict  {name}: {detail}")

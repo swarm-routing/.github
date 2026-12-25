@@ -308,6 +308,19 @@ check(
     and run("check", dc)[0] == 0,
     "a C++ repository not on ns-3 (the OMNeT++ adapter, the daemon) gets no ns-3 register",
 )
+# the ns3-dev badge says what the workflows do (#902): the daemon has none
+check("ns3-dev" not in read(os.path.join(dc, "README.md")), "no ns3-dev image, no badge (#902)")
+for line, what in (
+    ("    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@main\n", "ns-3 CI"),
+    ("    container: ghcr.io/swarm-routing/ns3-dev:latest-debug\n", "the image"),
+):
+    write(os.path.join(dc, ".github/workflows/x.yml"), "jobs:\n  a:\n" + line)
+    run("apply", dc)
+    check("[![Built on: ns3-dev]" in read(os.path.join(dc, "README.md")), f"badge: {what} (#902)")
+write(os.path.join(dc, ".github/workflows/x.yml"), "# not reusable-ns3-ci.yml\njobs: {}\n")
+run("apply", dc)
+check("ns3-dev" not in read(os.path.join(dc, "README.md")), "a comment earns no badge (#902)")
+os.remove(os.path.join(dc, ".github/workflows/x.yml"))
 edit(dc, ".github/org-sync.toml", 'kind = "c-cpp"\n', 'kind = "c-cpp"\nns3 = true\n')
 check(run("check", dc)[0] != 0, "ns3 = true on a C++ repository: the register is drift until apply")
 run("apply", dc)
@@ -2874,6 +2887,51 @@ check(
     "<!-- org-sync:begin licence-texts -->\nTexts: [`LICENSE`]" in lic and run("check", d)[0] == 0,
     "a seeded LICENSING.md has the licence-texts block, and check is clean",
 )
+# no dual-licensed part: no MIT text, and the org's own seed of it goes (#740)
+check(
+    "LICENSE-MIT" in lic and os.path.exists(os.path.join(d, "LICENSE-MIT")),
+    "a dual root: LICENSING.md links LICENSE-MIT, which is seeded",
+)
+dg = fresh()
+run("init", dg, "--kind", "c-cpp", "--title", "gpl")
+check(
+    "MIT"
+    not in read(os.path.join(dg, "LICENSING.md")).split("licence-texts -->")[1].split("no MIT")[0]
+    and not os.path.exists(os.path.join(dg, "LICENSE-MIT"))
+    and run("check", dg)[0] == 0,
+    "no dual root: no LICENSE-MIT and no link to it (#740)",
+)
+write(os.path.join(dg, "LICENSE-MIT"), org_sync.MIT_SEED_HEAD + "o/gpl\n\nA note.\n")
+rc_mit = run("check", dg)[0]
+out_mit = run("apply", dg)[1]
+check(
+    rc_mit == 1
+    and "remove    LICENSE-MIT" in out_mit
+    and not os.path.exists(os.path.join(dg, "LICENSE-MIT"))
+    and run("check", dg)[0] == 0,
+    "no dual root: apply removes the org's LICENSE-MIT seed",
+)
+write(os.path.join(dg, "LICENSE-MIT"), "MIT License\n")
+run("apply", dg)
+check(os.path.exists(os.path.join(dg, "LICENSE-MIT")), "a LICENSE-MIT of its own stays")
+
+# a root vcpkg consumer (no core/) gets its own dependencies text (#894)
+write(os.path.join(dg, "swarm-core.lock"), "SWARM_CORE_TAG=v2.0.0\n")
+write(os.path.join(dg, "vcpkg.json"), '{"dependencies": ["swarm-core"]}')
+write(os.path.join(dg, "CMakeLists.txt"), "find_package(swarm-core CONFIG REQUIRED)\n")
+run("apply", dg)
+agents = read(os.path.join(dg, "AGENTS.md"))
+check(
+    org_sync.swarm_core_mode(dg) == "vcpkg-root"
+    and "manifest mode at the repository" in agents
+    and "SWARM_CORE_DIR" not in agents
+    and run("check", dg)[0] == 0,
+    "a root vcpkg consumer gets the root dependencies section (#894)",
+)
+os.makedirs(os.path.join(dg, "core"))
+write(os.path.join(dg, "core/CMakeLists.txt"), "find_package(swarm-core CONFIG REQUIRED)\n")
+check(org_sync.swarm_core_mode(dg) == "vcpkg", "with a core/ it is the protocol's vcpkg mode")
+
 # a template change to a shared target reaches the repository through apply (the
 # refresh), and the repository's own recipes stay as they are
 edit(d, "Makefile", "python3 -m pytest -q", "python3 -m unittest")
