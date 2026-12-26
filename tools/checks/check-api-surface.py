@@ -369,7 +369,7 @@ def literal_end(text: str, i: int) -> int:
         k = i
         while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "'_."):
             k -= 1
-        if text[k].isdigit():
+        if re.match(r"\.?\d", text[k:i]):  # the token is a number
             return i + 1
     j = i + 1
     while j < len(text) and text[j] != text[i]:
@@ -1498,7 +1498,10 @@ def self_test() -> int:
             "2'000'000",
         ]
         assert strip_comments("1'000 /* x */ 2'000") == "1'000   2'000"
-        assert split_args("DoubleValue(0x1.a'bp0), F()") == ["DoubleValue(0x1.a'bp0)", "F()"]
+        for number in ("1'000", "0x1.a'bp0", "0x.a'bp0", ".1'25", "1.5'0", "1e+1'0", "0b1'0"):
+            assert split_args(f"V({number}), F()") == [f"V({number})", "F()"], number
+        for char in ("')'", "u8')'", "L','", "'\\''"):
+            assert split_args(f"V({char}), F()") == [f"V({char})", "F()"], char
         # a comment makes no module
         plain = Path(tmp) / "plain"
         plain.mkdir()
