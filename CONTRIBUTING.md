@@ -168,7 +168,9 @@ is the long form.
    a manual `workflow_dispatch` that passes `ns3-versions` (a JSON list such as
    `["3.48"]`), on images
    `sim-containers` publishes once (history) or builds on request. A
-   published number pins a versioned `-<sha7>` image instead, never `latest`.
+   published number pins a versioned, immutable image tag instead, never
+   `latest`: `-<sha7>`, or `-<sha7>-r<run id>-<attempt>` for a rebuild of the
+   same commit (swarm-routing/sim-containers#364).
    **C++ follows the same release**: every org `core/` and module targets the
    C++ standard of the ns-3 release we support, ns-3's own
    `CMAKE_CXX_STANDARD_MINIMUM` (C++23 from ns-3.46, so C++23 today), and
@@ -997,6 +999,11 @@ from the registry and the harness's release, never typed:
 - `IMAGE_<PROFILE>_DIGEST` and `IMAGE_<PROFILE>_REVISION`: for `OPTIMIZED`
   (campaigns), `DEBUG` and `SANITIZED` (CI), the digest of the index the
   `<ns3>-<profile>` tag names and the sim-containers commit that built it;
+- `IMAGE_<PROFILE>_TAG`: the immutable tag that names that digest,
+  `<ns3>-<profile>-<sha7>` or a rebuild's `...-<sha7>-r<run id>-<attempt>`,
+  found in the registry by the digest. Read the tag here, never rebuild it from
+  the revision; `bump` refuses an image that has none. A lock written before
+  the key has none of the three (swarm-routing/sim-containers#364);
 - `ROUTING_BENCH_TAG`, `ROUTING_BENCH_COMMIT` and `ROUTING_BENCH_VERSION`: the
   sim-tools release the harness is (v1.1.3 or later: the NS3-001 guard) and
   the commit its tag names;
