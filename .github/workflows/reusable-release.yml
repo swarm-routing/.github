@@ -1517,14 +1517,15 @@ jobs:
       # which plans every suite that admits the repository, refuses a plan over
       # the suite's budget and opens the run's PR. Sent only when a suite there
       # admits this repository, so admission is the one switch. Report-only.
-      # Not on a re-run that found the release out: it would record a second run.
+      # A re-run that found the release out sends nothing, as it would record a
+      # second run: it prints the command, in case the first run never got here.
       - name: Tell the benchmarks
         id: benchmarks
-        if: ${{ needs.publish.outputs.published != 'kept' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
+          PUBLISHED: ${{ needs.publish.outputs.published }}
         run: |
           B=repos/swarm-routing/benchmarks
           warn() {
@@ -1561,6 +1562,7 @@ jobs:
             echo "No benchmark suite admits ${GITHUB_REPOSITORY}: no run started" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          [ "$PUBLISHED" != kept ] || warn "${TAG} was out before this re-run, so protocol-release was not sent again" "not started by this re-run"
           if timeout 45 gh api -X POST "$B/dispatches" \
                -f event_type=protocol-release \
                -f "client_payload[repository]=${GITHUB_REPOSITORY}" \

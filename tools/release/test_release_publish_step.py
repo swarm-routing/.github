@@ -238,7 +238,7 @@ def main():
     check(
         "a kept release tells neither the site nor the benchmarks again",
         "steps.publish.outputs.published != 'kept'" in site["if"]
-        and "needs.publish.outputs.published != 'kept'" in bench["if"]
+        and bench["env"]["PUBLISHED"] == "${{ needs.publish.outputs.published }}"
         and jobs["publish"]["outputs"]["published"] == "${{ steps.publish.outputs.published }}",
     )
     print(f"release publish-step self-test: {f'{len(failures)} failed' if failures else 'ok'}")

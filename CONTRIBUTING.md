@@ -2372,11 +2372,13 @@ differ on every attempt and stay as published, as do the notes, which list the
 published checksums (edit them with mode `release-notes`). The later jobs
 (`zenodo`, `vcpkg`, the caller's own `pypi` and `image`) then run, with the
 published files as the run's artifact; the org site and the benchmarks are not
-told again. When the rebuild cannot match, those jobs are recovered without the
-release run: Zenodo as in "When Zenodo fails a release", and a caller's own
-publish job (PyPI) from the release's files (`gh release download <tag>`,
-checked with `sha256sum -c SHA256SUMS`), never from a new build. "Re-run failed
-jobs" also stops on the build's artifact, kept for one day.
+told again (the summary has the command for the benchmark run, in case the
+first run never started it). When the rebuild cannot match, those jobs are
+recovered without the release run: Zenodo as in "When Zenodo fails a release",
+and a caller's own publish job (PyPI) from the release's files (`gh release
+download <tag>`, checked with `sha256sum -c SHA256SUMS`), never from a new
+build. "Re-run failed jobs" also stops on the build's artifact, kept for one
+day.
 
 **A merged bump that never released** (#943: its push run was skipped, or
 saw only another commit of a batch; no tag, no release). Dispatch the
