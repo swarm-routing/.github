@@ -35,7 +35,8 @@ state="$(cat "$FAKE/state")"
 q=.; for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { j=$((i + 1)); q="${!j}"; }; done
 case "$1 $2" in
   "release view")
-    [ "$state" != none ] || exit 1
+    [ "$state" != none ] || { echo "release not found" >&2; exit 1; }
+    [ "$state" != unreadable ] || { echo "HTTP 403: rate limit exceeded" >&2; exit 1; }
     [ "$state" = draft ] && d=true || d=false
     (cd "$FAKE/assets" && printf '%s\n' *) | jq -R . | jq -s --argjson d "$d" \
       '{isDraft: $d, body: "published notes", assets: map({name: .})}' | jq -r "$q" ;;
@@ -182,12 +183,17 @@ def main():
         check(f"{state}: assets completed", rc == 0 and assets == again, out)
         check(f"{state}: left published", "--draft=false" in log, log)
 
-    rc, out, assets, _, _, log = run(script, "broken", first, again)
-    check(
-        "a failed lookup stops the step with its reason, nothing changed",
-        rc != 0 and "HTTP 502" in out and assets == first and "upload" not in log,
-        out,
-    )
+    for state, why in (("broken", "HTTP 502"), ("unreadable", "rate limit exceeded")):
+        rc, out, assets, _, _, log = run(script, state, first, again)
+        check(
+            f"a failed lookup ({why}) stops the step with its reason, nothing changed",
+            rc != 0
+            and why in out
+            and assets == first
+            and "upload" not in log
+            and "create" not in log,
+            out,
+        )
 
     rc, out, assets, files, output, log = run(script, "immutable", first, again)
     notes = files.pop("notes.md")

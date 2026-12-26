@@ -1258,12 +1258,15 @@ jobs:
         run: |
           R="$RUNNER_TEMP/rel"
           state=none
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          if err="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1)"; then
             # each lookup stops the step when it fails, with gh's own message
             state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "out" end')"
             if [ "$state" = out ]; then
               state="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if .immutable then "immutable" else "out" end')"
             fi
+          elif [[ "$err" != *"release not found"* ]]; then
+            echo "::error::cannot tell whether release ${TAG} exists, so nothing was published: ${err}"
+            exit 1
           fi
           if [ "$state" = none ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
