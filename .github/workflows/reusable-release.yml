@@ -66,8 +66,12 @@ name: Reusable release
 #               while the approval waited, ns3-tools v0.1.0). The release
 #               itself is created with GITHUB_TOKEN (the tag exists by then).
 #    Re-runs resume: a tag already on this commit is kept and the release is
-#    completed; a tag on a different commit fails the run. Nothing in any
-#    mode pushes to the default branch.
+#    completed; a tag on a different commit fails the run. A release that is
+#    out and immutable stays as it is (#1361): the caller's rebuilt assets must
+#    match it (a .tar.gz by its contents, as its headers may carry the build's
+#    time), a missing or different one fails with its name, and the jobs after
+#    it get the published files. Nothing in any mode pushes to the default
+#    branch.
 #      zenodo   (opt-in, `zenodo: true`, #232) archives the published release
 #               on Zenodo with its own assets (every file of the release:
 #               the build's, SHA256SUMS, the SBOM, the provenance) and the
@@ -1246,19 +1250,82 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           R="$RUNNER_TEMP/rel"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # A re-run after a release was created: complete its assets and notes.
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$R"/release/*
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$R/meta/notes.md"
-          else
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
               --notes-file "$R/meta/notes.md" "$R"/release/*
+          # a draft (an upload that was cut off) is no published release: a 404 here
+          elif [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .immutable 2> /dev/null)" != true ]; then
+            # A re-run after a release was created: complete its assets and notes, and publish a draft.
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$R"/release/*
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$R/meta/notes.md" --draft=false
+          else
+            # A re-run after an immutable release went out (#1361): GitHub refuses
+            # any change to its assets, so nothing is uploaded. The rebuild must
+            # match it, and the later jobs get the published files.
+            pub="$RUNNER_TEMP/published"
+            mkdir "$pub"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$pub"
+            (cd "$pub" && sha256sum -c SHA256SUMS)
+            same_contents() {   # a .tar.gz whose headers differ (mtime, owner) but whose files do not
+              case "$1" in *.tar.gz|*.tgz) ;; *) return 1 ;; esac
+              local d
+              d="$(mktemp -d)"
+              mkdir "$d/a" "$d/b"
+              tar -xzf "$pub/$1" -C "$d/a" && tar -xzf "$R/release/$1" -C "$d/b" \
+                && diff -r --no-dereference "$d/a" "$d/b"
+            }
+            bad=0
+            for f in "$R"/release/*; do
+              b="$(basename "$f")"
+              if [ ! -f "$pub/$b" ]; then
+                echo "::error::$b is not in the published release ${TAG}, which is immutable: it cannot be added"
+                bad=1
+                continue
+              fi
+              case "$b" in
+                # what this workflow writes differs on every attempt: a new
+                # signature, the SBOM's serial number and time, and its checksum
+                SHA256SUMS|*.intoto.jsonl|*.sigstore.json|*.cdx.json) continue ;;
+              esac
+              if cmp -s "$f" "$pub/$b"; then
+                echo "$b: identical to the published one"
+              elif same_contents "$b"; then
+                echo "::notice::$b: the same files as the published one, in an archive with other bytes (its build is not reproducible)"
+              else
+                echo "::error::$b differs from the one published in ${TAG}, which is immutable: it cannot be replaced"
+                bad=1
+              fi
+            done
+            for f in "$pub"/*; do
+              b="$(basename "$f")"
+              [ -f "$R/release/$b" ] || { echo "::error::$b is in the published release ${TAG}, but this run did not build it"; bad=1; }
+            done
+            [ "$bad" -eq 0 ] || exit 1
+            rm -r "$R/release"
+            mv "$pub" "$R/release"
+            echo "published=kept" >> "$GITHUB_OUTPUT"
+            echo "::notice::${TAG} is out and immutable: its assets and notes stay as published, and the later jobs use them (to edit the notes: mode release-notes)"
           fi
           echo "Published ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      # so zenodo and a caller's own job (PyPI) ship the published files, not
+      # this attempt's rebuild
+      - name: The published files, for the later jobs
+        if: ${{ steps.publish.outputs.published == 'kept' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: |
+            ${{ runner.temp }}/rel/release
+            ${{ runner.temp }}/rel/meta
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
 
       # The org site follows the release (#388): its release-sync.yml listens
       # for `org-release` (swarm-routing/swarm-routing.github.io#120). The bot

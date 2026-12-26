@@ -2354,12 +2354,29 @@ environment gate (Automation; off for now, #215, review #214), approving the
 publish job is the maintainer's alone: an agent reports the waiting run and
 never approves it. To recover a failed publish of a merged bump, re-run the
 release run with **"Re-run all jobs"** (`gh api -X POST
-repos/<owner>/<repo>/actions/runs/<id>/rerun`), never "Re-run failed jobs":
-a partial re-run reuses the reusable workflow at the commit of the first
-attempt, so a fix merged here since (ns3-tools#105, #209) would not apply.
-The re-run keeps the bump's merge commit, rebuilds, re-attests and resumes;
-a new `bump` dispatch is no substitute, since it would propose the version
-again on another commit.
+repos/<owner>/<repo>/actions/runs/<id>/rerun`), never "Re-run failed jobs": a
+partial re-run keeps the outputs and the one-day artifact of the first attempt.
+The re-run keeps the bump's merge commit, rebuilds, re-attests and resumes; a
+new `bump` dispatch is no substitute, since it would propose the version again
+on another commit. A re-run keeps the caller's workflow file too, and with it
+the commit that file pins this workflow to (ADR-0004): a fix merged here after
+the release commit does not reach it, whichever re-run is chosen.
+
+Once the GitHub release is out it is **immutable** (#1361): a re-run cannot
+add, replace or delete an asset. It compares instead. The caller's rebuilt
+assets must match the published ones (byte for byte, or a `.tar.gz` by the
+files in it, since its headers can carry the build's time, as sim-tools' sdist
+does); one that is missing or different fails `publish` with its name. The
+files the workflow writes itself (`SHA256SUMS`, the SBOM, the provenance)
+differ on every attempt and stay as published, as do the notes, which list the
+published checksums (edit them with mode `release-notes`). The later jobs
+(`zenodo`, `vcpkg`, the caller's own `pypi` and `image`) then run, with the
+published files as the run's artifact. When the rebuild cannot match, those
+jobs are recovered without the release run: Zenodo as in "When Zenodo fails a
+release", and a caller's own publish job (PyPI) from the release's files (`gh
+release download <tag>`, checked with `sha256sum -c SHA256SUMS`), never from a
+new build. "Re-run failed jobs" also stops on the build's artifact, kept for
+one day.
 
 **A merged bump that never released** (#943: its push run was skipped, or
 saw only another commit of a batch; no tag, no release). Dispatch the
