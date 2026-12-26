@@ -1132,6 +1132,8 @@ TypeId Monitor::GetTypeId() {
         // a comment, ignored
         .AddAttribute("Url", "see https://example.org/x // not a comment", BooleanValue(true),
                       MakeBooleanAccessor(&Monitor::m_b), MakeBooleanChecker())
+        .AddAttribute("Shifted", "an operator in the value", DoubleValue(1 << 3),
+                      MakeDoubleAccessor(&Monitor::m_x), MakeDoubleChecker<double>())
         .AddAttribute("Alpha", "help, with a comma (and parens)",
                       DoubleValue(0.5), MakeDoubleAccessor(&Monitor::m_x),
                       MakeDoubleChecker<double>(0, 1))
@@ -1284,6 +1286,7 @@ def self_test() -> int:
             "core struct swarm::core::Derived : public Base",
             "core using swarm::core::Derived::Base::run (public)",
             "attribute ns3::Monitor::Url initial=BooleanValue(true) checker=MakeBooleanChecker()",
+            "attribute ns3::Monitor::Shifted initial=DoubleValue(1 << 3) checker=MakeDoubleChecker<double>()",
             "core deprecated swarm::core::old_fn",
             # whitespace inside a literal is kept: "a  b" and "a b" are two defaults (swarm-routing/swarm-core#35)
             "core function swarm::core::spaced: int (const char *, char) [defaults 0=\"a  b\"; 1=' ']",
