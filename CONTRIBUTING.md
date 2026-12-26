@@ -999,6 +999,11 @@ from the registry and the harness's release, never typed:
 - `IMAGE_<PROFILE>_DIGEST` and `IMAGE_<PROFILE>_REVISION`: for `OPTIMIZED`
   (campaigns), `DEBUG` and `SANITIZED` (CI), the digest of the index the
   `<ns3>-<profile>` tag names and the sim-containers commit that built it;
+- `IMAGE_<PROFILE>_TAG`: the immutable tag that names that digest,
+  `<ns3>-<profile>-<sha7>` or a rebuild's `...-<sha7>-r<run id>-<attempt>`,
+  found in the registry by the digest. Read the tag here, never rebuild it from
+  the revision; `bump` refuses an image that has none. A lock written before
+  the key has none of the three (swarm-routing/sim-containers#364);
 - `ROUTING_BENCH_TAG`, `ROUTING_BENCH_COMMIT` and `ROUTING_BENCH_VERSION`: the
   sim-tools release the harness is (v1.1.3 or later: the NS3-001 guard) and
   the commit its tag names;

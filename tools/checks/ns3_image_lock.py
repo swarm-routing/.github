@@ -18,6 +18,12 @@ Every registered or published campaign of every protocol runs on one
     IMAGE_<PROFILE>_REVISION=<40 hex>      the sim-containers commit that built it
                                            (PROFILE: OPTIMIZED for campaigns, DEBUG
                                            and SANITIZED for CI)
+    IMAGE_<PROFILE>_TAG=<tag>              the immutable tag that names the digest:
+                                           <ns3>-<profile>-<sha7>, or a rebuild's
+                                           ...-<sha7>-r<run id>-<attempt>
+                                           (swarm-routing/sim-containers#364). A lock
+                                           written before the key has none of the three;
+                                           readers take it when present
     ROUTING_BENCH_REPO=swarm-routing/sim-tools
     ROUTING_BENCH_TAG=vX.Y.Z               the sim-tools release the harness is
     ROUTING_BENCH_COMMIT=<40 hex>          (the commit the tag names; the release
@@ -27,9 +33,11 @@ Every registered or published campaign of every protocol runs on one
                                            until a release carries it
 
 `render` writes a lock from the registry (anonymous ghcr.io token) and the
-repository's tags (`git ls-remote`), every value read, never typed. `verify`
+repository's tags (`git ls-remote`), every value read, never typed; an image whose
+digest no immutable tag names is refused, by `bump` too. `verify`
 checks a lock against them: each digest is served by the registry and its image
-labels (profile, ns-3 version, revision, patches) agree with the lock, the tag
+labels (profile, ns-3 version, revision, patches) agree with the lock, its
+immutable tag, when the lock has one, still names it, the harness tag
 names the commit, the release is one with the guard, and the build commit is the
 release's or a descendant of it (the GitHub compare API). A tag that now names
 another digest, or a newer harness release, is reported as `newer:` (`--stale
@@ -105,6 +113,8 @@ KEYS = (
     + [f"IMAGE_{p.upper()}_{f}" for p in PROFILES for f in ("DIGEST", "REVISION")]
     + [f"ROUTING_BENCH_{f}" for f in ("REPO", "TAG", "COMMIT", "VERSION", "BUILD_COMMIT")]
 )
+# optional as a group: a lock written before them has none (sim-containers#364)
+TAG_KEYS = [f"IMAGE_{p.upper()}_TAG" for p in PROFILES]
 HEADER = """\
 # The org's one simulator pin (swarm-routing/.github#1206, epic #1205; maintainer
 # decision 2026-12-08, #1197): every registered or published campaign of every
@@ -115,11 +125,29 @@ HEADER = """\
 # the cells build: the release's, or a later one until a release carries it.
 """
 MAX_TRIES = 3
+MAX_TAG_PAGES = 50  # of 1000 tags each
 MAX_RELEASES = 100  # the harness's releases read for the newest published one (one page)
 
 
 class LockError(Exception):
     pass
+
+
+def lock_keys(values):
+    """The keys a lock with `values` is written with, each image's tag after its revision."""
+    out = []
+    for k in KEYS:
+        out.append(k)
+        tag = k.removesuffix("_REVISION") + "_TAG"
+        if k.endswith("_REVISION") and tag in values:
+            out.append(tag)
+    return out
+
+
+def tag_pattern(ns3, profile, revision):
+    """The immutable tags an image of `revision` can have."""
+    stem = re.escape(f"{ns3}-{profile}-{revision[:7]}")
+    return re.compile(rf"{stem}(?:-r(\d+)-(\d+))?")
 
 
 # --- the lock ----------------------------------------------------------------
@@ -136,12 +164,14 @@ def parse_text(text, name="lock"):
         key, value = key.strip(), value.strip()
         if not sep or not key or not value:
             raise LockError(f"{name}:{n}: not KEY=VALUE: {raw!r}")
-        if key not in KEYS:
+        if key not in KEYS and key not in TAG_KEYS:
             raise LockError(f"{name}:{n}: unknown key {key}")
         if key in values:
             raise LockError(f"{name}:{n}: {key} given twice")
         values[key] = value
     missing = [k for k in KEYS if k not in values]
+    if any(k in values for k in TAG_KEYS):
+        missing += [k for k in TAG_KEYS if k not in values]
     if missing:
         raise LockError(f"{name}: missing {', '.join(missing)}")
     if not NS3_VERSION.match(values["NS3_VERSION"]):
@@ -156,6 +186,12 @@ def parse_text(text, name="lock"):
             raise LockError(f"{name}: IMAGE_{p.upper()}_DIGEST is not sha256:<64 hex>")
         if not HEX40.match(r):
             raise LockError(f"{name}: IMAGE_{p.upper()}_REVISION is not a 40-character commit")
+        t = values.get(f"IMAGE_{p.upper()}_TAG")
+        if t and not tag_pattern(values["NS3_VERSION"], p, r).fullmatch(t):
+            raise LockError(
+                f"{name}: IMAGE_{p.upper()}_TAG {t} is not "
+                f"{values['NS3_VERSION']}-{p}-{r[:7]}[-r<run id>-<attempt>]"
+            )
     if values["ROUTING_BENCH_REPO"] != HARNESS_REPO:
         raise LockError(f"{name}: ROUTING_BENCH_REPO is not {HARNESS_REPO}")
     tag, version = values["ROUTING_BENCH_TAG"], values["ROUTING_BENCH_VERSION"]
@@ -174,7 +210,7 @@ def parse_text(text, name="lock"):
 
 
 def text_of(values, header=HEADER):
-    return header + "\n".join(f"{k}={values[k]}" for k in KEYS) + "\n"
+    return header + "\n".join(f"{k}={values[k]}" for k in lock_keys(values)) + "\n"
 
 
 def lock_path(path):
@@ -303,6 +339,38 @@ class Registry:
             "patches": labels.get(LABEL_PATCHES, ""),
         }
 
+    def digest(self, tag):
+        """The digest `tag` names."""
+        _, body = self.get(f"manifests/{tag}", ACCEPT)
+        return "sha256:" + hashlib.sha256(body).hexdigest()
+
+    def tag_names(self):
+        """Every tag of the repository; the list comes in pages, by the Link header."""
+        out, last = [], ""
+        for _ in range(MAX_TAG_PAGES):
+            after = f"&last={urllib.parse.quote(last)}" if last else ""
+            headers, body = self.get(f"tags/list?n=1000{after}")
+            page = json.loads(body).get("tags") or []
+            out += page
+            link = next((v for k, v in headers.items() if k.lower() == "link"), "")
+            if 'rel="next"' not in link or not page:
+                return out
+            last = page[-1]
+        raise LockError(f"{IMAGE}: more than {MAX_TAG_PAGES} pages of tags")
+
+    def immutable_tag(self, names, ns3, profile, info):
+        """The immutable tag in `names` that names the image `info`: the commit's own, else
+        its earliest rebuild's; LockError when none does."""
+        pattern = tag_pattern(ns3, profile, info["revision"])
+        found = [m for m in map(pattern.fullmatch, names) if m]
+        for m in sorted(found, key=lambda m: (int(m[1] or 0), int(m[2] or 0))):
+            if self.digest(m[0]) == info["digest"]:
+                return m[0]
+        raise LockError(
+            f"{IMAGE}:{ns3}-{profile}: no immutable tag ({ns3}-{profile}-"
+            f"{info['revision'][:7]}[-r<run id>-<attempt>]) names {info['digest']}"
+        )
+
 
 def tags(base, repo):
     """{tag: commit}, annotated tags peeled (git ls-remote)."""
@@ -389,6 +457,7 @@ def ns3_version(reg, want):
 def image_values(reg, ns3):
     """{key: value} of the three profiles at `ns3`, read from the registry."""
     out, patches = {"NS3_VERSION": ns3, "NS3_IMAGE_REPO": IMAGE_REPO}, set()
+    names = reg.tag_names()
     for p in PROFILES:
         info = reg.image(f"{ns3}-{p}")
         for want, got, what in (
@@ -398,7 +467,13 @@ def image_values(reg, ns3):
             if got != want:
                 raise LockError(f"{IMAGE}:{ns3}-{p}: its {what} label is {got!r}, not {want!r}")
         out[f"IMAGE_{p.upper()}_DIGEST"] = info["digest"]
+        if not HEX40.match(info["revision"]):
+            raise LockError(
+                f"{IMAGE}:{ns3}-{p}: IMAGE_{p.upper()}_REVISION, its revision label, "
+                f"is {info['revision']!r}, not a 40-character commit"
+            )
         out[f"IMAGE_{p.upper()}_REVISION"] = info["revision"]
+        out[f"IMAGE_{p.upper()}_TAG"] = reg.immutable_tag(names, ns3, p, info)
         patches.add(info["patches"] or "none")
     if len(patches) != 1:
         raise LockError(f"{IMAGE}:{ns3}-*: the profiles carry different patches: {sorted(patches)}")
@@ -458,6 +533,15 @@ def verify(values, reg, base, api):
                 problems.append(
                     f"IMAGE_{up}_DIGEST: the image's {key} label is {got!r}, the lock says {want!r}"
                 )
+        pin = values.get(f"IMAGE_{up}_TAG")
+        if pin:
+            try:
+                named = reg.digest(pin)
+            except LockError as e:
+                problems.append(f"IMAGE_{up}_TAG: {e}")
+            else:
+                if named != digest:
+                    problems.append(f"IMAGE_{up}_TAG {pin} names {named}, the lock says {digest}")
         try:
             now = reg.image(f"{ns3}-{p}")["digest"]
         except LockError as e:
@@ -511,9 +595,9 @@ def bump(values, reg, base, api, ns3=None, build=None):
             new["ROUTING_BENCH_BUILD_COMMIT"] = build
     elif build != cur_build:
         new["ROUTING_BENCH_BUILD_COMMIT"] = build
-    for k in KEYS:
-        if new[k] != values[k]:
-            notes.append(f"ns3-image: {k} {values[k]} -> {new[k]}")
+    for k in lock_keys(new):
+        if new[k] != values.get(k):
+            notes.append(f"ns3-image: {k} {values.get(k, '(none)')} -> {new[k]}")
     return new, notes
 
 
@@ -590,7 +674,7 @@ def run(argv):
     new, notes = bump(values, reg, base, api, args.ns3, getattr(args, "build_commit", None))
     for line in notes:
         print(line)
-    moved = [k for k in KEYS if new[k] != values[k]]
+    moved = [k for k in lock_keys(new) if new[k] != values.get(k)]
     if not moved:
         print(f"ns3-image: {args.lock} is current")
         return 0
@@ -632,7 +716,7 @@ class FakeRegistry:
             def do_GET(self):
                 fake.hits.append(self.path)
                 path = urllib.parse.urlsplit(self.path).path
-                body = None
+                body = link = None
                 if path == "/token":
                     body = json.dumps({"token": "anon"}).encode()
                 elif path.startswith(f"/v2/{IMAGE}/"):
@@ -645,6 +729,13 @@ class FakeRegistry:
                     if kind == "manifests" and ref in fake.tags:
                         ref = fake.tags[ref]
                     body = fake.objects.get(f"{kind}/{ref}")
+                    if rest == "tags/list":  # two tags a page, whatever `n` asks for
+                        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                        names = list(fake.tags)
+                        at = names.index(query["last"][0]) + 1 if "last" in query else 0
+                        body = json.dumps({"tags": names[at : at + 2]}).encode()
+                        if at + 2 < len(names):
+                            link = f'</v2/{IMAGE}/tags/list?last={names[at + 1]}&n=2>; rel="next"'
                 elif path == f"/repos/{HARNESS_REPO}/releases" and fake.git_dir:
                     # every tag of the fixture repository has a release, but the unpublished
                     listed = subprocess.run(
@@ -685,6 +776,8 @@ class FakeRegistry:
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Content-Length", str(len(body)))
+                if link:
+                    self.send_header("Link", link)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -692,8 +785,9 @@ class FakeRegistry:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def publish(self, ns3, profile, revision, patches="none", tag=True):
-        """A new image for `<ns3>-<profile>`; returns its index digest."""
+    def publish(self, ns3, profile, revision, patches="none", tag=True, pin=True):
+        """A new image for `<ns3>-<profile>`; returns its index digest. With `pin` it gets
+        an immutable tag: `-<sha7>`, or `-<sha7>-r<run id>-1` when another image has that."""
         labels = {
             LABEL_PROFILE: profile,
             LABEL_VERSION: ns3,
@@ -721,6 +815,11 @@ class FakeRegistry:
         self.objects[f"manifests/{idx_d}"] = idx
         if tag:
             self.tags[f"{ns3}-{profile}"] = idx_d
+        if pin:
+            name = f"{ns3}-{profile}-{revision[:7]}"
+            if self.tags.get(name, idx_d) != idx_d:
+                name += f"-r{900 + len(self.tags)}-1"
+            self.tags[name] = idx_d
         return idx_d
 
 
@@ -800,6 +899,58 @@ def self_test():
             render(reg, base, api, "latest")["NS3_VERSION"] == "3.49",
         )
         check("render: the text parses back to the same values", parse_text(text) == values)
+        check(
+            "render: each image's immutable tag, found by its digest past the first page",
+            [values[k] for k in TAG_KEYS] == [f"3.49-{p}-{rev[p][:7]}" for p in PROFILES]
+            and any("last=" in h for h in fake.hits),
+        )
+        # a lock written before the tag keys: read, written back as it was, verified
+        old = {k: v for k, v in values.items() if k not in TAG_KEYS}
+        check(
+            "a lock without the tag keys parses, is written back without them and verifies",
+            parse_text(text_of(old)) == old
+            and "_TAG=3.49" not in text_of(old)
+            and verify(old, reg, base, api) == ([], []),
+        )
+        got, notes = bump(old, reg, base, api)
+        check(
+            "bump: such a lock gets the three tags",
+            all(got[k] == values[k] for k in TAG_KEYS)
+            and sum("(none) ->" in n for n in notes) == 3,
+            notes,
+        )
+        bad, _ = verify(
+            dict(values, IMAGE_DEBUG_DIGEST=values["IMAGE_OPTIMIZED_DIGEST"]), reg, base, api
+        )
+        check(
+            "verify: a tag that names another digest fails",
+            any("IMAGE_DEBUG_TAG" in b and "names" in b for b in bad),
+            bad,
+        )
+        # rebuilds of the same commit: the digest decides, the commit's tag stays the first's
+        rebuilt = FakeRegistry()
+        for p in PROFILES:
+            rebuilt.publish("3.49", p, rev[p])
+            rebuilt.publish("3.49", p, rev[p], patches="NS3-007")
+        again = image_values(Registry(rebuilt.url), "3.49")
+        check(
+            "render: a rebuild's image has its -r<run id>-<attempt> tag",
+            all(
+                re.fullmatch(rf"3\.49-{p}-{rev[p][:7]}-r\d+-1", again[f"IMAGE_{p.upper()}_TAG"])
+                for p in PROFILES
+            ),
+            again,
+        )
+        check(
+            "render: a rebuild's tag parses back",
+            parse_text(text_of({**values, **again})) == {**values, **again},
+        )
+        rebuilt.publish("3.49", "debug", rev["debug"], patches="NS3-009", pin=False)
+        check(
+            "render: an image no immutable tag names is refused",
+            raises(lambda: image_values(Registry(rebuilt.url), "3.49"), "no immutable tag"),
+        )
+        rebuilt.server.shutdown()
         # more unpublished tags above the release than any tag-count bound would look at:
         # the bound is on releases, so v1.2.0 is still found
         hidden = [f"v1.9.{i}" for i in range(1, 12)]
@@ -853,6 +1004,16 @@ def self_test():
                 "predates",
             ),
             (
+                "one image's tag alone missing",
+                text.replace(f"IMAGE_DEBUG_TAG={values['IMAGE_DEBUG_TAG']}\n", ""),
+                "missing IMAGE_DEBUG_TAG",
+            ),
+            (
+                "a rolling tag",
+                text.replace(f"_TAG={values['IMAGE_DEBUG_TAG']}", "_TAG=3.49-debug"),
+                "IMAGE_DEBUG_TAG 3.49-debug is not",
+            ),
+            (
                 "a bad patch list",
                 text.replace("PATCHES=none", "PATCHES=NS3-1"),
                 "NS3_IMAGE_PATCHES",
@@ -893,7 +1054,7 @@ def self_test():
             out,
         )
         # a registry label that disagrees
-        bad = dict(values)
+        bad = dict(old)  # no tag keys: with them it would not parse
         bad["IMAGE_DEBUG_REVISION"] = "f" * 40
         with open("bad.lock", "w") as f:
             f.write(text_of(bad))
