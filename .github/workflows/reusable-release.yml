@@ -66,8 +66,12 @@ name: Reusable release
 #               while the approval waited, ns3-tools v0.1.0). The release
 #               itself is created with GITHUB_TOKEN (the tag exists by then).
 #    Re-runs resume: a tag already on this commit is kept and the release is
-#    completed; a tag on a different commit fails the run. Nothing in any
-#    mode pushes to the default branch.
+#    completed; a tag on a different commit fails the run. A release that is
+#    out and immutable stays as it is (#1361): the caller's rebuilt assets must
+#    match it (a .tar.gz by its contents, as its headers may carry the build's
+#    time), a missing or different one fails with its name, and the jobs after
+#    it get the published files. Nothing in any mode pushes to the default
+#    branch.
 #      zenodo   (opt-in, `zenodo: true`, #232) archives the published release
 #               on Zenodo with its own assets (every file of the release:
 #               the build's, SHA256SUMS, the SBOM, the provenance) and the
@@ -1131,6 +1135,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write   # push the tag, create the release
+    outputs:
+      published: ${{ steps.publish.outputs.published }}   # `kept`: it was out and immutable before this run
     env:
       TAG: ${{ needs.build.outputs.tag }}
       COMMIT: ${{ needs.build.outputs.commit }}
@@ -1246,19 +1252,101 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           R="$RUNNER_TEMP/rel"
+          state=none
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # A re-run after a release was created: complete its assets and notes.
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$R"/release/*
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$R/meta/notes.md"
-          else
+            # each lookup stops the step when it fails, with gh's own message
+            state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "out" end')"
+            if [ "$state" = out ]; then
+              state="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if .immutable then "immutable" else "out" end')"
+            fi
+          fi
+          if [ "$state" = none ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
               --notes-file "$R/meta/notes.md" "$R"/release/*
+          elif [ "$state" != immutable ]; then
+            # A re-run after a release was created: complete its assets and notes.
+            # A draft is what a cut-off upload left: drop what this run did not
+            # build before it is published, since an immutable release keeps it.
+            if [ "$state" = draft ]; then
+              left="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+              while IFS= read -r b; do
+                [ -z "$b" ] || [ -f "$R/release/$b" ] || gh release delete-asset "$TAG" "$b" --repo "$GITHUB_REPOSITORY" --yes
+              done <<< "$left"
+            fi
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$R"/release/*
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$R/meta/notes.md" --draft=false
+          else
+            # A re-run after an immutable release went out (#1361): GitHub refuses
+            # any change to its assets, so nothing is uploaded. The rebuild must
+            # match it, and the later jobs get the published files.
+            pub="$RUNNER_TEMP/published"
+            mkdir "$pub"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$pub"
+            (cd "$pub" && sha256sum -c SHA256SUMS)
+            same_contents() {   # a .tar.gz whose headers differ (mtime, owner) but whose files do not
+              case "$1" in *.tar.gz|*.tgz) ;; *) return 1 ;; esac
+              local d
+              d="$(mktemp -d)"
+              mkdir "$d/a" "$d/b"
+              tar -xpzf "$pub/$1" -C "$d/a" && tar -xpzf "$R/release/$1" -C "$d/b" \
+                && diff -r --no-dereference "$d/a" "$d/b" \
+                && diff <(cd "$d/a" && find . -printf '%M %p\n' | LC_ALL=C sort) \
+                        <(cd "$d/b" && find . -printf '%M %p\n' | LC_ALL=C sort)
+            }
+            bad=0
+            for f in "$R"/release/*; do
+              b="$(basename "$f")"
+              if [ ! -f "$pub/$b" ]; then
+                echo "::error::$b is not in the published release ${TAG}, which is immutable: it cannot be added"
+                bad=1
+                continue
+              fi
+              case "$b" in
+                # what this workflow writes differs on every attempt: a new
+                # signature, the SBOM's serial number and time, and its checksum
+                SHA256SUMS|*.intoto.jsonl|*.sigstore.json|*.cdx.json) continue ;;
+              esac
+              if cmp -s "$f" "$pub/$b"; then
+                echo "$b: identical to the published one"
+              elif same_contents "$b"; then
+                echo "::notice::$b: the same files as the published one, in an archive with other bytes (its build is not reproducible)"
+              else
+                echo "::error::$b differs from the one published in ${TAG}, which is immutable: it cannot be replaced"
+                bad=1
+              fi
+            done
+            for f in "$pub"/*; do
+              b="$(basename "$f")"
+              [ -f "$R/release/$b" ] || { echo "::error::$b is in the published release ${TAG}, but this run did not build it"; bad=1; }
+            done
+            [ "$bad" -eq 0 ] || exit 1
+            rm -r "$R/release"
+            mv "$pub" "$R/release"
+            # the notes list the checksums: the artifact's go with its files
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$R/meta/notes.md"
+            echo "published=kept" >> "$GITHUB_OUTPUT"
+            echo "::notice::${TAG} is out and immutable: its assets and notes stay as published, and the later jobs use them (to edit the notes: mode release-notes). The org site and the benchmarks are not told again"
           fi
           echo "Published ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      # so zenodo and a caller's own job (PyPI) ship the published files, not
+      # this attempt's rebuild
+      - name: The published files, for the later jobs
+        if: ${{ steps.publish.outputs.published == 'kept' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: |
+            ${{ runner.temp }}/rel/release
+            ${{ runner.temp }}/rel/meta
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
 
       # The org site follows the release (#388): its release-sync.yml listens
       # for `org-release` (swarm-routing/swarm-routing.github.io#120). The bot
@@ -1268,7 +1356,9 @@ jobs:
       - name: Tell the org site
         # never from a private repository, whatever notify-site says: the site's
         # Actions logs are public, and the event names the repository
-        if: ${{ inputs.notify-site && !github.event.repository.private }}
+        # nor on a re-run that found the release out: a second sync could displace
+        # another release's pending one, and the site's own runs catch a lost event
+        if: ${{ inputs.notify-site && !github.event.repository.private && steps.publish.outputs.published != 'kept' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -1427,8 +1517,10 @@ jobs:
       # which plans every suite that admits the repository, refuses a plan over
       # the suite's budget and opens the run's PR. Sent only when a suite there
       # admits this repository, so admission is the one switch. Report-only.
+      # Not on a re-run that found the release out: it would record a second run.
       - name: Tell the benchmarks
         id: benchmarks
+        if: ${{ needs.publish.outputs.published != 'kept' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
