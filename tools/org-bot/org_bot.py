@@ -625,18 +625,23 @@ def move_cell_deps(clone, before):
         except release_lock.LockError as e:
             raise Failure(str(e)) from e
         old, new = ((kv[f"{p}_REPO"], kv[f"{p}_COMMIT"]) for p, kv in sides)
-        key = release_lock.canonical(new[0])
-        pins.setdefault(key, set()).add(new)
-        known.setdefault(key, set()).update((old[1], new[1]))
-        if old != new:
-            moved.add(key)
-    path = os.path.join(clone, ".github", "workflows", "benchmark-cell.yml")
+        # the repository it left too: a lock can follow its releases to another (MOVED)
+        for key in {release_lock.canonical(old[0]), release_lock.canonical(new[0])}:
+            pins.setdefault(key, set()).add(new)
+            known.setdefault(key, set()).update((old[1], new[1]))
+            if old != new:
+                moved.add(key)
+    if not moved:
+        return []
+    path = clone
+    for part in (".github", "workflows", "benchmark-cell.yml"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):  # it could lead out of the clone, or nowhere
+            raise Failure(f"{os.path.relpath(path, clone)} is a symbolic link: not followed")
     try:
         with open(path, encoding="utf-8", newline="") as fh:
             lines = fh.read().split("\n")
     except FileNotFoundError:
-        if os.path.islink(path):
-            raise
         return []
     said = []
     for n, m in cell_entries(lines).items():
@@ -3270,14 +3275,36 @@ def self_test():
             f"release-lock: {name} stops, no change",
             str(said).startswith("error: benchmark-cell.yml names") and got == args[0],
         )
-    moved_cell(None, nt)
-    os.symlink("gone.yml", os.path.join(cdir, cell_rel))
-    try:
-        move_cell_deps(cdir, {"l0.lock": text_of(nt_repo, B)})
-        dangling = False
-    except OSError:
-        dangling = True
-    check("release-lock: a dangling workflow link is an error, not an absent file", dangling)
+    core_repo = release_lock.MOVED[("SWARM_CORE", ad_repo)]
+    moved_cell(cell, ad)  # writes the workflow
+    with open(os.path.join(cdir, "l0.lock"), "w") as fh:
+        fh.write(text_of(core_repo, C, "SWARM_CORE"))
+    with open(os.path.join(cdir, cell_rel), "w") as fh:
+        fh.write(cell)
+    move_cell_deps(cdir, {"l0.lock": text_of(ad_repo, A, "SWARM_CORE")})
+    with open(os.path.join(cdir, cell_rel)) as fh:
+        got = fh.read()
+    check(
+        "release-lock: a lock that moves to another repository takes its entry with it",
+        got == cell.replace(f"={ad_repo}@{A}\n", f"={core_repo}@{C}\n", 1),
+    )
+    for link in (cell_rel, os.path.dirname(cell_rel)):
+        moved_cell(cell, nt)
+        where = os.path.join(cdir, link)
+        os.rename(where, where + ".real")
+        os.symlink(os.path.basename(where) + ".real", where)
+        said = move_cell_deps(cdir, {"l0.lock": text_of(nt_repo, D)})
+        try:
+            move_cell_deps(cdir, {"l0.lock": text_of(nt_repo, B)})
+            refused = ""
+        except Failure as e:
+            refused = str(e)
+        os.remove(where)
+        os.rename(where + ".real", where)
+        check(
+            f"release-lock: a linked {link} is refused, and not read when no lock moved",
+            refused == f"{link} is a symbolic link: not followed" and said == [],
+        )
 
     def lock_repo(name, workflow=None):
         src = os.path.join(work, "src", name)
