@@ -88,6 +88,7 @@ import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 SNAPSHOT = "docs/api-surface.txt"
 EXPERIMENTAL_LIST = "docs/api-experimental.txt"
@@ -204,7 +205,7 @@ def swarm_core_from_lock(repo: Path, work: Path) -> Path:
     """swarm-core's core/ at the release the lock names: the tarball, checked by its SHA256."""
     lk = read_lock(repo / LOCK)
     url = RELEASE_URL.format(repo=lk["REPO"], tag=lk["TAG"], asset=lk["ASSET"])
-    arc = work / lk["ASSET"]
+    arc = work / "swarm-core-release.tar.gz"  # not ASSET: a lock may name a path outside WORK
     with urllib.request.urlopen(url, timeout=120) as r, arc.open("wb") as f:  # noqa: S310 (https)
         shutil.copyfileobj(r, f)
     got = hashlib.sha256(arc.read_bytes()).hexdigest()
@@ -690,8 +691,10 @@ def cxx_surface(repo: Path, include: Path, core: Path, work: Path, pinned: bool 
 
 
 def split_args(text: str) -> list[str]:
-    """Top-level comma-separated arguments, respecting (), <>, {}, [] and strings."""
-    args, depth, cur, i = [], 0, [], 0
+    """Top-level comma-separated arguments, respecting (), template <>, {}, [] and
+    strings. A `<` opens a template list right after a name (clang-format puts a
+    space before the operator); a `>` closes one only when it is the innermost."""
+    args, open_, cur, i = [], [], [], 0
     while i < len(text):
         c = text[i]
         if c == '"':
@@ -701,11 +704,16 @@ def split_args(text: str) -> list[str]:
             cur.append(text[i : j + 1])
             i = j + 1
             continue
-        if c in "(<{[":
-            depth += 1
-        elif c in ")>}]":
-            depth -= 1
-        if c == "," and depth == 0:
+        if c in "({[" or (
+            c == "<" and text[i + 1 : i + 2] not in ("<", "=") and WORD.match(text[i - 1 : i])
+        ):
+            open_.append(c)
+        elif c in ")}]":
+            while open_ and open_.pop() == "<":  # an operator taken for a bracket
+                pass
+        elif c == ">" and open_[-1:] == ["<"] and text[i - 1 : i] != "-":
+            open_.pop()
+        if c == "," and not open_:
             args.append("".join(cur))
             cur = []
         else:
@@ -713,7 +721,7 @@ def split_args(text: str) -> list[str]:
         i += 1
     if "".join(cur).strip():
         args.append("".join(cur))
-    return [" ".join(a.split()) for a in args]
+    return [collapse_space(a) for a in args]
 
 
 def strip_comments(text: str) -> str:
@@ -961,8 +969,13 @@ def findings(generated: str, committed: str, base: str | None, title: str, body:
     return found
 
 
-def report(found: list[str], strict: bool) -> int:
+def report(found: list[str], strict: bool, compared: bool = True) -> int:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    ok = (
+        "the record is current; nothing removed or changed against the base"
+        if compared
+        else "the record is current; NOT compared with a base: none was given"
+    )
     for f in found:
         first, _, rest = f.partition("\n")
         if strict:
@@ -977,12 +990,10 @@ def report(found: list[str], strict: bool) -> int:
             fh.write(
                 "\n\n".join(f"```\n{f}\n```" for f in found)
                 if found
-                else "No removed or changed item; the record is current.\n"
+                else f"{ok[0].upper()}{ok[1:]}.\n"
             )
     if not found:
-        print(
-            "check-api-surface: ok (the record is current; nothing removed or changed against the base)"
-        )
+        print(f"check-api-surface: ok ({ok})")
     return 1 if found and strict else 0
 
 
@@ -1045,7 +1056,9 @@ def main(argv: list[str]) -> int:
         else None
     )
     body = args.body_file.read_text() if args.body_file else ""
-    return report(findings(text, committed, base, args.title, body), args.strict)
+    return report(
+        findings(text, committed, base, args.title, body), args.strict, compared=base is not None
+    )
 
 
 # --- self-test ------------------------------------------------------------------
@@ -1384,6 +1397,43 @@ def self_test() -> int:
             assert report(["x"], strict=False) == 0 and report(["x"], strict=True) == 1
         clang_choice(Path(tmp) / "bin")
         assert split_args('"a, b", F(1, 2), G<int, 3>()') == ['"a, b"', "F(1, 2)", "G<int, 3>()"]
+        # operators are not template brackets; `>>` closes two of those
+        for one in (
+            "UintegerValue(1 << 3)",
+            "UintegerValue(16 >> 2)",
+            "BooleanValue(a < b)",
+            "BooleanValue(a > b)",
+            "BooleanValue(a <= b)",
+            "BooleanValue(a >= b)",
+            "UintegerValue(p->n)",
+            "MakeX<std::vector<int>>(1, 2)",
+            "MakeX<(8 >> 1), int>()",
+            "1 << 3",
+            "a < b",
+            "p->n",
+        ):
+            assert split_args(f"{one}, MakeY<int, 2>(), 3") == [one, "MakeY<int, 2>()", "3"], one
+        # whitespace inside a literal is part of the value, elsewhere it is not
+        assert split_args('StringValue("a  b"),\n    F(1,\n      2)') == [
+            'StringValue("a  b")',
+            "F(1, 2)",
+        ]
+        # the asset name of a lock never chooses where the download is written
+        victim = Path(tmp) / "victim"
+        victim.write_text("kept")
+        evil = Path(tmp) / "evil"
+        evil.mkdir()
+        (evil / LOCK).write_text(
+            "SWARM_CORE_REPO=x/y\nSWARM_CORE_TAG=v1\nSWARM_CORE_SHA256=0\n"
+            f"SWARM_CORE_ASSET={victim}\n"
+        )
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"x")):
+            try:
+                swarm_core_from_lock(evil, work)
+                raise AssertionError("a wrong SHA256 accepted")
+            except SurfaceError:
+                pass
+        assert victim.read_text() == "kept"
     print("check-api-surface: self-test ok")
     return 0
 

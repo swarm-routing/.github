@@ -62,6 +62,13 @@ runs:
           timeout 300 docker pull --quiet "$NS3_IMAGE"
           args+=(--ns3-image "$NS3_IMAGE")
         fi
+        # No base commit is an error, not a pass: the removal check needs it. An
+        # event without a pull request (merge_group, push) has none to compare
+        # with, and the check's verdict says so.
+        if [ -n "$BASE" ] && ! git -C "$REPO" cat-file -e "$BASE^{commit}" 2> /dev/null; then
+          timeout 120 git -C "$REPO" fetch --quiet --no-tags --depth=1 origin "$BASE" \
+            || { echo "::error::the base commit $BASE is not in the checkout and cannot be fetched: check out with fetch-depth: 0"; exit 1; }
+        fi
         if [ -n "$BASE" ] && git -C "$REPO" cat-file -e "$BASE:./docs/api-surface.txt" 2> /dev/null; then
           git -C "$REPO" show "$BASE:./docs/api-surface.txt" > "$RUNNER_TEMP/base-api-surface.txt"
           args+=(--base-snapshot "$RUNNER_TEMP/base-api-surface.txt")

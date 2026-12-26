@@ -33,16 +33,22 @@ MINIMUM = re.compile(r"^\s*set\(CMAKE_CXX_STANDARD_MINIMUM\s+(\d+)\s*\)", re.M)
 STANDARD = re.compile(r"^\s*set\(CMAKE_CXX_STANDARD\s+(\d+)\s*\)", re.M)
 FEATURES = re.compile(r"\btarget_compile_features\(([^)]*)\)")
 FEATURE = re.compile(r"cxx_std_(\d+)")
+COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]|#[^\n]*", re.S)
 
 
 def uncommented(text: str) -> str:
-    """CMake text without its line comments, so a commented-out line counts for nothing."""
-    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    """CMake text without its line and bracket comments: what they hold counts for nothing."""
+    return COMMENT.sub("", text)
+
+
+def year(standard: int) -> int:
+    """The year of C++N, to order standards by: C++98 is older than C++11."""
+    return standard + (1900 if standard >= 90 else 2000)
 
 
 def ns3_minimum(ns3: Path) -> int:
     macros = ns3 / "build-support" / "macros-and-definitions.cmake"
-    found = MINIMUM.findall(macros.read_text())
+    found = MINIMUM.findall(uncommented(macros.read_text()))
     if not found:
         raise ValueError(f"{macros}: no set(CMAKE_CXX_STANDARD_MINIMUM N)")
     return int(found[0])
@@ -77,7 +83,7 @@ def inherited_features(text: str) -> list[int]:
 
 def problems(minimum: int, standard: int, features: list[int]) -> list[str]:
     out = []
-    if standard < minimum:
+    if year(standard) < year(minimum):
         out.append(f"CMAKE_CXX_STANDARD {standard} is below ns-3's minimum C++{minimum}")
     if not features:
         out.append(
@@ -182,6 +188,39 @@ def self_test() -> int:
             core("23", None) + "# target_compile_features(x PUBLIC cxx_std_23)\n",
             1,
         ),
+        (
+            "a feature in a bracket comment is missing",
+            "23",
+            core("23", None) + "#[[\ntarget_compile_features(swarm_core PUBLIC cxx_std_23)\n]]\n",
+            1,
+        ),
+        (
+            "a bracket comment with = ends at its own bracket",
+            "23",
+            core("23", None)
+            + "#[=[ ]]\ntarget_compile_features(swarm_core PUBLIC cxx_std_23)\n]=]\n",
+            1,
+        ),
+        (
+            "a bracket opened inside a line comment is not one",
+            "23",
+            "# see #[[ below\n" + core("23", "23") + "# ]]\n",
+            0,
+        ),
+        (
+            "ns-3's minimum in a bracket comment is not one",
+            "20)\n#[[\nset(CMAKE_CXX_STANDARD_MINIMUM 26)\n]]\nset(X 1",
+            core("20", "20"),
+            0,
+        ),
+        (
+            "ns-3's minimum only in a bracket comment",
+            "[[x]])\n#[[\nset(CMAKE_CXX_STANDARD_MINIMUM 23)\n]]\nset(X 1",
+            core("23", "23"),
+            2,
+        ),
+        ("C++98 is older than C++23", "23", core("98", "98"), 1),
+        ("C++23 is newer than C++98", "98", core("23", "23"), 0),
         (
             "a standard in a comment is not one",
             "23",
