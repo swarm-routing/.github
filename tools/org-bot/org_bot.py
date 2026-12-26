@@ -72,10 +72,10 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             commit, each asset's sha256 from its SHA256SUMS, the asset found
             by its hash in the locked release and named the same with the
             version moved); an asset the new release renamed or dropped fails
-            that repository, for a person. `<repo>@<old commit>` moves
-            with it in the `dependencies: |` block of benchmark-cell.yml
-            (#1379); a block that names the repository at another commit
-            fails that repository, one that does not name it is left alone. Its PR lives on
+            that repository, for a person. An entry of a job's
+            `dependencies: |` in benchmark-cell.yml that names a moved
+            lock's repository moves to its commit (#1379); one at a commit
+            the lock did not have fails that repository. Its PR lives on
             org-bot/release-lock, updated in place, and runs the consumer's
             CI like any PR: the merge queue lands it only when that CI is
             green, so a release that changes the consumer's outputs waits for
@@ -205,6 +205,7 @@ summary line per repository and task (AntHocNet ADR-0014). Stdlib only.
 """
 
 import argparse
+import builtins
 import base64
 import hashlib
 import json
@@ -334,9 +335,9 @@ TASKS = {
         "`tools/checks/release_lock.py bump --write`: the tag, the commit it names, the "
         "version and each asset's sha256 are read from the new release (an asset is found by "
         "its hash in the locked release's `SHA256SUMS` and named the same in the new one, the "
-        "version moved), never typed; every other line of the lock stays. The "
-        "`dependencies: |` block of `benchmark-cell.yml`, where there is one, moves to "
-        "the commit of each moved lock whose repository it names. This repository's "
+        "version moved), never typed; every other line of the lock stays. Each entry of "
+        "`benchmark-cell.yml`'s `dependencies: |` that names a moved lock's repository moves "
+        "to its commit. This repository's "
         "CI judges the new release on this PR: where it changes an output a gate compares, "
         "the PR stays red and waits for a person (never merged around the gate). When the "
         "dependency releases again before this merges, the bot updates this PR in place.",
@@ -583,53 +584,82 @@ def lock_files(clone):
     return found
 
 
-def move_cell_dep(clone, lock, before):
-    """`lock` moved from the text `before`: `<repo>@<old commit>` becomes the new one in
-    each `dependencies: |` block of benchmark-cell.yml (#1379), nothing else in the file.
-    The change said, or None: the commit stayed, or no such file, no block, or no block
-    that names the lock's repository. A block that names it at another commit is a
-    Failure (its lock and its cell disagreed before this bump, for a person), as is
-    anything unreadable: one repository never stops the others."""
+def cell_entries(lines):
+    """The lines of a workflow that are an entry of a job's `with: dependencies: |`,
+    as {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}."""
+    keys, entries, inside = [], {}, None
+    for n, line in enumerate(lines):
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if inside is not None and indent > inside:
+            if m := re.match(r"(\s*[^\s=]+=)([\w.-]+/[\w.-]+)@([^\s:]+)(.*)", line, re.S):
+                entries[n] = m
+            continue
+        inside = None
+        m = re.match(r"""\s*(["']?)([\w-]+)\1\s*:(.*)""", line)
+        if not m:
+            continue
+        keys = [k for k in keys if k[0] < indent] + [(indent, m[2])]
+        path = [k for _, k in keys]
+        if len(path) == 4 and path[0] == "jobs" and path[2:] == ["with", "dependencies"]:
+            inside = indent if m[3].lstrip().startswith("|") else None
+    return entries
+
+
+def move_cell_deps(clone, before):
+    """After every lock of `before` ({lock: its text before the bumps}) is bumped or left:
+    the entries of benchmark-cell.yml's `dependencies: |` that name a moved lock's
+    repository, set to its commit (#1379); nothing else in the file changes. The changes
+    said. An entry at a commit that no lock had or has, or two locks of one repository
+    at different commits, is a Failure, for a person: the block was wrong before."""
     sys.path.insert(0, os.path.dirname(LOCK_TOOL))
     import release_lock
 
-    path = os.path.join(clone, ".github", "workflows", "benchmark-cell.yml")
-    if not os.path.exists(path):
-        return None
-    try:
+    pins, known, moved = {}, {}, set()  # by repository: its pins now; commits; has a moved lock
+    for lock, text in before.items():
         with open(os.path.join(clone, lock), encoding="utf-8") as fh:
-            locks = [release_lock.parse_text(t, lock) for t in (before, fh.read())]
+            now = fh.read()
+        try:
+            sides = [release_lock.parse_text(t, lock) for t in (text, now)]
+        except release_lock.LockError as e:
+            raise Failure(str(e)) from e
+        old, new = ((kv[f"{p}_REPO"], kv[f"{p}_COMMIT"]) for p, kv in sides)
+        key = release_lock.canonical(new[0])
+        pins.setdefault(key, set()).add(new)
+        known.setdefault(key, set()).update((old[1], new[1]))
+        if old != new:
+            moved.add(key)
+    path = os.path.join(clone, ".github", "workflows", "benchmark-cell.yml")
+    try:
         with open(path, encoding="utf-8", newline="") as fh:
-            text = fh.read()
-    except (release_lock.LockError, OSError, UnicodeDecodeError) as e:
-        raise Failure(f"{lock} and benchmark-cell.yml: {e}") from e
-    repos = [kv[f"{prefix}_REPO"] for prefix, kv in locks]
-    old, new = (f"{kv[f'{prefix}_REPO']}@{kv[f'{prefix}_COMMIT']}" for prefix, kv in locks)
-    # the repository under any name it had
-    now = {release_lock.canonical(n) for n in repos}
-    names = now | set(repos) | {a for a, b in release_lock.RENAMED.items() if b in now}
-    named = rf"(?<=[=\s])(?:{'|'.join(map(re.escape, sorted(names)))})@"
-    # the key's line, quoted or not, then every blank or deeper-indented line
-    block = (
-        r"^([ ]*)([\"']?)dependencies\2[ ]*:[ ]*[|>][^\n]*\n"
-        r"(?:\1[ ]+[^\n]*(?:\n|\Z)|[ \t\r]*\n)*"
-    )
-
-    def move(m):
-        out, n = re.subn(rf"(?<=[=\s]){re.escape(old)}(?=[:\s]|\Z)", lambda _: new, m[0])
-        if not n and re.search(named, m[0]):
+            lines = fh.read().split("\n")
+    except FileNotFoundError:
+        if os.path.islink(path):
+            raise
+        return []
+    said = []
+    for n, m in cell_entries(lines).items():
+        key = release_lock.canonical(m[2])
+        if key not in moved:
+            continue
+        if len({commit for _, commit in pins[key]}) > 1:
             raise Failure(
-                f"{lock} moves {old} to {new}, but benchmark-cell.yml's `dependencies: |` "
-                "block names that repository at another commit: bring the two together by hand"
+                f"benchmark-cell.yml names {key}, which two locks pin at different commits"
             )
-        return out
-
-    moved = text if old == new else re.sub(block, move, text, flags=re.M)
-    if moved == text:
-        return None
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(moved)
-    return f"{lock}: benchmark-cell.yml's {old} -> {new}"
+        if m[3] not in known[key]:
+            raise Failure(
+                f"benchmark-cell.yml names {m[2]}@{m[3]}, a commit its lock did not have: "
+                "bring the two together by hand"
+            )
+        repo, commit = min(pins[key])
+        if (m[2], m[3]) != (repo, commit):
+            lines[n] = f"{m[1]}{repo}@{commit}{m[4]}"
+            said.append(f"benchmark-cell.yml: {m[2]}@{m[3]} -> {repo}@{commit}")
+    if said:
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(lines))
+    return said
 
 
 def may_lock(gh, full):
@@ -787,13 +817,14 @@ def generate(task, repo, clone, data, out, skip=None):
         locks = lock_files(clone)
         if not locks:
             return None
+        before = {}
         for lock in locks:
+            with open(os.path.join(clone, lock), encoding="utf-8") as fh:
+                before[lock] = fh.read()
             if lock in (skip or {}):
                 out.append(f"{lock}: left alone, {skip[lock]}")
                 print(f"{repo} release-lock: {lock} left alone, {skip[lock]}")
                 continue
-            with open(os.path.join(clone, lock), encoding="utf-8") as fh:
-                before = fh.read()
             r = sh(
                 [sys.executable, "-I", LOCK_TOOL, "bump", lock, "--write", "--base", RELEASES],
                 cwd=clone,
@@ -804,9 +835,7 @@ def generate(task, repo, clone, data, out, skip=None):
                     f"release_lock.py bump {lock}: {r.stdout.strip() or r.stderr.strip()}"
                 )
             out.append(r.stdout.strip())
-            if note := move_cell_dep(clone, lock, before):
-                out.append(note)
-        return out
+        return out + move_cell_deps(clone, before)
     elif task == "release-aftercare":
         if repo == ".github":
             cmd = [sys.executable, "-I", ZENODO, "table", os.path.join(clone, "CONTRIBUTING.md")]
@@ -1541,7 +1570,7 @@ def run(args, gh=None, clone_url=None):
                             leftovers(gh, repo, released[repo], pr, dry_run, run_url),
                         )
                     )
-        except Failure as e:
+        except (Failure, OSError, UnicodeError) as e:  # one repository never stops the others
             failed.append(repo)
             print(f"{repo}: FAILED: {e}")
     shutil.rmtree(work, ignore_errors=True)
@@ -3143,89 +3172,112 @@ def self_test():
 
     cell_rel = ".github/workflows/benchmark-cell.yml"
     cell = (
-        "      dependencies: |\n"
+        "jobs:\n"
+        "  cell:\n"
+        "    with:\n"
+        f"      dependencies: | # was {nt_repo}@{'b' * 40}\n"
         f"        swarm-core=swarm-routing/swarm-adapter-ns3@{'a' * 40}\n"
         f"        routing-bench={nt_repo}@{'b' * 40}:ns3/routing-bench\n"
         "\n"
         "        other=o/r@" + "a" * 40 + "\n"
         "      # after\n"
-        f"      note: swarm-routing/swarm-adapter-ns3@{'a' * 40} {nt_repo}@{'b' * 40}\n"
+        f"      note: x=swarm-routing/swarm-adapter-ns3@{'a' * 40} x={nt_repo}@{'b' * 40}\n"
     )
-    # move_cell_dep (#1379): each lock moves its own entry, in the block only
+    # move_cell_deps (#1379): a moved lock's entries, in a job's `with: dependencies: |` only
     cdir = os.path.join(work, "celldep")
     os.makedirs(os.path.join(cdir, os.path.dirname(cell_rel)))
+    ad_repo = "swarm-routing/swarm-adapter-ns3"
+    A, B, C, D, E = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
 
-    def text_of(prefix, repo, commit, eq="="):
+    def text_of(repo, commit, prefix="X", eq="="):
         """A lock's text, as release_lock.parse_text takes it."""
         kv = {"REPO": repo, "TAG": "v1.0.0", "COMMIT": commit, "VERSION": "1.0.0"}
         kv["SHA256"] = "0" * 64
         return "# c=d\n" + "".join(f"{prefix}_{k}{eq}{v}\n" for k, v in kv.items())
 
-    ad_repo = "swarm-routing/swarm-adapter-ns3"
-
-    def moved_cell(repo, text, old, new, prefix="X", eq="="):
-        """(the note or the error, the workflow after) of a lock on `repo` going from
-        commit `old` to `new` with the workflow `text` (None: no such file)."""
+    def moved_cell(text, *locks, **form):
+        """(the changes said or the error, the workflow after) of the workflow `text` and
+        one lock per (repository, old commit, new commit)."""
         path = os.path.join(cdir, cell_rel)
-        if os.path.exists(path):
+        if os.path.lexists(path):
             os.remove(path)
         if text is not None:
             with open(path, "w") as fh:
                 fh.write(text)
-        with open(os.path.join(cdir, "x.lock"), "w") as fh:
-            fh.write(text_of(prefix, repo, new, eq) if new else "broken\n")
+        before = {}
+        for n, (repo, old, new) in enumerate(locks):
+            before[f"l{n}.lock"] = text_of(repo, old, **form)
+            with open(os.path.join(cdir, f"l{n}.lock"), "w") as fh:
+                fh.write(text_of(repo, new, **form))
         try:
-            note = move_cell_dep(cdir, "x.lock", text_of(prefix, repo, old, eq))
+            said = move_cell_deps(cdir, before)
         except Failure as e:
-            note = f"error: {e}"
+            said = f"error: {e}"
         if text is None:
-            return note, None
+            return said, None
         with open(path) as fh:
-            return note, fh.read()
+            return said, fh.read()
 
-    A, B, C = "a" * 40, "b" * 40, "c" * 40
-    block, after = cell.split("      # after\n")
-    after = "      # after\n" + after
-    for eq in ("=", " = "):
-        note, got = moved_cell(ad_repo, cell, A, C, "ADAPTER", eq)
+    ad, nt = (ad_repo, A, C), (nt_repo, B, D)
+    for form in ({}, {"eq": " = "}, {"prefix": "FOO"}):
         check(
-            f"release-lock: the adapter's lock ({eq!r}) moves its entry in the cell's block only",
-            got == block.replace(A, C, 1) + after and C in note,
+            f"release-lock: each lock moves its own entry only, its subdir kept ({form})",
+            moved_cell(cell, ad, **form)[1]
+            == cell.replace(f"3@{A}\n        r", f"3@{C}\n        r")
+            and moved_cell(cell, nt, **form)[1] == cell.replace(f"@{B}:", f"@{D}:"),
         )
-        note, got = moved_cell(nt_repo, cell, B, C, "NS3_TOOLS", eq)
-        check(
-            f"release-lock: ns3-tools.lock ({eq!r}) moves its entry only, its subdir kept",
-            got == block.replace(B, C) + after and C in note,
-        )
+    said, got = moved_cell(cell, ad, nt)
     check(
-        "release-lock: another key prefix moves the entry too",
-        moved_cell(nt_repo, cell, B, C, "FOO")[1] == block.replace(B, C) + after,
+        "release-lock: two locks move two entries at once",
+        len(said) == 2 and got.count(C) == 1 and got.count(D) == 1,
     )
-    for key in ('"dependencies"', "'dependencies'"):
-        quoted = cell.replace("dependencies", key)
-        check(
-            f"release-lock: the block of a quoted key ({key}) moves too",
-            moved_cell(nt_repo, quoted, B, C)[1] == quoted.replace(B, C, 1),
-        )
+    quoted = cell.replace("dependencies", '"dependencies"')
     check(
-        "release-lock: no cell file, no block, the same commit, a repository not named: no change",
-        moved_cell(nt_repo, None, B, C) == (None, None)
-        and moved_cell(nt_repo, after, B, C) == (None, after)
-        and moved_cell(nt_repo, cell, B, B) == (None, cell)
-        and moved_cell("o/absent", cell, B, C) == (None, cell),
+        "release-lock: a quoted key's block moves, the header's comment stays",
+        moved_cell(quoted, nt)[1] == quoted.replace(f"@{B}:", f"@{D}:"),
     )
-    old_name = cell.replace(nt_repo, "swarm-routing/ns3-tools")
-    for name, text, was in (("another commit", cell, "e" * 40), ("an old name", old_name, B)):
-        note, got = moved_cell(nt_repo, text, was, C)
-        check(
-            f"release-lock: a block naming the repository at {name} stops, no change",
-            note.startswith("error: x.lock moves") and "by hand" in note and got == text,
-        )
-    note, got = moved_cell(nt_repo, cell, B, None)
     check(
-        "release-lock: an unreadable lock is that repository's failure",
-        note.startswith("error: x.lock") and got == cell,
+        "release-lock: no file, no block, no move or a repository not named: no change",
+        moved_cell(None, nt) == ([], None)
+        and moved_cell("on: push\n", nt) == ([], "on: push\n")
+        and moved_cell(cell, (nt_repo, E, E)) == ([], cell)
+        and moved_cell(cell, ("o/absent", B, D)) == ([], cell),
     )
+    env_text = cell.replace("    with:", "    env:")
+    check(
+        "release-lock: a `dependencies` literal under env is not the cell's",
+        moved_cell(env_text, nt) == ([], env_text),
+    )
+    twice = cell.replace("        other=", f"        more={nt_repo}@{B}\n        other=")
+    check(
+        "release-lock: two locks of one repository move all its entries",
+        moved_cell(twice, nt, nt)[1]
+        == twice.replace(f"@{B}:", f"@{D}:").replace(f"more={nt_repo}@{B}", f"more={nt_repo}@{D}"),
+    )
+    old_name = cell.replace(f"routing-bench={nt_repo}", "routing-bench=swarm-routing/ns3-tools")
+    check(
+        "release-lock: an entry under the repository's old name takes the lock's",
+        moved_cell(old_name, nt)[1] == cell.replace(f"@{B}:", f"@{D}:"),
+    )
+    mixed = twice.replace(f"more={nt_repo}@{B}", f"more={nt_repo}@{E}")
+    for name, args in (
+        ("the only entry at a third commit", (cell, (nt_repo, E, D))),
+        ("one of two entries at a third commit", (mixed, nt)),
+        ("two locks at different commits", (cell, nt, (nt_repo, B, E))),
+    ):
+        said, got = moved_cell(*args)
+        check(
+            f"release-lock: {name} stops, no change",
+            str(said).startswith("error: benchmark-cell.yml names") and got == args[0],
+        )
+    moved_cell(None, nt)
+    os.symlink("gone.yml", os.path.join(cdir, cell_rel))
+    try:
+        move_cell_deps(cdir, {"l0.lock": text_of(nt_repo, B)})
+        dangling = False
+    except OSError:
+        dangling = True
+    check("release-lock: a dangling workflow link is an error, not an absent file", dangling)
 
     def lock_repo(name, workflow=None):
         src = os.path.join(work, "src", name)
@@ -3254,7 +3306,7 @@ def self_test():
             check=False,
         ).stdout
 
-    nu_cell = cell.replace("b" * 40, nt_tags["v0.1.0"], 1)
+    nu_cell = cell.replace(f"@{B}:", f"@{nt_tags['v0.1.0']}:")
     lock_repo("nu", nu_cell)
     ndata = os.path.join(work, "ndata.json")
     with open(ndata, "w") as fh:
@@ -3302,22 +3354,40 @@ def self_test():
     nt_v2 = release_lock.tags(rbase, nt_repo)["v0.2.0"]
     check(
         "release-lock: the same PR moves the cell's routing-bench entry (#1379)",
-        shown("nu", cell_rel) == cell.replace("b" * 40, nt_v2, 1),
+        shown("nu", cell_rel) == cell.replace(f"@{B}:", f"@{nt_v2}:"),
     )
+    lock_repo("cellgone", nu_cell)  # its workflow cannot be written
     lock_repo("cellold", cell)  # its block names another commit than its lock
     xdata = os.path.join(work, "xdata.json")
     with open(xdata, "w") as fh:
-        json.dump({"org": ORG, "repos": [{"name": n, "epics": []} for n in ("cellold", "nu")]}, fh)
+        json.dump(
+            {
+                "org": ORG,
+                "repos": [{"name": n, "epics": []} for n in ("cellgone", "cellold", "nu")],
+            },
+            fh,
+        )
     gh = FakeGitHub()
+
+    def no_write(file, mode="r", *args, **kw):
+        """`open`, but cellgone's workflow cannot be written (root ignores its mode)."""
+        if mode == "w" and str(file).endswith(cell_rel) and "cellgone" in str(file):
+            raise PermissionError(13, "Permission denied", str(file))
+        return builtins.open(file, mode, *args, **kw)
+
     refused = ""
+    globals()["open"] = no_write
     try:
         go(gh, task="release-lock", data=xdata)
     except Failure as e:
         refused = str(e)
+    finally:
+        del globals()["open"]
     heads = [c[1] for c in gh.calls if c[0] == "POST" and c[1].endswith("/pulls")]
     check(
-        "release-lock: a cell block at another commit fails that repository only (#1379)",
-        refused == "org-bot: 1 repositories failed: cellold" and heads == [f"repos/{ORG}/nu/pulls"],
+        "release-lock: a write error or another commit fails that repository only (#1379)",
+        refused == "org-bot: 2 repositories failed: cellgone, cellold"
+        and heads == [f"repos/{ORG}/nu/pulls"],
     )
     bot_pr = {
         "number": 42,
