@@ -33,12 +33,21 @@ MINIMUM = re.compile(r"^\s*set\(CMAKE_CXX_STANDARD_MINIMUM\s+(\d+)\s*\)", re.M)
 STANDARD = re.compile(r"^\s*set\(CMAKE_CXX_STANDARD\s+(\d+)\s*\)", re.M)
 FEATURES = re.compile(r"\btarget_compile_features\(([^)]*)\)")
 FEATURE = re.compile(r"cxx_std_(\d+)")
-COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]|#[^\n]*", re.S)
+TOKEN = re.compile(
+    r"""\\.|"(?P<quoted>(?:\\.|[^"\\])*)"|#\[(=*)\[.*?\]\2\]|#[^\n]*|\[(=*)\[.*?\]\3\]""", re.S
+)
 
 
 def uncommented(text: str) -> str:
-    """CMake text without its line and bracket comments: what they hold counts for nothing."""
-    return COMMENT.sub("", text)
+    """CMake text without its comments and without what a quoted or bracket argument
+    holds, none of which is a command; a quoted number stays, without its quotes."""
+
+    def keep(m: re.Match) -> str:
+        if m["quoted"] is not None:
+            return m["quoted"] if m["quoted"].isdigit() else '""'
+        return m[0] if m[0][0] == "\\" else ""
+
+    return TOKEN.sub(keep, text)
 
 
 def year(standard: int) -> int:
@@ -219,6 +228,25 @@ def self_test() -> int:
             core("23", "23"),
             2,
         ),
+        ("a quoted standard", "23", core('"23"', "23"), 0),
+        ("a quoted standard below", "23", core('"20"', "20"), 1),
+        ("two standards, one quoted", "23", core("23", "23") + 'set(CMAKE_CXX_STANDARD "20")\n', 2),
+        ("ns-3's minimum quoted", '"23"', core("20", "20"), 1),
+        (
+            "a feature in a bracket argument is missing",
+            "23",
+            core("23", None)
+            + "set(x [[\ntarget_compile_features(swarm_core PUBLIC cxx_std_23)\n]])\n",
+            1,
+        ),
+        (
+            "a feature in a quoted argument is missing",
+            "23",
+            core("23", None)
+            + 'set(x "\ntarget_compile_features(swarm_core PUBLIC cxx_std_23)\n")\n',
+            1,
+        ),
+        ("a # in a quoted argument is no comment", "23", 'set(x "#[[")\n' + core("23", "23"), 0),
         ("C++98 is older than C++23", "23", core("98", "98"), 1),
         ("C++23 is newer than C++98", "98", core("23", "23"), 0),
         (

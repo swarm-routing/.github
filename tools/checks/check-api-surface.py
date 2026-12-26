@@ -82,6 +82,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -147,9 +148,17 @@ def load_experimental(path: Path | None) -> None:
 # --- the header lists ----------------------------------------------------------
 
 
+CMAKE_TOKEN = re.compile(r'\\.|"(?:\\.|[^"\\])*"|#\[(=*)\[.*?\]\1\]|#[^\n]*', re.S)
+
+
+def cmake_code(text: str) -> str:
+    """CMake text without its line and bracket comments (a `#` in a string is none)."""
+    return CMAKE_TOKEN.sub(lambda m: "" if m[0][0] == "#" else m[0], text)
+
+
 def cmake_list(text: str, name: str) -> list[str]:
     """The entries of `set(NAME ...)` in a CMake file, comments dropped."""
-    text = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    text = cmake_code(text)
     m = re.search(r"set\(\s*" + re.escape(name) + r"\s+([^)]*)\)", text)
     if not m:
         raise SurfaceError(f"no set({name} ...)")
@@ -158,8 +167,8 @@ def cmake_list(text: str, name: str) -> list[str]:
 
 def module_files(repo: Path, keyword: str, suffix: str) -> list[str]:
     """The model/ and helper/ files of build_lib's KEYWORD section in CMakeLists.txt."""
-    text = (repo / "CMakeLists.txt").read_text()
-    text = text[text.find("build_lib(") :]  # not a keyword named in a comment above it
+    text = cmake_code((repo / "CMakeLists.txt").read_text())
+    text = text[text.find("build_lib(") :]
     m = re.search(keyword + r"\s+(.*?)(?=\n\s*[A-Z_]{4,}\s|\))", text, re.S)
     if not m:
         raise SurfaceError(f"CMakeLists.txt: no {keyword}")
@@ -177,7 +186,7 @@ def own_core(repo: Path) -> Path | None:
 def has_module(repo: Path) -> bool:
     """Is the repository an ns-3 module (a build_lib in its root CMakeLists.txt)?"""
     cml = repo / "CMakeLists.txt"
-    return cml.is_file() and "build_lib(" in cml.read_text()
+    return cml.is_file() and "build_lib(" in cmake_code(cml.read_text())
 
 
 def core_headers(core: Path) -> list[str]:
@@ -287,8 +296,14 @@ def top_level_namespaces(cmd: list[str], cwd: Path, wanted: set[str]):
     names its file only when it differs from the previous one printed, so the
     file of a declaration is the last `"file"` line seen before it (an
     `includedFrom` file does not count). Only the namespaces asked for are
-    parsed."""
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    parsed. The diagnostics go to a file: a pipe nobody reads meanwhile would
+    block clang once full."""
+    with tempfile.TemporaryFile("w+") as err:
+        yield from _namespaces(cmd, cwd, wanted, err)
+
+
+def _namespaces(cmd: list[str], cwd: Path, wanted: set[str], err):
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=err, text=True)
     current = ""
     chunk: list[str] | None = None
     chunk_file = ""
@@ -315,9 +330,9 @@ def top_level_namespaces(cmd: list[str], cwd: Path, wanted: set[str]):
             # The declaration's file is the current one unless its own loc names another.
             chunk, chunk_file, in_loc = [line], current, True
         previous = line
-    err = proc.stderr.read()
     if proc.wait() != 0:
-        raise SurfaceError("clang failed:\n" + err[-4000:])
+        err.seek(0)
+        raise SurfaceError("clang failed:\n" + err.read()[-4000:])
 
 
 # --- rendering ------------------------------------------------------------------
@@ -345,17 +360,29 @@ def collapse_space(text: str) -> str:
     ).strip()
 
 
+def literal_end(text: str, i: int) -> int:
+    """The index after the string or character literal whose quote is at I; I + 1
+    for a digit separator (`1'000`), which opens none."""
+    if text[i] == "'":
+        k = i
+        while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "'_"):
+            k -= 1
+        if text[k].isdigit():
+            return i + 1
+    j = i + 1
+    while j < len(text) and text[j] != text[i]:
+        j += 2 if text[j] == "\\" else 1
+    return j + 1
+
+
 def literal_split(text: str) -> list[str]:
     """TEXT cut into string and character literals and the code between them."""
     parts, i, n, last = [], 0, len(text), 0
     while i < n:
         c = text[i]
-        if c in "\"'":
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if text[j] == "\\" else 1
-            parts += [text[last:i], text[i : j + 1]]
-            i = last = j + 1
+        if c in "\"'" and (j := literal_end(text, i)) > i + 1:
+            parts += [text[last:i], text[i:j]]
+            i = last = j
         else:
             i += 1
     parts.append(text[last:])
@@ -541,7 +568,11 @@ def walk(
             "ClassTemplateSpecializationDecl",
             "ClassTemplatePartialSpecializationDecl",
         ):
-            if not node.get("completeDefinition") or not name:
+            if not name:
+                continue
+            if not node.get("completeDefinition"):
+                if kind == "CXXRecordDecl" and area.endswith("core"):
+                    out.add(f"{here} {tmpl}{node.get('tagUsed', 'class')} {qname}{INCOMPLETE}")
                 continue
             rec_tmpl = tmpl
             if kind != "CXXRecordDecl":
@@ -660,7 +691,25 @@ def core_surface(core: Path, work: Path, pinned: bool = True) -> set[str]:
         clang_base(pinned) + ["-I", str(core), str(tu)], work, {"swarm"}
     ):
         walk("core", "swarm", ns.get("inner", []), "", out, source(work, f))
-    return out
+    return complete_only(out)
+
+
+INCOMPLETE = " (incomplete)"
+
+
+def complete_only(lines: set[str]) -> set[str]:
+    """LINES without the forward declarations of a type that some header completes.
+    Only core/ records the others: in the module's headers a forward declaration
+    in namespace ns3 is as a rule ns-3's own type, not this API."""
+    defined = {m[1] for x in lines if not x.endswith(INCOMPLETE) and (m := RECORD.search(x))}
+    return {
+        x
+        for x in lines
+        if not x.endswith(INCOMPLETE) or RECORD.search(x)[1] not in defined  # type: ignore[index]
+    }
+
+
+RECORD = re.compile(r"\b(?:class|struct|union) (swarm::[\w:]+)(?= |$)")
 
 
 def cxx_surface(repo: Path, include: Path, core: Path, work: Path, pinned: bool = True) -> set[str]:
@@ -697,12 +746,10 @@ def split_args(text: str) -> list[str]:
     args, open_, cur, i = [], [], [], 0
     while i < len(text):
         c = text[i]
-        if c == '"':
-            j = i + 1
-            while j < len(text) and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            cur.append(text[i : j + 1])
-            i = j + 1
+        if c in "\"'":
+            j = literal_end(text, i)
+            cur.append(text[i:j])
+            i = j
             continue
         if c in "({[" or (
             c == "<" and text[i + 1 : i + 2] not in ("<", "=") and WORD.match(text[i - 1 : i])
@@ -731,11 +778,9 @@ def strip_comments(text: str) -> str:
     while i < n:
         c = text[i]
         if c in "\"'":
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
-            i = j + 1
+            j = literal_end(text, i)
+            out.append(text[i:j])
+            i = j
         elif text.startswith("//", i):
             j = text.find("\n", i)
             out.append(" ")
@@ -795,11 +840,10 @@ def chain_calls(text: str, start: int) -> list[tuple[str, str, str]]:
         depth, j = 1, i + 1
         open_at = j
         while depth and j < len(text):
-            if text[j] == '"':
-                j += 1
-                while text[j] != '"':
-                    j += 2 if text[j] == "\\" else 1
-            elif text[j] == "(":
+            if text[j] in "\"'":
+                j = literal_end(text, j)
+                continue
+            if text[j] == "(":
                 depth += 1
             elif text[j] == ")":
                 depth -= 1
@@ -1067,6 +1111,9 @@ FAKE_CORE = """
 #pragma once
 #include <cstdint>
 namespace swarm::core {
+struct Opaque;
+template <typename T> class OpaqueOf;
+class Table;  // completed below
 enum class Kind : std::uint8_t { kA, kB = 5, kC };
 inline constexpr std::uint8_t kWireVersion = 3;
 using NodeAddress = std::uint32_t;
@@ -1132,6 +1179,8 @@ TypeId Monitor::GetTypeId() {
         // a comment, ignored
         .AddAttribute("Url", "see https://example.org/x // not a comment", BooleanValue(true),
                       MakeBooleanAccessor(&Monitor::m_b), MakeBooleanChecker())
+        .AddAttribute("Bracket", "a character literal", StringValue(std::string(1, ')')),
+                      MakeStringAccessor(&Monitor::m_s), MakeStringChecker())
         .AddAttribute("Shifted", "an operator in the value", DoubleValue(1 << 3),
                       MakeDoubleAccessor(&Monitor::m_x), MakeDoubleChecker<double>())
         .AddAttribute("Alpha", "help, with a comma (and parens)",
@@ -1164,8 +1213,9 @@ def make_fake(root: Path) -> None:
     )
     # the module: swarm-core's headers re-exported, by the release's directory
     (root / "CMakeLists.txt").write_text(
+        "# build_lib(HEADER_FILES model/commented.h)\n#[[\nbuild_lib(HEADER_FILES model/gone.h)\n]]\n"
         "build_lib(\n  LIBNAME swarm-core\n  SOURCE_FILES\n    model/swarm-monitor.cc\n"
-        "  HEADER_FILES\n    ${SWARM_CORE_HEADERS}\n    model/swarm-monitor.h\n  LIBRARIES_TO_LINK ${libcore}\n)\n"
+        "  HEADER_FILES\n    ${SWARM_CORE_HEADERS}\n    # model/swarm-old.h\n    model/swarm-monitor.h\n  LIBRARIES_TO_LINK ${libcore}\n)\n"
     )
     (root / "model" / "swarm-monitor.h").write_text(FAKE_MODEL_H)
     (root / "model" / "swarm-monitor.cc").write_text(FAKE_MODEL_CC)
@@ -1286,6 +1336,9 @@ def self_test() -> int:
             "core struct swarm::core::Derived : public Base",
             "core using swarm::core::Derived::Base::run (public)",
             "attribute ns3::Monitor::Url initial=BooleanValue(true) checker=MakeBooleanChecker()",
+            "attribute ns3::Monitor::Bracket initial=StringValue(std::string(1, ')')) checker=MakeStringChecker()",
+            "core struct swarm::core::Opaque (incomplete)",
+            "core template<typename T> class swarm::core::OpaqueOf (incomplete)",
             "attribute ns3::Monitor::Shifted initial=DoubleValue(1 << 3) checker=MakeDoubleChecker<double>()",
             "core deprecated swarm::core::old_fn",
             # whitespace inside a literal is kept: "a  b" and "a b" are two defaults (swarm-routing/swarm-core#35)
@@ -1416,6 +1469,33 @@ def self_test() -> int:
             "p->n",
         ):
             assert split_args(f"{one}, MakeY<int, 2>(), 3") == [one, "MakeY<int, 2>()", "3"], one
+        # a character literal is one, a digit separator is not
+        assert split_args("F(','), ')', 1'000, 2'000'000") == [
+            "F(',')",
+            "')'",
+            "1'000",
+            "2'000'000",
+        ]
+        assert strip_comments("1'000 /* x */ 2'000") == "1'000   2'000"
+        # a comment makes no module
+        plain = Path(tmp) / "plain"
+        plain.mkdir()
+        (plain / "CMakeLists.txt").write_text("project(x)  # no build_lib( here\n")
+        assert not has_module(plain)
+        # more diagnostics than a pipe holds do not block the reader
+        noisy = [sys.executable, "-c", "import sys; sys.stderr.write('w' * 300000); print('x')"]
+        signal.signal(signal.SIGALRM, signal.default_int_handler)
+        signal.alarm(20)
+        try:
+            assert list(top_level_namespaces(noisy, work, {"x"})) == []
+        finally:
+            signal.alarm(0)
+        failing = [sys.executable, "-c", "import sys; sys.exit('the reason')"]
+        try:
+            list(top_level_namespaces(failing, work, {"x"}))
+            raise AssertionError("a failing clang accepted")
+        except SurfaceError as e:
+            assert "the reason" in str(e), e
         # whitespace inside a literal is part of the value, elsewhere it is not
         assert split_args('StringValue("a  b"),\n    F(1,\n      2)') == [
             'StringValue("a  b")',
