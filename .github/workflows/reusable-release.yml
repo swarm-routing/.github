@@ -1135,6 +1135,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write   # push the tag, create the release
+    outputs:
+      published: ${{ steps.publish.outputs.published }}   # `kept`: it was out and immutable before this run
     env:
       TAG: ${{ needs.build.outputs.tag }}
       COMMIT: ${{ needs.build.outputs.commit }}
@@ -1255,12 +1257,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           R="$RUNNER_TEMP/rel"
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          state=none
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # each lookup stops the step when it fails, with gh's own message
+            state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq 'if .isDraft then "draft" else "out" end')"
+            if [ "$state" = out ]; then
+              state="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if .immutable then "immutable" else "out" end')"
+            fi
+          fi
+          if [ "$state" = none ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
               --notes-file "$R/meta/notes.md" "$R"/release/*
-          # a draft (an upload that was cut off) is no published release: a 404 here
-          elif [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .immutable 2> /dev/null)" != true ]; then
-            # A re-run after a release was created: complete its assets and notes, and publish a draft.
+          elif [ "$state" != immutable ]; then
+            # A re-run after a release was created: complete its assets and notes.
+            # A draft is what a cut-off upload left: drop what this run did not
+            # build before it is published, since an immutable release keeps it.
+            if [ "$state" = draft ]; then
+              left="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+              while IFS= read -r b; do
+                [ -z "$b" ] || [ -f "$R/release/$b" ] || gh release delete-asset "$TAG" "$b" --repo "$GITHUB_REPOSITORY" --yes
+              done <<< "$left"
+            fi
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$R"/release/*
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$R/meta/notes.md" --draft=false
           else
@@ -1276,8 +1293,10 @@ jobs:
               local d
               d="$(mktemp -d)"
               mkdir "$d/a" "$d/b"
-              tar -xzf "$pub/$1" -C "$d/a" && tar -xzf "$R/release/$1" -C "$d/b" \
-                && diff -r --no-dereference "$d/a" "$d/b"
+              tar -xpzf "$pub/$1" -C "$d/a" && tar -xpzf "$R/release/$1" -C "$d/b" \
+                && diff -r --no-dereference "$d/a" "$d/b" \
+                && diff <(cd "$d/a" && find . -printf '%M %p\n' | LC_ALL=C sort) \
+                        <(cd "$d/b" && find . -printf '%M %p\n' | LC_ALL=C sort)
             }
             bad=0
             for f in "$R"/release/*; do
@@ -1308,8 +1327,10 @@ jobs:
             [ "$bad" -eq 0 ] || exit 1
             rm -r "$R/release"
             mv "$pub" "$R/release"
+            # the notes list the checksums: the artifact's go with its files
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$R/meta/notes.md"
             echo "published=kept" >> "$GITHUB_OUTPUT"
-            echo "::notice::${TAG} is out and immutable: its assets and notes stay as published, and the later jobs use them (to edit the notes: mode release-notes)"
+            echo "::notice::${TAG} is out and immutable: its assets and notes stay as published, and the later jobs use them (to edit the notes: mode release-notes). The org site and the benchmarks are not told again"
           fi
           echo "Published ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -1335,7 +1356,9 @@ jobs:
       - name: Tell the org site
         # never from a private repository, whatever notify-site says: the site's
         # Actions logs are public, and the event names the repository
-        if: ${{ inputs.notify-site && !github.event.repository.private }}
+        # nor on a re-run that found the release out: a second sync could displace
+        # another release's pending one, and the site's own runs catch a lost event
+        if: ${{ inputs.notify-site && !github.event.repository.private && steps.publish.outputs.published != 'kept' }}
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -1494,8 +1517,10 @@ jobs:
       # which plans every suite that admits the repository, refuses a plan over
       # the suite's budget and opens the run's PR. Sent only when a suite there
       # admits this repository, so admission is the one switch. Report-only.
+      # Not on a re-run that found the release out: it would record a second run.
       - name: Tell the benchmarks
         id: benchmarks
+        if: ${{ needs.publish.outputs.published != 'kept' }}
         continue-on-error: true
         timeout-minutes: 3
         env:

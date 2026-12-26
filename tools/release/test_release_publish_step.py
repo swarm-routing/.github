@@ -4,13 +4,15 @@
 """Self-test for reusable-release.yml's step "Publish the release" (#1361):
 its `run:` script, read from the workflow, runs under bash with a fake `gh`
 that keeps a release in a directory and, as GitHub does, refuses to change the
-assets of an immutable one. Exits non-zero when a case fails; no pytest.
+assets of an immutable one (jq reads its answers, as `gh --jq` does). Exits
+non-zero when a case fails; no pytest.
 
 Covered: no release (created with every asset); a mutable release and a draft
-left by a cut-off upload (completed, and published); an immutable release: the
+left by a cut-off upload (completed, its leftover assets deleted, and
+published); a failed lookup, which changes nothing; an immutable release: the
 same assets pass with nothing uploaded and the published files handed to the
 later jobs, a .tar.gz with other timestamps passes by its contents, and one
-with another file, a changed asset, a missing asset, an asset this run did not
+with another file or mode, a changed asset, a missing asset, an asset this run did not
 build and a published file that fails SHA256SUMS each fail, named."""
 
 import hashlib
@@ -30,8 +32,14 @@ WORKFLOW = os.path.join(HERE, "..", "..", ".github", "workflows", "reusable-rele
 GH = r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE/log"
 state="$(cat "$FAKE/state")"
+q=.; for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { j=$((i + 1)); q="${!j}"; }; done
 case "$1 $2" in
-  "release view") [ "$state" != none ] ;;
+  "release view")
+    [ "$state" != none ] || exit 1
+    [ "$state" = draft ] && d=true || d=false
+    (cd "$FAKE/assets" && printf '%s\n' *) | jq -R . | jq -s --argjson d "$d" \
+      '{isDraft: $d, body: "published notes", assets: map({name: .})}' | jq -r "$q" ;;
+  "release delete-asset") [ "$state" = draft ] && rm "$FAKE/assets/$4" ;;
   "release create")
     mkdir -p "$FAKE/assets"; echo immutable > "$FAKE/state"
     for a in "$@"; do case "$a" in */release/*) cp "$a" "$FAKE/assets/" ;; esac; done ;;
@@ -47,7 +55,9 @@ case "$1 $2" in
     cp "$FAKE"/assets/* "$2/" ;;
   "api repos/swarm-routing/demo/releases/tags/v1.0.0")
     case "$state" in
-      immutable) echo true ;; mutable) echo false ;;
+      immutable) echo '{"immutable": true}' | jq -r "$q" ;;
+      mutable) echo '{"immutable": false}' | jq -r "$q" ;;
+      broken) echo "HTTP 502" >&2; exit 1 ;;
       *) echo '{"message":"Not Found"}'; echo "HTTP 404" >&2; exit 1 ;;
     esac ;;
   *) echo "fake gh: $*" >&2; exit 9 ;;
@@ -60,12 +70,12 @@ def publish_job():
         return yaml.safe_load(f)["jobs"]["publish"]["steps"]
 
 
-def tgz(files, mtime):
+def tgz(files, mtime, mode=0o644):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as t:
         for name, text in files.items():
             info = tarfile.TarInfo(name)
-            info.size, info.mtime = len(text), mtime
+            info.size, info.mtime, info.mode = len(text), mtime, mode
             t.addfile(info, io.BytesIO(text.encode()))
     return out.getvalue()
 
@@ -139,7 +149,7 @@ def run(script, state, published, rebuilt):
             r.returncode,
             r.stdout + r.stderr,
             read(os.path.join(fake, "assets")),
-            read(os.path.join(tmp, "rel", "release")),
+            {**read(os.path.join(tmp, "rel", "release")), **read(os.path.join(tmp, "rel", "meta"))},
             output,
             log,
         )
@@ -166,11 +176,22 @@ def main():
 
     for state in ("mutable", "draft"):
         part = {k: v for k, v in first.items() if k != "SHA256SUMS"}
+        if state == "draft":
+            part["left-over.zip"] = b"old"
         rc, out, assets, _, _, log = run(script, state, part, again)
         check(f"{state}: assets completed", rc == 0 and assets == again, out)
         check(f"{state}: left published", "--draft=false" in log, log)
 
+    rc, out, assets, _, _, log = run(script, "broken", first, again)
+    check(
+        "a failed lookup stops the step with its reason, nothing changed",
+        rc != 0 and "HTTP 502" in out and assets == first and "upload" not in log,
+        out,
+    )
+
     rc, out, assets, files, output, log = run(script, "immutable", first, again)
+    notes = files.pop("notes.md")
+    check("immutable: the artifact's notes are the published ones", notes == b"published notes\n")
     check("immutable, same assets: passes", rc == 0 and "published=kept" in output, out)
     check("immutable: nothing uploaded or edited", "upload" not in log and "edit" not in log, log)
     check("immutable: the later jobs get the published files", files == first == assets, out)
@@ -182,10 +203,12 @@ def main():
     )
 
     other = tgz({"demo/a.py": "a = 2\n"}, 2)
+    mode = tgz({"demo/a.py": "a = 1\n"}, 2, 0o755)
     extra = tgz({"demo/a.py": "a = 1\n", "demo/b.py": ""}, 2)
     for name, rebuilt, want in (
         ("a changed asset", {"demo-1__0__0__whl": b"other"}, "demo-1.0.0.whl differs"),
         ("a .tar.gz with a changed file", {"demo-1__0__0__tar__gz": other}, "tar.gz differs"),
+        ("a .tar.gz with another mode", {"demo-1__0__0__tar__gz": mode}, "tar.gz differs"),
         ("a .tar.gz with one more file", {"demo-1__0__0__tar__gz": extra}, "tar.gz differs"),
         ("an asset not published", {"new__zip": b"z"}, "new.zip is not in the published"),
         ("an asset not rebuilt", {"demo-1__0__0__whl": None}, "demo-1.0.0.whl is in the published"),
@@ -207,6 +230,16 @@ def main():
         and step["id"] == "publish"
         and up["with"]["overwrite"] is True
         and up["with"]["name"] == "${{ needs.build.outputs.artifact }}",
+    )
+    site = steps[names.index("Tell the org site")]
+    with open(WORKFLOW, encoding="utf-8") as f:
+        jobs = yaml.safe_load(f)["jobs"]
+    bench = next(s for s in jobs["notify-org"]["steps"] if s.get("id") == "benchmarks")
+    check(
+        "a kept release tells neither the site nor the benchmarks again",
+        "steps.publish.outputs.published != 'kept'" in site["if"]
+        and "needs.publish.outputs.published != 'kept'" in bench["if"]
+        and jobs["publish"]["outputs"]["published"] == "${{ steps.publish.outputs.published }}",
     )
     print(f"release publish-step self-test: {f'{len(failures)} failed' if failures else 'ok'}")
     return 1 if failures else 0
