@@ -2819,11 +2819,18 @@ with tempfile.TemporaryDirectory() as og:
         reusable.replace("x:\n", "y:\n").replace("@main", "@" + c6),
     )
     c8 = commit("docs/notes.md", "more docs\n")
+    ran = 'runs: {steps: [{run: python3 "$GITHUB_ACTION_PATH/../../../tools/checks/ran.py"}]}\n'
+    commit("tools/checks/other.py", "1\n")
+    c9 = commit(".github/actions/tok/action.yml", ran)
+    c10 = commit("tools/checks/ran.py", "1\n")
+    c11 = commit("tools/checks/other.py", "2\n")  # no action runs it
     saved = org_sync.ORG
     org_sync.ORG = og
     try:
         pins = [org_sync.content_pin(c) for c in (c3, c4, c5, c8)]
         moved = [org_sync.refs_moved(a, b) for a, b in ((c2, c4), (c1, c2), (c4, c5), (c7, c8))]
+        ran_pins = [org_sync.content_pin(c) for c in (c9, c10, c11)]
+        ran_moved = [org_sync.refs_moved(a, b) for a, b in ((c9, c10), (c10, c11))]
         selfs = [org_sync.self_pin(c) for c in (c5, c8)]
         date = og_git("show", "-s", "--format=%cs", c6)
         pinned = org_sync.pin_refs(inner, c6)
@@ -2842,6 +2849,10 @@ with tempfile.TemporaryDirectory() as og:
     check(
         moved == [False, True, True, False],
         f"refs_moved: only a referenced workflow or action: {moved}",
+    )
+    check(
+        ran_pins == [c9, c10, c10] and ran_moved == [True, False],
+        f"a script an action runs moves the pin, another does not: {ran_pins} {ran_moved}",
     )
     check(selfs == [ca, c6], f"self_pin skips a commit that only moved its own references: {selfs}")
     check(

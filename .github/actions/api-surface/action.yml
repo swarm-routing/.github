@@ -64,7 +64,9 @@ runs:
         fi
         # No base commit is an error, not a pass: the removal check needs it. An
         # event without a pull request (merge_group, push) has none to compare
-        # with, and the check's verdict says so.
+        # with, and the verdict says so; each pull request of a merge group was
+        # compared by its own run (when its base had a record), and the group's
+        # record must still be current.
         if [ -n "$BASE" ] && ! git -C "$REPO" cat-file -e "$BASE^{commit}" 2> /dev/null; then
           timeout 120 git -C "$REPO" fetch --quiet --no-tags --depth=1 origin "$BASE" \
             || { echo "::error::the base commit $BASE is not in the checkout and cannot be fetched: check out with fetch-depth: 0"; exit 1; }
