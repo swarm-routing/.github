@@ -7,7 +7,7 @@
 | Path | What | Licence |
 |------|------|---------|
 | `.github/workflows/` | the reusable workflows and this repo's CI | `MIT OR GPL-2.0-only` |
-| `.github/actions/` | the composite actions this repo's and other repositories' workflows use (the bot token, setup-vcpkg, the docs-only test) | `MIT OR GPL-2.0-only` |
+| `.github/actions/` | the composite actions this repo's and other repositories' workflows use (the bot token, setup-vcpkg, the docs-only test, the API checks) | `MIT OR GPL-2.0-only` |
 | `tools/` | the licence-header checker and other org CI scripts | `MIT OR GPL-2.0-only` |
 | `tools/checks/fixtures/ns3-ci/` | the ns-3 contrib module `ns3-ci-selftest.yml` builds (its `.h`/`.cc` listed with `--gpl-only`) | `GPL-2.0-only` |
 | `tools/checks/fixtures/ns3-image/sibling/ns3/` | the ns-3 contrib module `ns3-image-selftest.yml` builds as a `:subdir` dependency (its `.h`/`.cc` listed with `--gpl-only`) | `GPL-2.0-only` |

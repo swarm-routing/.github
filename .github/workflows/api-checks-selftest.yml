@@ -1,0 +1,65 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: API checks self-test
+
+# Proves .github/actions/api-surface and .github/actions/cxx-standard from this
+# checkout on tools/checks/fixtures/api-surface (a core/ alone, with its
+# record): each passes on it, and fails on a stale record and on an ns-3 with a
+# higher minimum. The scripts' own cases are their --self-test (ci.yml); the
+# ns-3 module half is proven by swarm-adapter-ns3's `api-surface` check
+# (swarm-routing/swarm-adapter-ns3#272).
+on:
+  pull_request:
+    paths: ['.github/actions/api-surface/**', '.github/actions/cxx-standard/**', '.github/workflows/api-checks-selftest.yml', 'tools/checks/check-api-surface.py', 'tools/checks/check-cxx-standard.py', 'tools/checks/fixtures/api-surface/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        timeout-minutes: 2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the base's record
+      - uses: ./.github/actions/api-surface
+        timeout-minutes: 10
+        with:
+          repo: tools/checks/fixtures/api-surface
+      - uses: ./.github/actions/cxx-standard
+        timeout-minutes: 1
+        with:
+          cmakelists: tools/checks/fixtures/api-surface/core/CMakeLists.txt
+          ns3: tools/checks/fixtures/api-surface/ns-3
+      - name: A stale record and a higher ns-3 minimum
+        run: |
+          sed -i '/Sample::value/d' tools/checks/fixtures/api-surface/docs/api-surface.txt
+          sed -i 's/MINIMUM 23/MINIMUM 26/' tools/checks/fixtures/api-surface/ns-3/build-support/macros-and-definitions.cmake
+      - id: stale
+        continue-on-error: true
+        uses: ./.github/actions/api-surface
+        timeout-minutes: 10
+        with:
+          repo: tools/checks/fixtures/api-surface
+      - id: below
+        continue-on-error: true
+        uses: ./.github/actions/cxx-standard
+        timeout-minutes: 1
+        with:
+          cmakelists: tools/checks/fixtures/api-surface/core/CMakeLists.txt
+          ns3: tools/checks/fixtures/api-surface/ns-3
+      - name: Both failed
+        env:
+          STALE: ${{ steps.stale.outcome }}
+          BELOW: ${{ steps.below.outcome }}
+        run: |
+          echo "stale record: $STALE, below the minimum: $BELOW"
+          [ "$STALE" = failure ] && [ "$BELOW" = failure ]
