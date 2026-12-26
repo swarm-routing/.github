@@ -78,7 +78,7 @@ jobs:
         with:
           python-version: ${{ inputs.python-version }}
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
-        timeout-minutes: 2
+        timeout-minutes: 10  # above two fetches' four minutes of retries
         run: |
           set -euo pipefail
           # this repository's own file, so a pull request here tests the versions it
@@ -93,8 +93,10 @@ jobs:
             src="$RUNNER_TEMP/versions.env"
             req="$RUNNER_TEMP/python-ci.txt"
             raw="https://raw.githubusercontent.com/swarm-routing/.github/$sha"
-            curl --proto =https --tlsv1.2 -fsSL --retry 3 -o "$src" "$raw/tools/versions.env"
-            curl --proto =https --tlsv1.2 -fsSL --retry 3 -o "$req" "$raw/tools/requirements/python-ci.txt"
+            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
+            retry=(--retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30)
+            curl --proto =https --tlsv1.2 -fsSL "${retry[@]}" -o "$src" "$raw/tools/versions.env"
+            curl --proto =https --tlsv1.2 -fsSL "${retry[@]}" -o "$req" "$raw/tools/requirements/python-ci.txt"
           fi
           echo "PYTHON_CI_LOCK=$req" >> "$GITHUB_ENV"
           # only KEY=VALUE lines reach the environment; anything else fails the job
@@ -117,11 +119,14 @@ jobs:
           done
           python3 -m pip install --quiet --only-binary :all: --require-hashes -r "$req"
       - name: Org ruff.toml unless the repo has its own ruff config
+        timeout-minutes: 6
         run: |
           if [ -f ruff.toml ] || [ -f .ruff.toml ] || grep -qs '^\[tool\.ruff' pyproject.toml; then
             echo "using the repo's own ruff config"
           else
-            curl --proto =https --tlsv1.2 -fsSL -o ruff.toml https://raw.githubusercontent.com/swarm-routing/.github/main/ruff.toml
+            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
+            curl --proto =https --tlsv1.2 -fsSL --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
+              -o ruff.toml https://raw.githubusercontent.com/swarm-routing/.github/main/ruff.toml
           fi
       - name: ruff check
         env:
