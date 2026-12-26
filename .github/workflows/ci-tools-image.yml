@@ -267,6 +267,7 @@ jobs:
           grep -qx branch-sweep list.txt
           grep -qx release-sync-watch list.txt
           grep -qx vcpkg-watch list.txt
+          grep -qx release-paragraph list.txt
           grep -qx security-autofix list.txt
           grep -qx security-alerts list.txt
           grep -qx labels list.txt

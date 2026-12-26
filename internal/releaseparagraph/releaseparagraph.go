@@ -1,0 +1,352 @@
+// Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+// SPDX-License-Identifier: MIT OR GPL-2.0-only
+
+// Package releaseparagraph writes a release's changelog paragraph from the
+// record when Commitizen's section is empty (#534): a release whose commits
+// are only docs, ci, chore or lock bumps. Every statement is read from an
+// input: the commit subjects since the last tag (a squash merge's subject is
+// its pull request's title and number), the `*.lock` files at both ends, the
+// issues labelled with the release, and the version's row in docs/roadmap.md.
+// The caller extracts the files with git; the ci-tools image has none.
+package releaseparagraph
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/swarm-routing/.github/internal/github"
+)
+
+// maxTitles bounds the changes and the issues named; the rest is a count.
+const maxTitles = 25
+
+var (
+	tagRE     = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	repoRE    = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	subjectRE = regexp.MustCompile(`^([a-z]+)(?:\([^)]*\))?!?: (.+)$`)
+	bareRef   = regexp.MustCompile(`(^|[\s(,\[])#(\d+)\b`)
+	mention   = regexp.MustCompile("(^|[^\\w`/@])(@[A-Za-z0-9][\\w/.-]*)")
+	headingRE = regexp.MustCompile(`^## `)
+)
+
+// kinds names each commit type in the order the paragraph lists them.
+var kinds = []struct{ typ, name string }{
+	{"feat", "Features"}, {"fix", "Fixes"}, {"perf", "Performance"},
+	{"refactor", "Refactoring"}, {"revert", "Reverts"}, {"docs", "Documentation"},
+	{"test", "Tests"}, {"build", "Build"}, {"ci", "CI"}, {"style", "Style"},
+	{"chore", "Maintenance"}, {"", "Other"},
+}
+
+// Lock is a `*.lock` file's pinned release that changed.
+type Lock struct{ Name, Old, New string }
+
+// Input is the record the paragraph is written from.
+type Input struct {
+	Repo, Tag, Since string
+	Subjects         []string
+	Locks            []Lock
+	Issues           []Issue
+	Roadmap          string
+}
+
+// Issue is one issue labelled with the release.
+type Issue struct {
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// clean makes a title safe and unambiguous in the changelog: one line, a bare
+// #N written with its repository, no HTML and nobody notified.
+func clean(s, repo string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = bareRef.ReplaceAllString(s, "${1}"+repo+"#${2}")
+	return mention.ReplaceAllString(s, "${1}`${2}`")
+}
+
+func plural(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %ss", n, one)
+}
+
+// Paragraph is the release's paragraph, one line; "" when the record is empty.
+func Paragraph(in Input) string {
+	byKind := map[string][]string{}
+	n := 0
+	for _, s := range in.Subjects {
+		s = strings.TrimSpace(s)
+		if s == "" || strings.HasPrefix(s, "chore(release): bump version ") {
+			continue
+		}
+		typ, title := "", s
+		if m := subjectRE.FindStringSubmatch(s); m != nil {
+			for _, k := range kinds {
+				if k.typ == m[1] {
+					typ, title = m[1], m[2]
+				}
+			}
+		}
+		n++
+		byKind[typ] = append(byKind[typ], clean(title, in.Repo))
+	}
+	if n == 0 && len(in.Locks) == 0 && len(in.Issues) == 0 {
+		return ""
+	}
+	since := "the first commit"
+	if in.Since != "" {
+		since = in.Since
+	}
+	head := fmt.Sprintf("%s since %s", plural(n, "change"), since)
+	if len(byKind["feat"]) == 0 && len(byKind["fix"]) == 0 {
+		head += ", none of them a feature or a fix"
+	}
+	out := []string{head + "."}
+	for _, l := range in.Locks {
+		s := fmt.Sprintf("`%s` locks %s", l.Name, l.New)
+		if l.Old != "" {
+			s += " (before: " + l.Old + ")"
+		}
+		out = append(out, s+".")
+	}
+	left := maxTitles
+	for _, k := range kinds {
+		titles := byKind[k.typ]
+		if len(titles) == 0 {
+			continue
+		}
+		shown := titles[:min(len(titles), left)]
+		left -= len(shown)
+		if rest := len(titles) - len(shown); rest > 0 {
+			shown = append(append([]string{}, shown...), fmt.Sprintf("%d more", rest))
+		}
+		out = append(out, k.name+": "+strings.Join(shown, "; ")+".")
+	}
+	if len(in.Issues) > 0 {
+		issues := append([]Issue{}, in.Issues...)
+		sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
+		var titles []string
+		for _, i := range issues[:min(len(issues), maxTitles)] {
+			titles = append(titles, fmt.Sprintf("%s (%s#%d)", clean(i.Title, in.Repo), in.Repo, i.Number))
+		}
+		if rest := len(issues) - len(titles); rest > 0 {
+			titles = append(titles, fmt.Sprintf("%d more", rest))
+		}
+		out = append(out, "Issues of this release: "+strings.Join(titles, "; ")+".")
+	}
+	if row := ladderRow(in.Roadmap, in.Tag); row != "" {
+		out = append(out, "Its row in `docs/roadmap.md`: "+strings.TrimSuffix(clean(row, in.Repo), ".")+".")
+	}
+	return strings.Join(out, " ")
+}
+
+// ladderRow is the text of the version's own table row, its first cell dropped.
+func ladderRow(roadmap, tag string) string {
+	for _, ln := range strings.Split(roadmap, "\n") {
+		ln = strings.TrimSpace(ln)
+		if !strings.HasPrefix(ln, "|") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(ln, "|"), "|")
+		first := strings.Fields(strings.ReplaceAll(cells[0], "*", ""))
+		if len(first) == 0 || first[0] != tag {
+			continue
+		}
+		var rest []string
+		for _, c := range cells[1:] {
+			if c = strings.TrimSpace(c); c != "" {
+				rest = append(rest, c)
+			}
+		}
+		return strings.Join(rest, "; ")
+	}
+	return ""
+}
+
+// lockTags reads every `*.lock` directly in dir: {file: "name tag"} of its
+// first `<PREFIX>_REPO` / `<PREFIX>_TAG` pair. A missing directory is empty.
+func lockTags(dir string) (map[string]string, error) {
+	out := map[string]string{}
+	if dir == "" {
+		return out, nil
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.lock"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		vals := map[string]string{}
+		var repos []string
+		for _, ln := range strings.Split(string(data), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(ln), "=")
+			if !ok || strings.HasPrefix(k, "#") {
+				continue
+			}
+			vals[k] = v
+			if p, ok := strings.CutSuffix(k, "_REPO"); ok {
+				repos = append(repos, p)
+			}
+		}
+		for _, p := range repos {
+			if tag := vals[p+"_TAG"]; tag != "" {
+				out[filepath.Base(f)] = vals[p+"_REPO"] + " " + tag
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// locks compares the lock files at both ends, sorted by name.
+func locks(oldDir, newDir string) ([]Lock, error) {
+	was, err := lockTags(oldDir)
+	if err != nil {
+		return nil, err
+	}
+	now, err := lockTags(newDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []Lock
+	for name, v := range now {
+		if was[name] != v {
+			out = append(out, Lock{name, was[name], v})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Insert puts the paragraph under the tag's heading when its section is
+// empty; a section with a body is returned unchanged, no heading is an error.
+func Insert(changelog, tag, paragraph string) (string, error) {
+	lines := strings.SplitAfter(changelog, "\n")
+	for i, ln := range lines {
+		bare := strings.TrimRight(ln, "\r\n")
+		if bare != "## "+tag && !strings.HasPrefix(bare, "## "+tag+" ") {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && !headingRE.MatchString(lines[end]) {
+			if strings.TrimSpace(lines[end]) != "" {
+				return changelog, nil
+			}
+			end++
+		}
+		text := strings.Join(lines[:i], "") + bare + "\n\n" + paragraph + "\n"
+		if rest := strings.Join(lines[end:], ""); rest != "" {
+			text += "\n" + rest
+		}
+		return text, nil
+	}
+	return "", fmt.Errorf("no '## %s' heading", tag)
+}
+
+func readOptional(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return string(data), err
+}
+
+// Main runs the command: 0 written or already there, 1 nothing to say or a
+// failure, 2 a usage error.
+func Main(args []string, getenv func(string) string, hc *http.Client, api string, stdout, stderr io.Writer) int {
+	fl := flag.NewFlagSet("release-paragraph", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	repo := fl.String("repo", "", "OWNER/NAME")
+	tag := fl.String("tag", "", "the release, vX.Y.Z")
+	since := fl.String("since", "", "the previous tag (empty: the first release)")
+	log := fl.String("log", "", "file of commit subjects, one a line (git log --first-parent --format=%s)")
+	oldLocks := fl.String("locks-old", "", "directory of the *.lock files at the previous tag")
+	newLocks := fl.String("locks-new", "", "directory of the *.lock files now")
+	roadmap := fl.String("roadmap", "", "docs/roadmap.md (missing: no ladder)")
+	changelog := fl.String("changelog", "", "CHANGELOG.md whose empty section gets the paragraph; without it, only print")
+	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+	if fl.NArg() > 0 || !repoRE.MatchString(*repo) || !tagRE.MatchString(*tag) || *log == "" ||
+		(*since != "" && !tagRE.MatchString(*since)) {
+		fmt.Fprintln(stderr, "release-paragraph: need --repo OWNER/NAME --tag vX.Y.Z --log FILE [--since vX.Y.Z]")
+		return 2
+	}
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "release-paragraph: %v\n", err)
+		return 1
+	}
+	in := Input{Repo: *repo, Tag: *tag, Since: *since}
+	f, err := os.Open(*log)
+	if err != nil {
+		return fail(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		in.Subjects = append(in.Subjects, sc.Text())
+	}
+	if err := sc.Err(); err != nil {
+		return fail(err)
+	}
+	if in.Locks, err = locks(*oldLocks, *newLocks); err != nil {
+		return fail(err)
+	}
+	if in.Roadmap, err = readOptional(*roadmap); err != nil {
+		return fail(err)
+	}
+	// The issues are the one network read; without them the paragraph still
+	// says what changed, so a failure is a warning.
+	c := github.Client{API: api, Token: getenv("GH_TOKEN"), UserAgent: "swarm-routing-release-paragraph", HTTP: hc}
+	all, err := github.List[Issue](c, "repos/"+*repo+"/issues?state=all&labels=release:"+*tag, 10)
+	if err != nil {
+		fmt.Fprintf(stderr, "release-paragraph: warning: the issues labelled release:%s are left out: %v\n", *tag, err)
+	}
+	for _, i := range all {
+		if len(i.PullRequest) == 0 {
+			in.Issues = append(in.Issues, i)
+		}
+	}
+	p := Paragraph(in)
+	if p == "" {
+		return fail(errors.New("no change, lock or issue on record: nothing to write"))
+	}
+	if *changelog != "" {
+		text, err := os.ReadFile(*changelog)
+		if err != nil {
+			return fail(err)
+		}
+		out, err := Insert(string(text), *tag, p)
+		if err != nil {
+			return fail(fmt.Errorf("%s: %w", *changelog, err))
+		}
+		if out == string(text) {
+			fmt.Fprintf(stderr, "release-paragraph: %s already has notes for %s; unchanged\n", *changelog, *tag)
+			return 0
+		}
+		if err := os.WriteFile(*changelog, []byte(out), 0o644); err != nil {
+			return fail(err)
+		}
+	}
+	fmt.Fprintln(stdout, p)
+	return 0
+}
