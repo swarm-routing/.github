@@ -148,7 +148,9 @@ def load_experimental(path: Path | None) -> None:
 # --- the header lists ----------------------------------------------------------
 
 
-CMAKE_TOKEN = re.compile(r'\\.|"(?:\\.|[^"\\])*"|#\[(=*)\[.*?\]\1\]|#[^\n]*', re.S)
+CMAKE_TOKEN = re.compile(
+    r'\\.|"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|#\[(=*)\[.*?\]\2\]|#[^\n]*', re.S
+)
 
 
 def cmake_code(text: str) -> str:
@@ -365,7 +367,7 @@ def literal_end(text: str, i: int) -> int:
     for a digit separator (`1'000`), which opens none."""
     if text[i] == "'":
         k = i
-        while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "'_"):
+        while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "'_."):
             k -= 1
         if text[k].isdigit():
             return i + 1
@@ -572,7 +574,11 @@ def walk(
                 continue
             if not node.get("completeDefinition"):
                 if kind == "CXXRecordDecl" and area.endswith("core"):
-                    out.add(f"{here} {tmpl}{node.get('tagUsed', 'class')} {qname}{INCOMPLETE}")
+                    out.add(
+                        f"{here} {tmpl}{node.get('tagUsed', 'class')} {qname}"
+                        + (f" ({shown})" if shown else "")
+                        + INCOMPLETE
+                    )
                 continue
             rec_tmpl = tmpl
             if kind != "CXXRecordDecl":
@@ -597,6 +603,8 @@ def walk(
                 for b in node.get("bases", [])
                 if b.get("access", "public") != "private"
             ]
+            if area.endswith("core"):
+                out.add(DEFINED + qname)
             line = f"{here} {rec_tmpl}{tag} {qname}"
             if is_final(node):
                 line += " final"
@@ -695,21 +703,25 @@ def core_surface(core: Path, work: Path, pinned: bool = True) -> set[str]:
 
 
 INCOMPLETE = " (incomplete)"
+ACCESS = re.compile(r"(?: \((?:public|protected)\))? \(incomplete\)$")
+DEFINED = "defined "  # walk's note of a type completed in core/, never part of a record
 
 
 def complete_only(lines: set[str]) -> set[str]:
-    """LINES without the forward declarations of a type that some header completes.
-    Only core/ records the others: in the module's headers a forward declaration
-    in namespace ns3 is as a rule ns-3's own type, not this API."""
-    defined = {m[1] for x in lines if not x.endswith(INCOMPLETE) and (m := RECORD.search(x))}
+    """LINES without walk's notes, and without the forward declarations of a type
+    that some header completes. Only core/ records the others: in the module's
+    headers a forward declaration in namespace ns3 is as a rule ns-3's own type,
+    not this API."""
+    defined = {x.removeprefix(DEFINED) for x in lines if x.startswith(DEFINED)}
     return {
         x
         for x in lines
-        if not x.endswith(INCOMPLETE) or RECORD.search(x)[1] not in defined  # type: ignore[index]
+        if not x.startswith(DEFINED)
+        and not (
+            x.endswith(INCOMPLETE)
+            and any(ACCESS.sub("", x).endswith(f" {name}") for name in defined)
+        )
     }
-
-
-RECORD = re.compile(r"\b(?:class|struct|union) (swarm::[\w:]+)(?= |$)")
 
 
 def cxx_surface(repo: Path, include: Path, core: Path, work: Path, pinned: bool = True) -> set[str]:
@@ -1112,6 +1124,9 @@ FAKE_CORE = """
 #include <cstdint>
 namespace swarm::core {
 struct Opaque;
+int text_only(const char* s = "class swarm::core::Opaque text");
+template <typename T> struct Outer {};
+template <> struct Outer<int> { struct Opaque; struct Whole; struct Whole {}; };
 template <typename T> class OpaqueOf;
 class Table;  // completed below
 enum class Kind : std::uint8_t { kA, kB = 5, kC };
@@ -1338,6 +1353,12 @@ def self_test() -> int:
             "attribute ns3::Monitor::Url initial=BooleanValue(true) checker=MakeBooleanChecker()",
             "attribute ns3::Monitor::Bracket initial=StringValue(std::string(1, ')')) checker=MakeStringChecker()",
             "core struct swarm::core::Opaque (incomplete)",
+            "core function swarm::core::text_only: int (const char *) "
+            '[defaults 0="class swarm::core::Opaque text"]',
+            "core template<typename T> struct swarm::core::Outer",
+            "core template<> struct swarm::core::Outer<int>",
+            "core struct swarm::core::Outer<int>::Whole (public)",
+            "core struct swarm::core::Outer<int>::Opaque (public) (incomplete)",
             "core template<typename T> class swarm::core::OpaqueOf (incomplete)",
             "attribute ns3::Monitor::Shifted initial=DoubleValue(1 << 3) checker=MakeDoubleChecker<double>()",
             "core deprecated swarm::core::old_fn",
@@ -1477,11 +1498,15 @@ def self_test() -> int:
             "2'000'000",
         ]
         assert strip_comments("1'000 /* x */ 2'000") == "1'000   2'000"
+        assert split_args("DoubleValue(0x1.a'bp0), F()") == ["DoubleValue(0x1.a'bp0)", "F()"]
         # a comment makes no module
         plain = Path(tmp) / "plain"
         plain.mkdir()
         (plain / "CMakeLists.txt").write_text("project(x)  # no build_lib( here\n")
         assert not has_module(plain)
+        # nor does a `#[=[` inside a bracket argument open a comment
+        (plain / "CMakeLists.txt").write_text("set(x [[#[=[ ]])\nbuild_lib(\n)\n# ]=]\n")
+        assert has_module(plain)
         # more diagnostics than a pipe holds do not block the reader
         noisy = [sys.executable, "-c", "import sys; sys.stderr.write('w' * 300000); print('x')"]
         signal.signal(signal.SIGALRM, signal.default_int_handler)
