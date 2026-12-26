@@ -842,7 +842,10 @@ lines (task `swarm-core-pin`, below) and any other root `<name>.lock`, such as
 AntHocNet's `ns3-tools.lock`, with `release_lock.py bump --write` (task
 `release-lock`, hourly, daily and on each `org-release` event, #478): the tag,
 the commit, the version and each asset's sha256 read from the new release, one
-PR on `org-bot/release-lock`. The consumer's CI judges that PR like any other,
+PR on `org-bot/release-lock`. The entries of `benchmark-cell.yml`'s
+`dependencies: |` that name a moved lock's repository move to its commit
+(#1379); one at a commit the lock did not have fails the task for that
+repository, for a person. The consumer's CI judges that PR like any other,
 and the merge queue lands it only when green: a release that changes what a
 gate compares (a `##CONFIG##` or `##PERF##` line) waits there for a person. A
 hand PR is needed only when the release renamed or dropped an asset the lock
