@@ -124,7 +124,7 @@ jobs:
             ${{ inputs.working-directory }}/go.sum
             ${{ inputs.working-directory }}/go.mod
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
-        timeout-minutes: 2
+        timeout-minutes: 6  # above the fetch's four minutes of retries
         run: |
           set -euo pipefail
           # this repository's own file, so a pull request here tests the versions it
@@ -132,7 +132,9 @@ jobs:
           src="$GITHUB_WORKSPACE/tools/versions.env"
           if [ "$GITHUB_REPOSITORY" != swarm-routing/.github ] || [ ! -f "$src" ]; then
             src="$RUNNER_TEMP/versions.env"
-            curl --proto =https --tlsv1.2 -fsSL --retry 3 -o "$src" https://raw.githubusercontent.com/swarm-routing/.github/main/tools/versions.env
+            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
+            curl --proto =https --tlsv1.2 -fsSL --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
+              -o "$src" https://raw.githubusercontent.com/swarm-routing/.github/main/tools/versions.env
           fi
           # only KEY=VALUE lines reach the environment; anything else fails the job
           if grep -vE '^(#.*|[A-Z][A-Z0-9_]*=[A-Za-z0-9._-]+)?$' "$src"; then
