@@ -1507,9 +1507,11 @@ def self_test():
     # this repository's own workflows are covered (they call the reusable ones and the rest)
     mine = read_workflows(None, os.path.basename(ROOT), "main", local=os.path.dirname(ROOT))
     uses = {u for text in mine.values() for u in USES.findall(text)}
+    bare = sorted(u for u in uses if not action_allowed(u, sel))
     check(
-        "this repository's workflows are covered by the allowed list",
-        len(uses) > 5 and all(action_allowed(u, sel) for u in uses),
+        "this repository's workflows are covered by the allowed list"
+        + (f"; add to defaults.json patterns_allowed first: {', '.join(bare)}" if bare else ""),
+        len(uses) > 5 and not bare,
     )
 
     merge = {**shared["repo"], **shared["features"]}

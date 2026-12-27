@@ -32,7 +32,7 @@ adopting repo has), all keys optional:
     dual = ["core/", "tools/"]          # already there: the dual-licensed roots
     [review]
     core = ["core/"]                    # simulator-free code (rules 2 and 5)
-    core_tests = ["core/tests/"]        # where its tests live
+    core_tests = ["core/test/", "core/tests/"]  # where its tests live
     wire = ["core/include/ara/wire_*"]  # wire-format files (rule 3), fnmatch patterns
     wire_version = "kWireVersion"       # the version constant a wire change bumps
     sim_dirs = ["ns3/"]                 # simulator code: rule 5 applies, as a WARN
@@ -70,6 +70,12 @@ CXX = (".h", ".hpp", ".cc", ".cpp")
 COPYRIGHT = "Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)"
 DUAL, GPL = "MIT OR GPL-2.0-only", "GPL-2.0-only"
 SHA_PIN = re.compile(r"^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})\s*#\s*v\d")
+# the org's own pin: the commit .github/org-sync.lock names, `# main@<its date>` (ADR-0004)
+ORG_PIN = re.compile(
+    r"^\s*-?\s*uses:\s*swarm-routing/\.github/\.github/(?:workflows|actions)/[^@\s]+"
+    r"@([0-9a-f]{40})\s*#\s*main@\d{4}-\d{2}-\d{2}\s*$"
+)
+LOCK_COMMIT = re.compile(r'^commit = "([0-9a-f]{40})"\s*$', re.M)
 USES = re.compile(r"^\s*-?\s*uses:\s*([^@\s]+)@(\S+)")
 NONDET = re.compile(
     r"\b(?:std::)?(?:s?rand)\s*\(|std::random_device|\btime\s*\(\s*(?:nullptr|NULL|0)\s*\)"
@@ -122,6 +128,16 @@ def git(repo, *args, check=True):
     return r.stdout
 
 
+def org_pin(repo):
+    """The swarm-routing/.github commit .github/org-sync.lock pins, or None."""
+    try:
+        with open(os.path.join(repo, ".github/org-sync.lock"), encoding="utf-8") as fh:
+            m = LOCK_COMMIT.search(fh.read())
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
 def config(repo):
     path = os.path.join(repo, ".github/org-sync.toml")
     cfg = {}
@@ -132,7 +148,7 @@ def config(repo):
     return {
         "dual": cfg.get("dual", []),
         "core": rv.get("core", ["core/"]),
-        "core_tests": rv.get("core_tests", ["core/tests/"]),
+        "core_tests": rv.get("core_tests", ["core/test/", "core/tests/"]),
         "wire": rv.get("wire", []),
         "wire_version": rv.get("wire_version", ""),
         "sim_dirs": rv.get("sim_dirs", ["ns3/", "model/", "helper/"]),
@@ -458,7 +474,8 @@ def check(repo, base="origin/main", pr_body=None):
         r.add("WARN", "core/ logic changed but no core test changed", core_src)
 
     # rule 8: CI hygiene in workflows
-    unpinned, retention = [], []
+    unpinned, retention, off_lock = [], [], []
+    lock = org_pin(repo)
     for f in changed:
         if not (f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml"))):
             continue
@@ -479,7 +496,11 @@ def check(repo, base="origin/main", pr_body=None):
                     )
                 )
             ):
-                if not SHA_PIN.match(line):
+                own = ORG_PIN.match(line)
+                if own:
+                    if lock and own.group(1) != lock:
+                        off_lock.append(f"{f}: {line.strip()}")
+                elif not SHA_PIN.match(line):
                     unpinned.append(f"{f}: {line.strip()}")
             m = re.search(r"retention-days:\s*(\d+)", line)
             if m and int(m.group(1)) > 7:
@@ -488,9 +509,17 @@ def check(repo, base="origin/main", pr_body=None):
         r.add(
             "FAIL", "rule 8: actions pinned by full commit SHA with a `# vX.Y.Z` comment", unpinned
         )
+    if off_lock:
+        r.add(
+            "FAIL",
+            f"rule 10: an org reference is not at the commit .github/org-sync.lock pins ({lock[:12]})",
+            off_lock,
+        )
     if retention:
         r.add("FAIL", "rule 8: transient artifacts keep retention-days <= 7", retention)
-    if any(f.startswith(".github/workflows/") for f in changed) and not (unpinned or retention):
+    if any(f.startswith(".github/workflows/") for f in changed) and not (
+        unpinned or off_lock or retention
+    ):
         r.add("PASS", "rule 8: workflow actions pinned, retention within 7 days")
 
     # moving dependency refs (swarm-routing/swarm-adapter-ns3#134): WARN, or FAIL by config
@@ -728,6 +757,8 @@ def self_test():
 
     r = repo({}, {"core/a.cc": good_core})
     expect("a core change without a test warns", has(r, "WARN", "no core test"))
+    r = repo({}, {"core/a.cc": good_core, "core/test/t.cc": test})
+    expect("a test under core/test/ is a core test (#892)", not has(r, "WARN", "no core test"))
 
     pinned = "      - uses: actions/checkout@" + "a" * 40 + " # v6.0.0\n"
     r = repo({}, {".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" + pinned})
@@ -748,6 +779,19 @@ def self_test():
         },
     )
     expect("rule 8: an org reusable workflow at @main is allowed", not r.fail)
+    org_use = "      - uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@{} # {}\n"
+    lock = {".github/org-sync.lock": f'# pin\ncommit = "{"a" * 40}"\n'}
+    for what, base, sha, note, needle in (
+        ("at the lock's commit passes (#892)", lock, "a" * 40, "main@2026-11-24", None),
+        ("passes in a repository with no lock", {}, "b" * 40, "main@2026-11-24", None),
+        ("at another commit than the lock's fails", lock, "b" * 40, "main@2026-11-24", "rule 10"),
+        ("with no date is no pin", lock, "a" * 40, "main", "rule 8"),
+    ):
+        r = repo(base, {".github/workflows/ci.yml": org_use.format(sha, note)})
+        expect(
+            f"rule 8: an org reference {what}",
+            has(r, "FAIL", needle) if needle else has(r, "PASS", "rule 8") and not r.fail,
+        )
     r = repo(
         {},
         {
