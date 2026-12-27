@@ -1,10 +1,13 @@
 # Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
 # SPDX-License-Identifier: MIT OR GPL-2.0-only
 #
-# The Python tools reusable-python-ci.yml installs, at the versions
+# The Python tools reusable-python-ci.yml installs; ruff and coverage at the versions
 # tools/versions.env names (the workflow fails when the two differ).
 # python-ci.txt is the lock it installs with --require-hashes (OpenSSF
 # Scorecard Pinned-Dependencies, #716); regenerate it after a change here:
 #   uv pip compile --universal --generate-hashes --no-header tools/requirements/python-ci.in -o tools/requirements/python-ci.txt
 ruff==0.17.6
 coverage==7.17.5
+# for the tests under coverage: a script that finds no PyYAML skips its YAML cases,
+# and their lines count as uncovered (sim-tools)
+pyyaml==6.0.3
