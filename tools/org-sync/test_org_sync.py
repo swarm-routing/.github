@@ -2931,6 +2931,18 @@ for what, text in (("marked", marked), ("unmarked", bare)):
         and run("check", dl)[0] == 0,
         f"dual emptied, {what} text: the MIT link goes, the file stays (#740)",
     )
+# every text org-sync once wrote is recognised without its markers
+now = read(os.path.join(dl, "LICENSING.md"))
+block = "<!-- org-sync:begin licence-texts -->\n"
+head, tail = now.split(block)
+tail = tail.split("<!-- org-sync:end licence-texts -->\n")[1]
+for old in org_sync.ADOPT_PIECES[("LICENSING.md", "licence-texts")]["old"]:
+    write(os.path.join(dl, "LICENSING.md"), head + old + tail)
+    run("apply", dl)
+    check(
+        read(os.path.join(dl, "LICENSING.md")) == now,
+        f"an old licensing text is replaced by the block: {old[:60]!r}",
+    )
 
 # a root vcpkg consumer (no core/) gets its own dependencies text (#894)
 write(os.path.join(dg, "swarm-core.lock"), "SWARM_CORE_TAG=v2.0.0\n")

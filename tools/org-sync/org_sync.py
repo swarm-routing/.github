@@ -458,6 +458,11 @@ ADOPT_PIECES = {
             "MIT option). Each source file states its licence in its\n"
             "`SPDX-License-Identifier` line; CI checks it\n"
             "(`swarm-routing/.github` `cmd/check-headers`; locally `make headers`).\n",
+            # licensing-texts-gpl.md of 2026-12-27 (#1416 to #1418)
+            "Text: [`LICENSE`](LICENSE) (GPL-2.0). No path here is dual-licensed, so none\n"
+            "needs an MIT text. Each source file states its licence in its\n"
+            "`SPDX-License-Identifier` line; CI checks it\n"
+            "(`swarm-routing/.github` `cmd/check-headers`; locally `make headers`).\n",
         ),
         "own": None,
         "at": "first",
