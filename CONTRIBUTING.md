@@ -1556,6 +1556,12 @@ it keeps `github-actions[bot]`. Each run logs which token it used: a notice
 using the fallback token`, or a warning when the App's token could not be made
 (the run then falls back too).
 
+A job that writes to one repository only asks for a token for that repository
+and the permissions it needs, with the action's `repositories` and
+`permission-*` inputs (#1409); without them the token covers every org
+repository with all of the App's permissions. The fallback token cannot be
+narrowed.
+
 Creating the App (an org owner, once):
 
 1. Organization **Settings → Developer settings → GitHub Apps → New GitHub

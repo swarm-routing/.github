@@ -69,6 +69,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+          repositories: .github  # it only starts backstop.yml here (#1409)
+          permission-actions: write
       - name: Run the backstop
         timeout-minutes: 2
         env:

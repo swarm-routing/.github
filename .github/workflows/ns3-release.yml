@@ -40,7 +40,7 @@ concurrency:
 jobs:
   notify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -51,21 +51,10 @@ jobs:
         timeout-minutes: 2
         with:
           persist-credentials: false
-      - name: Bot token
-        if: github.event_name == 'push'
-        id: bot
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: ./.github/actions/bot-token
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
-      - name: Tell the benchmarks
-        id: benchmarks
+      - name: Is there a new ns-3 release to send?
+        id: decide
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
           # the lock's version before the change; empty: print the payload only
           BEFORE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
           SEND: ${{ github.event_name == 'push' }}
@@ -76,22 +65,22 @@ jobs:
           ref="$(key ns3-image.lock NS3_IMAGE_REPO):$(key ns3-image.lock IMAGE_OPTIMIZED_TAG)"
           digest="$(key ns3-image.lock IMAGE_OPTIMIZED_DIGEST)"
           now="$(key ns3-image.lock NS3_VERSION)"
+          {  # for this step's failures and the next one's
+            echo "If ns-3 ${now} is a new release, first look for its run in https://github.com/swarm-routing/benchmarks/actions/workflows/release-run.yml; only if there is none, start it by hand:"
+            echo
+            echo '```'
+            echo "gh workflow run release-run.yml -R swarm-routing/benchmarks -f type=ns3-release -f dry_run=false \\"
+            echo "  -f payload='{\"ref\":\"${ref}\",\"digest\":\"${digest}\"}'"
+            echo '```'
+          } > "$RUNNER_TEMP/by-hand.md"
           stop() {  # a push fails; a dry run only warns
             if [ "$SEND" = true ]; then echo "::error::$1"; else echo "::warning::$1"; fi
-            {
-              echo "**ns3-release ${2:-not sent}:** $1."
-              echo
-              echo "If ns-3 ${now} is a new release, first look for its run in https://github.com/swarm-routing/benchmarks/actions/workflows/release-run.yml; only if there is none, start it by hand:"
-              echo
-              echo '```'
-              echo "gh workflow run release-run.yml -R swarm-routing/benchmarks -f type=ns3-release -f dry_run=false \\"
-              echo "  -f payload='{\"ref\":\"${ref}\",\"digest\":\"${digest}\"}'"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            { echo "**ns3-release not sent:** $1."; echo; cat "$RUNNER_TEMP/by-hand.md"; } >> "$GITHUB_STEP_SUMMARY"
             if [ "$SEND" = true ]; then exit 1; else exit 0; fi
           }
           if [ -n "$BEFORE" ]; then
-            if ! { git fetch -q --depth 1 origin "$BEFORE" && git show "$BEFORE:ns3-image.lock" > "$RUNNER_TEMP/before.lock"; }; then
+            # bounded below the step's own limit, which would end it before stop() writes
+            if ! { timeout 60 git fetch -q --depth 1 origin "$BEFORE" && git show "$BEFORE:ns3-image.lock" > "$RUNNER_TEMP/before.lock"; }; then
               stop "ns3-image.lock at ${BEFORE} could not be read, so whether NS3_VERSION changed is unknown"
             fi
             was="$(key "$RUNNER_TEMP/before.lock" NS3_VERSION)"
@@ -109,11 +98,40 @@ jobs:
             say "Dry run, nothing sent. ns3-release for ns-3 ${now}: ref=${ref} digest=${digest}"
             exit 0
           fi
-          [ -n "$GH_TOKEN" ] || stop "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset)"
+          printf 'send=true\nref=%s\ndigest=%s\nwhat=%s\n' "$ref" "$digest" "ns-3 ${was} -> ${now}" >> "$GITHUB_OUTPUT"
+      - name: Bot token
+        if: steps.decide.outputs.send == 'true'
+        id: bot
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/bot-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+          repositories: benchmarks  # it only sends the event there (#1409)
+          permission-contents: write
+      - name: Tell the benchmarks
+        if: steps.decide.outputs.send == 'true'
+        id: benchmarks
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          REF: ${{ steps.decide.outputs.ref }}
+          DIGEST: ${{ steps.decide.outputs.digest }}
+          WHAT: ${{ steps.decide.outputs.what }}
+        run: |
+          set -euo pipefail
+          stop() {
+            echo "::error::$1"
+            { echo "**ns3-release $2:** $1."; echo; cat "$RUNNER_TEMP/by-hand.md"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          [ -n "$GH_TOKEN" ] || stop "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset)" "not sent"
           # a timeout may follow an event GitHub accepted
           timeout 45 gh api -X POST repos/swarm-routing/benchmarks/dispatches \
             -f event_type=ns3-release \
-            -f "client_payload[ref]=${ref}" \
-            -f "client_payload[digest]=${digest}" > /dev/null \
+            -f "client_payload[ref]=${REF}" \
+            -f "client_payload[digest]=${DIGEST}" > /dev/null \
             || stop "repository_dispatch ns3-release failed or timed out (the reason is above)" "may not have been sent"
-          say "Sent ns3-release to swarm-routing/benchmarks: ns-3 ${was} -> ${now}, ${ref}@${digest}"
+          echo "Sent ns3-release to swarm-routing/benchmarks: ${WHAT}, ${REF}@${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"

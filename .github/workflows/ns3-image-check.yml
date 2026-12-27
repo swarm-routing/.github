@@ -421,6 +421,9 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
+          repositories: sim-tools  # it only opens the RCAPA there (#1409)
+          permission-contents: read  # rcapa.py reads the register
+          permission-issues: write
       - name: The verdict on the PR; a move opens its RCAPA in sim-tools
         if: steps.gate.outputs.judge == 'true'
         env:

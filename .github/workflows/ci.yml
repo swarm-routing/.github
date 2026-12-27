@@ -73,6 +73,8 @@ jobs:
         run: python3 -I tools/release/test_release_benchmarks_step.py
       - name: ns-3 release event self-test (ns3-release.yml, swarm-routing/sim-containers#93)
         run: python3 -I tools/checks/test_ns3_release_event.py
+      - name: bot-token self-test (the inputs that narrow the App token, #1409)
+        run: python3 -I tools/checks/test_bot_token_action.py
       - name: sonar-triage self-test (tools/sonar-triage)
         run: python3 -I tools/sonar-triage/sonar_triage.py --self-test
       - name: org-bot self-test (tools/org-bot)
