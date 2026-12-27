@@ -247,6 +247,12 @@ the story; CONTRIBUTING holds the procedures it names.
   'repos/{owner}/{repo}/rules/branches/main'` does not list it), wait first
   with `python3 -I ../.github/tools/pr-status/pr_status.py gate REPO#N`,
   which waits for CodeRabbit alone (swarm-routing/.github#238).
+- CodeRabbit's hourly review limit counts per repository, not for the org:
+  plan about one requested review an hour in each, whatever the others do.
+  Reported by the orchestrating session for 2026-12-27, 15:08-15:12Z, all
+  requests from one account: a review started in eleven repositories, while a
+  second request was refused in AntHocNet (swarm-routing/AntHocNet#1460, for
+  59 minutes) and in sim-tools (swarm-routing/sim-tools#568).
 - Never add a `Signed-off-by` trailer, for the maintainer or anyone else: a
   DCO sign-off is a person's own certification (CONTRIBUTING "Outside
   contributions").
