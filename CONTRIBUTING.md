@@ -2507,7 +2507,7 @@ workflow's header has the snippet), so each release has both the module
 tarball and the image. Users verify a download with:
 
 ```bash
-sha256sum -c SHA256SUMS --ignore-missing
+grep ' <asset>$' SHA256SUMS | sha256sum -c -   # fails when the file is missing or renamed
 gh attestation verify <asset> --repo swarm-routing/<repo> \
   --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml
 gh attestation verify <asset> --repo swarm-routing/<repo> --predicate-type https://cyclonedx.org/bom \
