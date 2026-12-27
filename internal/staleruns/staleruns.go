@@ -19,7 +19,7 @@
 // A `dynamic` run's head_branch is `refs/pull/N/head`: it is resolved through
 // PR N, not as a branch name. By default it only reads; `--cancel` cancels
 // superseded and branch-gone runs, at most MaxCancels a run of the tool, each
-// only when the run, its ref and its PR, read again right before, still say
+// only when the repository, the run, its ref and its PR, read again right before, still say
 // so. GitHub accepts a cancel before the run ends, so it is "requested". A
 // private repository is "private repository N", its branches unnamed
 // (internal/repomask).
@@ -205,9 +205,7 @@ func (k *classifier) byBranch(run Run, branch string) (class, why string) {
 		return Unresolved, "the branch could not be read"
 	case ok && sha == run.HeadSHA:
 		return Current, "the branch's head"
-	case ok && run.Event == "push":
-		return Superseded, "the branch moved on"
-	case ok:
+	case ok && run.Event != "push":
 		prs, err := k.pulls(k.owner(), branch)
 		if err != nil || len(prs) == 0 {
 			return Unresolved, "the branch moved on, its PRs could not be read"
@@ -220,7 +218,10 @@ func (k *classifier) byBranch(run Run, branch string) (class, why string) {
 	if _, tag, err := k.ref("tags", branch); err != nil {
 		return Unresolved, "the tag could not be read"
 	} else if tag {
-		return Protected, "a tag"
+		return Protected, "a tag" // also when a branch has its name
+	}
+	if ok {
+		return Superseded, "the branch moved on"
 	}
 	if run.Event == "push" {
 		return Gone, "the branch was deleted"
@@ -356,7 +357,8 @@ func unfinished(c github.Client, full string) (all []Run, cut []string, err erro
 	return all, cut, nil
 }
 
-// stillStale reads the run, its ref and its PR again, nothing from a cache:
+// stillStale reads the repository (its default branch may have changed), the
+// run, its ref and its PR again, nothing from a cache:
 // "" when the run is unfinished and still stale, else why it is left alone.
 func stillStale(c github.Client, r Repo, id int64) (string, error) {
 	data, err := c.Do("GET", fmt.Sprintf("repos/%s/actions/runs/%d", r.FullName, id), nil)
@@ -370,7 +372,17 @@ func stillStale(c github.Client, r Repo, id int64) (string, error) {
 	if run.Status == "completed" {
 		return "already finished", nil
 	}
-	if class, _ := newClassifier(c, r).classify(run); class != Superseded && class != Gone {
+	if data, err = c.Do("GET", "repos/"+r.FullName, nil); err != nil {
+		return "", err
+	}
+	var now Repo
+	if err := json.Unmarshal(data, &now); err != nil {
+		return "", err
+	}
+	if now.FullName != r.FullName || now.DefaultBranch == "" {
+		return "", fmt.Errorf("the repository's answer is not usable")
+	}
+	if class, _ := newClassifier(c, now).classify(run); class != Superseded && class != Gone {
 		return "kept: now " + class, nil
 	}
 	return "", nil
@@ -380,11 +392,13 @@ func stillStale(c github.Client, r Repo, id int64) (string, error) {
 // requested", "force-cancel requested" where it answered 409, "zombie" when it
 // refuses both while the run is unfinished, or stillStale's reason to leave it.
 func cancel(c github.Client, r Repo, id int64) (string, error) {
+	post := c
+	post.Once = true // after a rate-limit wait the run may be current
 	for _, how := range []string{"cancel", "force-cancel"} {
 		if why, err := stillStale(c, r, id); err != nil || why != "" {
 			return why, err
 		}
-		_, err := c.Do("POST", fmt.Sprintf("repos/%s/actions/runs/%d/%s", r.FullName, id, how), nil)
+		_, err := post.Do("POST", fmt.Sprintf("repos/%s/actions/runs/%d/%s", r.FullName, id, how), nil)
 		if err == nil {
 			return how + " requested", nil
 		}

@@ -79,6 +79,7 @@ var cases = []struct {
 	{run(29, "release", "v1.2.3", "old"), Protected},
 	{run(30, "workflow_run", "claude/deleted", "old"), Protected},
 	{run(31, "pull_request_target", "claude/deleted", "old"), Protected},
+	{run(32, "push", "v2", "old"), Protected}, // a tag, and a branch of that name moved on
 	// kept: not readable, or no PR says when the branch went
 	{run(40, "pull_request", "claude/broken", "x"), Unresolved},
 	{run(41, "pull_request", "claude/nopr", "x"), Unresolved},
@@ -155,6 +156,8 @@ func org() *fake {
 		"alpha/actions/runs?status=queued&per_page=100&page=1":      `{"workflow_runs":[` + strings.Join(runs, ",") + `]}`,
 		"alpha/actions/runs?status=in_progress&per_page=100&page=1": `{"workflow_runs":[` + runs[0] + `]}`, // moved between two listings
 		"alpha/git/ref/heads/claude/x":                              ref("new"),
+		"alpha/git/ref/tags/v2":                                     ref("t"),
+		"alpha/git/ref/heads/v2":                                    ref("new"),
 		"alpha/git/ref/tags/v1.2.3":                                 ref("t"),
 		"alpha/pulls/7":                                             pr("open", "claude/x", "new", own),
 		"alpha/pulls/8":                                             pr("closed", "claude/merged", "m", own),
@@ -305,6 +308,10 @@ func TestCancelReadsAgain(t *testing.T) {
 		{"the run finished", "3", func(f *fake) { f.routes["alpha/actions/runs/3"] = done(f.routes["alpha/actions/runs/3"]) }, "already finished"},
 		{"the run cannot be read", "3", func(f *fake) { f.status["GET alpha/actions/runs/3"] = 500 }, "FAILED: "},
 		{"the branch cannot be read", "3", func(f *fake) { f.status["GET alpha/git/ref/heads/claude/x"] = 500 }, "kept: now unresolved"},
+		{"the branch is the default one now", "3", func(f *fake) {
+			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"claude/x"}`
+		}, "kept: now protected"},
+		{"the repository cannot be read", "3", func(f *fake) { f.status["GET alpha"] = 500 }, "FAILED: "},
 	} {
 		f := org()
 		first := true
@@ -342,6 +349,17 @@ func TestIncompleteListing(t *testing.T) {
 	}
 }
 
+// A rate-limited cancel is not sent again after the wait: the run may be
+// current by then.
+func TestCancelIsSentOnce(t *testing.T) {
+	f := org()
+	f.status["POST alpha/actions/runs/2/cancel"] = 429
+	_, out := sweep(t, f, "--cancel", "--repos", "alpha")
+	if n := strings.Count(strings.Join(f.posts, " ")+" ", "runs/2/cancel "); n != 1 || !strings.Contains(out, "HTTP 429") {
+		t.Errorf("sent %d times\n%s", n, out)
+	}
+}
+
 func TestCancelIsBounded(t *testing.T) {
 	f := org()
 	var runs []string
@@ -353,7 +371,7 @@ func TestCancelIsBounded(t *testing.T) {
 	f.routes["alpha/actions/runs?status=queued&per_page=100&page=2"] = `{"workflow_runs":[` + strings.Join(runs[100:], ",") + `]}`
 	_, out := sweep(t, f, "--cancel", "--repos", "alpha")
 	if len(f.posts) != MaxCancels || !strings.Contains(out, "3 left for the next run") {
-		t.Errorf("%d cancels\n%s", len(f.posts), out[len(out)-300:])
+		t.Errorf("%d cancels\n%s", len(f.posts), out[max(0, len(out)-300):])
 	}
 }
 

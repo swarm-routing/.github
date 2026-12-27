@@ -29,13 +29,16 @@ type Client struct {
 	UserAgent string
 	HTTP      *http.Client
 	Sleep     func(time.Duration)
+	// Once: never send a request again after a rate-limit answer, for a write
+	// whose reason to be sent may not hold after the wait.
+	Once bool
 }
 
 // MaxBody bounds the bytes read from one answer.
 const MaxBody = 8 << 20
 
 // MaxCooldown bounds the wait after a rate-limit answer; the request is then
-// sent once more. A longer cooldown, or a second rate-limit answer, is
+// sent once more, unless Client.Once. A longer cooldown, or a second rate-limit answer, is
 // returned as the error it is.
 const MaxCooldown = 60 * time.Second
 
@@ -69,7 +72,7 @@ func (c Client) Do(method, path string, body any) ([]byte, error) {
 	}
 	for attempt := 1; ; attempt++ {
 		data, wait, err := c.once(method, path, payload)
-		if wait == 0 || attempt == 2 || wait > MaxCooldown {
+		if wait == 0 || attempt == 2 || c.Once || wait > MaxCooldown {
 			return data, err
 		}
 		if c.Sleep != nil {
