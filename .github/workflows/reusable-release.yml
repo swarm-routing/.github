@@ -1047,6 +1047,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           first="$(cut -d' ' -f3- "$REL/SHA256SUMS" | grep -vxF "${NAME}-${VER}.cdx.json" | head -n1)"
+          pattern="$(printf '%s\n' "$first" | sed 's/[][\.*^$]/\\&/g')"  # the name as grep reads it literally
           {
             cat "$META/changes.md"
             echo
@@ -1060,7 +1061,7 @@ jobs:
             echo
             echo '```'
             # The file by name: --ignore-missing passes when it is missing or renamed (#1430).
-            echo "grep ' ${first}\$' SHA256SUMS | sha256sum -c -   # in the directory you downloaded to; the same for any other asset"
+            echo "grep ' ${pattern}\$' SHA256SUMS | sha256sum -c -   # in the directory you downloaded to; the same for any other asset"
             echo '```'
             echo
             echo "Every asset carries signed SLSA build provenance (\`${NAME}-${VER}.intoto.jsonl\`, and the Sigstore bundle \`${NAME}-${VER}.sigstore.json\`) and is described by a CycloneDX SBOM (\`${NAME}-${VER}.cdx.json\`). With the GitHub CLI, for any asset, e.g. \`${first}\`:"

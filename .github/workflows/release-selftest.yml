@@ -129,7 +129,7 @@ jobs:
           grep -q '^## v0.1.0 ' notes.md
           # never empty notes (#524): something under the heading, above the verify block
           awk '/^## Verify your download/ { exit } NR > 1 && NF { f = 1 } END { exit !f }' notes.md
-          grep -qF "grep ' fixture-0.1.0.tar.gz\$' SHA256SUMS | sha256sum -c -" notes.md
+          grep -qF "grep ' fixture-0\.1\.0\.tar\.gz\$' SHA256SUMS | sha256sum -c -" notes.md
           grep -qF "gh attestation verify fixture-0.1.0.tar.gz --repo ${REPO} --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml" notes.md
           grep -qF 'predicate-type https://cyclonedx.org/bom' notes.md
           grep -qF -- '--bundle github-0.1.0.sigstore.json' notes.md

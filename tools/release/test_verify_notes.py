@@ -9,7 +9,9 @@ pytest.
 
 Covered: the command passes with the archive there, alone or beside the other
 assets, and fails when the archive is missing, renamed or altered (with
-`--ignore-missing` a missing one passed as long as the SBOM was there). No
+`--ignore-missing` a missing one passed as long as the SBOM was there). It
+selects that file's line only: a name with brackets, and one that differs from
+another listed name in a character a pattern would match. No
 instruction in CONTRIBUTING.md or a workflow uses `--ignore-missing`."""
 
 import hashlib
@@ -27,16 +29,23 @@ WORKFLOW = ROOT / ".github/workflows/reusable-release.yml"
 STEP = "Release notes, with the verify commands"
 ARCHIVE, SBOM = "demo-1.0.0.tar.gz", "demo-1.0.0.cdx.json"
 FILES = {ARCHIVE: b"archive\n", SBOM: b"{}\n", ARCHIVE + ".sig": b"signature\n"}
+# archives whose name is also a pattern, each beside a name that pattern matches
+PATTERNS = (
+    ("demo-1.0.0[linux].tar.gz", "demo-1.0.0l.tar.gz"),
+    ("demo-1.0.0.tar.gz", "demo-1.0.0.tar_gz"),
+    ("demo-1.0.0*.tar.gz", "demo-1.0.00.tar.gz"),
+    ("demo^1.0.0$x.tar.gz", "demo^1.0.0$x_tar.gz"),
+)
 
 
-def notes(tmp):
-    """The notes the step writes for a release of FILES."""
+def notes(tmp, release):
+    """The notes the step writes for a release of these files, and its SHA256SUMS."""
     rel, meta = tmp / "release", tmp / "meta"
     rel.mkdir()
     meta.mkdir()
     (meta / "changes.md").write_text("## v1.0.0\n")
     (rel / "SHA256SUMS").write_text(
-        "".join(f"{hashlib.sha256(b).hexdigest()}  {n}\n" for n, b in sorted(FILES.items()))
+        "".join(f"{hashlib.sha256(b).hexdigest()}  {n}\n" for n, b in sorted(release.items()))
     )
     steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["attest"]["steps"]
     script = next(s["run"] for s in steps if s.get("name") == STEP)
@@ -64,7 +73,7 @@ def main():
         print(f"{'ok  ' if good else 'FAIL'} {name}")
 
     with tempfile.TemporaryDirectory() as t:
-        text, sums = notes(pathlib.Path(t))
+        text, sums = notes(pathlib.Path(t), FILES)
     commands = [line for line in text.splitlines() if "sha256sum -c" in line]
     check("the notes print one checksum command", len(commands) == 1)
     everything = dict(FILES)
@@ -90,6 +99,25 @@ def main():
         passed = got.returncode == 0 and f"{ARCHIVE}: OK" in got.stdout
         check(
             f"{name}: {'passes' if want else 'fails'}", passed == want and (want or got.returncode)
+        )
+
+    for archive, similar in PATTERNS:
+        with tempfile.TemporaryDirectory() as t:
+            text, sums = notes(pathlib.Path(t), {archive: b"archive\n", similar: b"other\n"})
+        printed = [line for line in text.splitlines() if "sha256sum -c" in line]
+        with tempfile.TemporaryDirectory() as t:
+            (pathlib.Path(t) / archive).write_bytes(b"archive\n")
+            (pathlib.Path(t) / "SHA256SUMS").write_text(sums)
+            got = subprocess.run(
+                ["bash", "-c", "\n".join(printed)],
+                cwd=t,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        check(
+            f"{archive} beside {similar}: that file alone",
+            got.returncode == 0 and got.stdout == f"{archive}: OK\n",
         )
 
     texts = [ROOT / "CONTRIBUTING.md", *(ROOT / ".github/workflows").glob("*.yml")]
