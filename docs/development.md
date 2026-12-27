@@ -139,7 +139,7 @@ tools/checks/check-headers-repo.sh   # licence headers, as ci.yml runs them (dua
 | `ci.yml` | `lint` | licence headers, every tool's self-test, the profile table, the forms, labels and style files parse, actionlint | yes |
 | `ci.yml` | `python / python` | ruff and the Python tests with coverage | yes |
 | `ci.yml` | `title / title` | the PR title is a lowercase Conventional Commit | yes |
-| `review-gate.yml` | `review / coderabbit` | CodeRabbit has reviewed the PR | yes |
+| `review-gate.yml` | `review / coderabbit` | CodeRabbit has reviewed the PR, on any of its commits | yes |
 | `ns3-image-selftest.yml`, `benchmark-cell-selftest.yml`, `release-selftest.yml` | | the reusable image, benchmark-cell and release workflows on fixtures | no |
 | `go-ci-selftest.yml` | | `reusable-go-ci.yml` on a passing and a failing fixture module | no |
 | `ci-tools-image.yml` | | the Go tools and the `ci-tools` image: build once, test by digest, promote on `main` | no |

@@ -632,27 +632,34 @@ defaults in `templates/agents/agent-defaults.md`).
   `review / coderabbit` job (`templates/workflows/review-gate.yml` in every
   adopting repository, on `reusable-review-gate.yml` and `pr_status.py
   gate`, with `require-head-review: true` as the template sets it) passes
-  only once CodeRabbit has reviewed the PR's head commit (a
-  review on it, or its summary comment marking it reviewed, "No actionable
-  comments" included), for a draft, or for org-bot's PRs (opened by
-  `swarm-routing-bot[bot]` from an `org-bot/` or `bot/` branch: rendered from
-  templates reviewed here, and skipped by CodeRabbit as a bot's), or for
-  Dependabot's PRs whose head commit carries an APPROVED review from a user
-  with write access or more (input `approved-bot-authors`, default
-  `dependabot[bot]`; CodeRabbit skips them as a bot's; a new push needs a new
-  approval; maintainer decision of 2026-12-09, #1230). A rate
-  limit, a skipped review ("Auto incremental reviews are disabled" after a
-  new push) or a review of an older head is no pass: the gate waits 30
+  only on **one full CodeRabbit review of the PR, on any of its commits**
+  (maintainer decision of 2026-12-25, #1354: a fix push needs no second review,
+  since CodeRabbit's review limit is the bottleneck; from #507 until then it
+  asked for a review of the head). The gate does not read the review threads:
+  the ruleset holds the merge until each one is resolved
+  (`required_review_thread_resolution`, in every profile with a ruleset). A
+  full review is a review with a body, or its summary comment marking a commit
+  reviewed ("No actionable comments" included); its reply inside a thread,
+  which GitHub stores as a review with an empty body, is none. It also passes
+  for a draft, for org-bot's PRs (opened by `swarm-routing-bot[bot]` from an
+  `org-bot/` or `bot/` branch: rendered from templates reviewed here, and
+  skipped by CodeRabbit as a bot's), and for Dependabot's PRs whose head commit
+  carries an APPROVED review from a user with write access or more (input
+  `approved-bot-authors`, default `dependabot[bot]`; CodeRabbit skips them as a
+  bot's; a new push needs a new approval; maintainer decision of 2026-12-09,
+  #1230). A rate limit or a skipped review is no pass: the gate waits 30
   minutes, then fails with CodeRabbit's reason and one comment on the head;
-  comment `@coderabbitai review` (after a rate limit, once it resets) and,
-  once the head is reviewed, re-run the failed job (maintainer decision on
-  #507, 2026-12-02; until then it passed, #294). In a merge group it passes
-  at once. Where
-  `review / coderabbit` is in `[settings]` `required_checks`, auto-merge and
-  the queue wait for the review by themselves, org-bot's PRs included. Since
-  2026-11-12 it is required in every adopting repository (applied by
-  `repo-settings`), so there auto-merge may be enabled when the PR opens;
-  where it is not listed in the live rules yet, the rule above still holds.
+  comment `@coderabbitai review` (after a rate limit, once it resets) and, once
+  the PR is reviewed, re-run the failed job (maintainer decision on #507,
+  2026-12-02; until then it passed, #294). Changes pushed after the review are
+  read by no second reviewer, so keep them to the fixes, and ask for a new
+  review (`@coderabbitai review`) when they are more than that. In a merge
+  group it passes at once. Where `review / coderabbit` is in `[settings]`
+  `required_checks`, auto-merge and the queue wait for the review by
+  themselves, org-bot's PRs included. Since 2026-11-12 it is required in every
+  adopting repository (applied by `repo-settings`), so there auto-merge may be
+  enabled when the PR opens; where it is not listed in the live rules yet, the
+  rule above still holds.
 - **Only the required checks gate a merge.** They are the ones in the
   repository's `[settings]` `required_checks` (live:
   `gh api 'repos/{owner}/{repo}/rules/branches/main'`). A red or pending

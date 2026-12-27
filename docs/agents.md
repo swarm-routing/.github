@@ -235,12 +235,13 @@ the story; CONTRIBUTING holds the procedures it names.
   disables auto-merge or removes it from the queue, and re-enables only
   after `dco` passed on the new head.
 - `review / coderabbit` is a required check (the review gate,
-  swarm-routing/.github#294): it passes once CodeRabbit has reviewed the PR,
-  once it says it will not, for a draft, or 30 minutes after the PR opened
-  (then with one comment). So auto-merge may be enabled at once: the merge
-  waits for the gate, and the ruleset holds it while a CodeRabbit thread is
-  unresolved. Still read every thread and fix or answer it before resolving;
-  call a PR free of threads only after CodeRabbit has posted and
+  swarm-routing/.github#294): it passes on one full CodeRabbit review of the
+  PR, on any of its commits (swarm-routing/.github#1354), or for a draft; a
+  rate limit or a skipped review fails it after 30 minutes (then with one
+  comment). A fix push needs no second review. So auto-merge may be enabled at
+  once: the merge waits for the gate, and the ruleset holds it while a thread
+  is unresolved. Still read every thread and fix or answer it before
+  resolving; call a PR free of threads only after CodeRabbit has posted and
   `pulls/N/comments` and the reviews show none
   (swarm-routing/ns3-upstream-report#41).
   Where the gate is not required yet (`gh api
@@ -351,7 +352,7 @@ AGENTS.md line is the short form of the first six.
   not "auto-merge off". Disabling auto-merge does not take the PR out of the
   queue. Read the queue with `pr_status.py queued REPO#N`.
 - **A repository without a merge queue whose `review / coderabbit` gate is
-  required and checks the head (`require-head-review: true`, the current
+  required and strict (`require-head-review: true`, the current
   template; not a repository whose `.github/org-sync.lock` still pins the
   old gate, below): enable auto-merge (squash) as soon as the PR is
   opened.** GitHub refuses to enable auto-merge on a PR that is already
@@ -359,18 +360,20 @@ AGENTS.md line is the short form of the first six.
   refused by the session's permissions, so a PR that waited until green
   needs the maintainer's hand merge (swarm-routing/POSANT#90,
   swarm-routing/POSANT#92). That gate is what holds the merge for
-  CodeRabbit's review of the head. Worker briefs for such repositories
-  (POSANT today) say "enable auto-merge at PR open", not "do not merge".
-  Elsewhere the rules of CONTRIBUTING "Merge when CI is green" stand:
-  auto-merge only after CodeRabbit's review of the head and its threads.
+  CodeRabbit's review; the ruleset holds open threads. Worker briefs for such
+  repositories (POSANT today) say "enable auto-merge at PR open", not "do not
+  merge". Elsewhere the rules of CONTRIBUTING "Merge when CI is green" stand:
+  auto-merge only after CodeRabbit's review and its threads.
   In every repository without a queue, auto-merge at open included, a PR
   whose base changed what it touches is updated first, and such PRs merge
   one at a time, each after CI on the updated branch (`pr_status.py
   merge`); auto-merge does not waive that. An after-the-fact review PR
   (above) never gets auto-merge: it must never merge.
-- **A green `review / coderabbit` is not proof of a review** where the
-  repository's `.github/org-sync.lock` still pins the old gate. Look for a
-  CodeRabbit review, or its summary comment, that covers the head commit.
+- **A green `review / coderabbit` is not proof that the head was reviewed.**
+  It means one full review on some commit of the PR
+  (swarm-routing/.github#1354), and not even that where the repository's
+  `.github/org-sync.lock` still pins the old gate. `reviewed <sha7>` in the
+  job's log names the reviewed commit; read what was pushed after it.
 - **The PR-posting layer can rewrite the closing lines.** The "Generated with
   Claude Code" line and the session link can come out as the plain footer,
   and re-reading or patching the body does not always restore them. Check

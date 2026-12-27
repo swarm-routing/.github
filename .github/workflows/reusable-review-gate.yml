@@ -7,10 +7,14 @@ name: Reusable review gate
 # stop every merge: #238), so without this a PR whose checks finish first,
 # org-bot's included, merges unreviewed.
 #
-# With `require-head-review: true` (#507, the org-sync caller's setting) this
-# job passes only once CodeRabbit has reviewed the PR's head commit (a review
-# on it, or its summary comment marking it reviewed, "No actionable comments"
-# included), for a PR one of `bot-authors` opened from a branch under one of
+# With `require-head-review: true` (#507, the org-sync caller's setting; its
+# name is from when only a review of the head passed) this job passes only on
+# one full CodeRabbit review of the PR, on any of its commits (#1354,
+# maintainer decision of 2026-12-25: a fix push needs no second review). A full
+# review is a review with a body, or its summary comment marking a commit
+# reviewed ("No actionable comments" included); its reply inside a thread,
+# which GitHub stores as a review with an empty body, is not. It also passes
+# for a PR one of `bot-authors` opened from a branch under one of
 # `bot-branches` (org-bot's refresh PRs, rendered from templates reviewed
 # here), for a PR one of `approved-bot-authors` opened (Dependabot's, which
 # CodeRabbit skips as a bot's) whose head commit carries an APPROVED review
@@ -18,7 +22,8 @@ name: Reusable review gate
 # approval), or for a draft (it runs again when the PR is marked ready). A rate
 # limit or a skipped review is no pass: the job waits `timeout-minutes` from
 # its start, then fails with CodeRabbit's reason and one comment per head
-# asking for the review (`@coderabbitai review`) and a re-run of the failed job.
+# asking for the review (`@coderabbitai review`) and a re-run of the failed
+# job.
 #
 # With the default `false`, the contract from before #507 (#294): it passes
 # once CodeRabbit has reviewed the PR, once it said it will not (a skipped
@@ -26,8 +31,9 @@ name: Reusable review gate
 # after the PR opened, leaving one comment then.
 #
 # Unresolved threads are held by the ruleset
-# (`required_review_thread_resolution`), not here. In a merge group it passes
-# at once: the PR passed this gate before it was queued.
+# (`required_review_thread_resolution`, true in every profile with a ruleset:
+# repo_settings.py's self-test), not here. In a merge group it passes at once:
+# the PR passed this gate before it was queued.
 #
 # The wait is `tools/pr-status/pr_status.py gate`, read-only; its self-test
 # covers every outcome (`python3 -I tools/pr-status/pr_status.py --self-test`).
@@ -58,7 +64,7 @@ on:
         type: number
         default: 30
       require-head-review:
-        description: 'Pass only on CodeRabbit''s review of the head commit (or an exempt bot''s PR); a rate limit or a skipped review fails after timeout-minutes (#507). false keeps the contract of #294'
+        description: 'Pass only on one full CodeRabbit review of the PR, on any of its commits (#1354), or on an exempt bot''s PR; a rate limit or a skipped review fails after timeout-minutes (#507). false keeps the contract of #294'
         type: boolean
         default: false
       org-ref:
@@ -160,8 +166,8 @@ jobs:
               ;;
             unreviewed:*)
               echo "::error::$result (swarm-routing/.github#507)"
-              comment_once "<!-- review-gate: unreviewed $HEAD_SHA -->" "CodeRabbit has not reviewed ${HEAD_SHA:0:7}, the head of this PR, so \`review / coderabbit\` failed (swarm-routing/.github#507): ${result#unreviewed: }.
-          A rate limit or a skipped review is no pass. Comment \`@coderabbitai review\` (after a rate limit, once it resets), then re-run the failed job of $RUN_URL once CodeRabbit has reviewed this head."
+              comment_once "<!-- review-gate: unreviewed $HEAD_SHA -->" "CodeRabbit has not reviewed this PR (head ${HEAD_SHA:0:7}), so \`review / coderabbit\` failed (swarm-routing/.github#507): ${result#unreviewed: }.
+          A rate limit or a skipped review is no pass. Comment \`@coderabbitai review\` (after a rate limit, once it resets), then re-run the failed job of $RUN_URL once CodeRabbit has reviewed the PR."
               exit 1
               ;;
             *) exit "$rc" ;;

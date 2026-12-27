@@ -65,10 +65,14 @@ check, and an absent or failing CodeRabbit never holds a PR.
 `reusable-review-gate.yml` runs it on every PR, so auto-merge and the merge
 queue wait for CodeRabbit too. It polls one PR every `--interval` seconds and
 prints one line. With `--require-head` (#507; the workflow's
-`require-head-review`) it passes (exit 0) only on `reviewed <sha7>`: CodeRabbit has
-reviewed the PR's head commit, by a review on that commit or by its summary
-comment marking that commit reviewed ("No actionable comments" included); a
-review of an older head does not count (#507). Its check run does not count
+`require-head-review`; both names are from #507, when only a review of the head
+passed) it passes (exit 0) only on `reviewed <sha7>`: one full CodeRabbit review
+of the PR, on any of its commits (#1354, maintainer decision of 2026-12-25: a
+fix push needs no second review; the ruleset holds the merge while a review
+thread is open, `required_review_thread_resolution`). A full review is a
+review with a body, or its summary comment marking a commit reviewed ("No
+actionable comments" included); its reply inside a thread, which GitHub stores
+as a review with an empty body, is not. Its check run does not count
 either: it completes `neutral` on a rate limit and `skipped` on a skipped
 review. It also passes on `exempt: ...` (a PR opened by one of `--bot-authors`
 from a branch under one of `--bot-branches`: org-bot's refresh PRs, rendered
@@ -908,30 +912,39 @@ def is_coderabbit_user(item):
     return user.get("login") == CODERABBIT and user.get("type", "Bot") == "Bot"
 
 
-def summary_reviewed(body, sha):
-    """Whether a CodeRabbit summary comment marks `sha` reviewed (#507)."""
+def summary_reviewed(body):
+    """The commit a CodeRabbit summary comment marks reviewed, or "" (#507)."""
     for m in COVERAGE.finditer(body or ""):
         try:
             cov = json.loads(m.group(1))
         except ValueError:
             continue
-        if cov.get("coveredCommitId") == sha and cov.get("kind") == "reviewed":
-            return True
-    return not NOTICE.search(body or "") and sha in ASSESSED.findall(body or "")
+        sha = cov.get("coveredCommitId")
+        if cov.get("kind") == "reviewed" and re.fullmatch(r"[0-9a-f]{40}", str(sha)):
+            return sha
+    assessed = [] if NOTICE.search(body or "") else ASSESSED.findall(body or "")
+    return assessed[-1] if assessed else ""
 
 
-def coderabbit_reviewed_head(gh, repo, number, sha):
-    """Whether CodeRabbit reviewed the commit `sha` itself (#507): a review on
-    it, or its summary comment marking it reviewed. A review of an older head,
-    a rate-limit or skip notice and its check run (`neutral` on a rate limit,
-    `skipped` on a skip) are not that review."""
-    for r in gh.paged(f"repos/{repo}/pulls/{number}/reviews"):
-        if is_coderabbit_user(r) and r.get("commit_id") == sha:
-            return True
-    return any(
-        is_coderabbit_user(c) and summary_reviewed(c.get("body"), sha)
+def coderabbit_full_review(gh, repo, number):
+    """The commit of CodeRabbit's latest full review of the PR, or "" (#1354):
+    a review with a body, on any commit of the PR, or its summary comment
+    marking a commit reviewed. Its reply inside a thread, which GitHub stores
+    as a review with an empty body, a rate-limit or skip notice, and its check
+    run (`neutral` on a rate limit, `skipped` on a skip) are not a review."""
+    full = [
+        r.get("commit_id") or ""
+        for r in gh.paged(f"repos/{repo}/pulls/{number}/reviews")
+        if is_coderabbit_user(r) and (r.get("body") or "").strip()
+    ]
+    if any(full):
+        return [sha for sha in full if sha][-1]  # oldest first
+    marked = [
+        summary_reviewed(c.get("body"))
         for c in gh.paged(f"repos/{repo}/issues/{number}/comments")
-    )
+        if is_coderabbit_user(c)
+    ]
+    return next((sha for sha in marked if sha), "")
 
 
 def split_list(text):
@@ -997,9 +1010,9 @@ def gate_poll(gh, repo, n, args):
     exempt = bot_exempt(pr, args)
     if exempt:
         return exempt, ""
-    sha = pr["head"]["sha"]
-    if coderabbit_reviewed_head(gh, repo, n, sha):
-        return f"reviewed {sha[:7]}: CodeRabbit reviewed the head commit", ""
+    sha = coderabbit_full_review(gh, repo, n)
+    if sha:
+        return f"reviewed {sha[:7]}: CodeRabbit reviewed the PR", ""
     approved = approved_at_head(gh, pr, repo, args)
     if approved:
         return approved, ""
@@ -1050,11 +1063,11 @@ def legacy_gate(args, gh, sleep, clock, wall):
 
 
 def cmd_gate(args, gh, sleep=time.sleep, clock=time.monotonic, wall=time.time):
-    """Wait for CodeRabbit's review of one PR's head; print one line (#294, #507).
+    """Wait for CodeRabbit's review of one PR; print one line (#294, #507, #1354).
 
-    With `--require-head`: exit 0 on `reviewed`, `exempt` or `draft`; 1 on
-    `unreviewed` once `--timeout` seconds have passed since the gate started (a
-    rate limit or a skipped review is waited out, never a pass). A failed
+    With `--require-head`: exit 0 on `reviewed`, `exempt`, `approved` or
+    `draft`; 1 on `unreviewed` once `--timeout` seconds have passed since the
+    gate started (a rate limit or a skipped review is waited out, never a pass). A failed
     GitHub read (a 502, a rate limit) is retried at the next poll; reads
     failing until the time-out are `unreviewed` too. Without it, the contract
     from before #507 (`legacy_gate`). A missing PR raises Failure."""
@@ -1077,7 +1090,7 @@ def cmd_gate(args, gh, sleep=time.sleep, clock=time.monotonic, wall=time.time):
             return 0
         if elapsed >= args.timeout:
             line = (
-                f"unreviewed: CodeRabbit has not reviewed the head {elapsed:.0f}s after the gate "
+                f"unreviewed: CodeRabbit has not reviewed the PR {elapsed:.0f}s after the gate "
                 f"started ({why or 'no review yet'}); ask with `@coderabbitai review`, "
                 "then re-run this check"
             )
@@ -1329,8 +1342,9 @@ def parser():
     g.add_argument(
         "--require-head",
         action="store_true",
-        help="pass only on CodeRabbit's review of the head commit or an exempt bot's PR; "
-        "fail after --timeout (#507)",
+        help="pass only on a full CodeRabbit review of the PR, on any of its commits, or on an "
+        "exempt bot's PR; fail after --timeout (#507, #1354; the name is from #507, when only "
+        "a review of the head passed)",
     )
     g.add_argument(
         "--bot-authors",
@@ -1594,7 +1608,12 @@ class FakeGitHub(GitHub):
 
 
 OK_RUN = {"name": "ci", "status": "completed", "conclusion": "success"}
-CR_REVIEW = {"user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "commit_id": "0" * 40}
+CR_REVIEW = {
+    "user": {"login": "coderabbitai[bot]"},
+    "state": "COMMENTED",
+    "commit_id": "0" * 40,
+    "body": "**Actionable comments posted: 1**",
+}
 
 
 class SimGitHub(GitHub):
@@ -2696,7 +2715,14 @@ def self_test():
     tip, old = "a" * 40, "0" * 40  # the head and an older commit
 
     def gate(
-        prfields, reviews, comments=(), checks=None, timeout=1800, events=(), extra=(), perms=None
+        prfields,
+        reviews,
+        comments=(),
+        checks=None,
+        timeout=1800,
+        events=(),
+        extra=(),
+        perms=None,
     ):
         data = {}
         for who, perm in (perms or {}).items():
@@ -2779,21 +2805,34 @@ def self_test():
     check(
         "gate: a rate limit (check run neutral, head named in the notice) waits, then fails",
         rc == 1
-        and out.startswith("unreviewed: CodeRabbit has not reviewed the head 1800s")
+        and out.startswith("unreviewed: CodeRabbit has not reviewed the PR 1800s")
         and "(Review limit reached)" in out
         and len(slept) == 59,  # the fake clock moves 30 s at each read, the first included
     )
     skipped = [{"name": "CodeRabbit", "status": "completed", "conclusion": "skipped"}]
-    rc, out, _ = gate({}, [[CR_REVIEW]], comments=[incremental], checks=skipped)
+    # #1354: one full review on any commit; the ruleset holds open threads
+    reply = dict(on_head, body="")  # how GitHub stores CodeRabbit's reply in a thread
+    rc, out, slept = gate({}, [[CR_REVIEW]], comments=[incremental], checks=skipped)
     check(
-        "gate: an incremental skip after a review of an older head fails",
-        rc == 1 and "(Review skipped)" in out,
+        "gate: a full review of an older commit passes",
+        rc == 0 and out.startswith("reviewed 0000000") and slept == [],
     )
-    rc, out, _ = gate({}, [[CR_REVIEW]], comments=[summary("", "", reviewed=old)])
+    rc, out, _ = gate({}, [[CR_REVIEW, reply]])
     check(
-        "gate: a review and a summary of an older head fail",
-        rc == 1 and "(no review yet)" in out,
+        "gate: with a thread reply on the head too, it names the reviewed commit",
+        rc == 0 and out.startswith("reviewed 0000000"),
     )
+    rc, out, _ = gate({}, [[reply]], timeout=60)
+    check(
+        "gate: only a thread reply (an empty body) is no review",
+        rc == 1 and out.startswith("unreviewed:") and "(no review yet)" in out,
+    )
+    rc, out, _ = gate({}, [[reply]], comments=[rate_limited], checks=neutral, timeout=60)
+    check("gate: a thread reply and a rate limit fail", rc == 1 and "(Review limit reached)" in out)
+    rc, out, _ = gate({}, [[]], comments=[summary("", "", reviewed=old)])
+    check("gate: a summary marking an older commit reviewed passes", rc == 0)
+    rc, out, _ = gate({}, [[]], comments=[bot_skip], checks=skipped, timeout=60)
+    check("gate: a skipped review alone fails", rc == 1 and "(Review skipped)" in out)
     org_bot = {"user": {"login": "swarm-routing-bot[bot]"}}
     org_bot["head"] = {"sha": tip, "ref": "org-bot/epics-04a85c00"}
     rc, out, slept = gate(org_bot, [[]], comments=[bot_skip], checks=skipped)

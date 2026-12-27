@@ -2,8 +2,9 @@
 name: review
 
 # A wait for CodeRabbit's review (swarm-routing/.github#294, #507): the
-# required check `review / coderabbit` passes once CodeRabbit has reviewed the
-# PR's head commit, for a draft, or for org-bot's PRs; a rate limit or a
+# required check `review / coderabbit` passes on one full CodeRabbit review of
+# the PR, on any of its commits (swarm-routing/.github#1354; the ruleset holds
+# open review threads), for a draft, or for org-bot's PRs; a rate limit or a
 # skipped review is no pass: 30 minutes on it fails, with one comment asking
 # for the review and a re-run. Auto-merge and the merge queue wait for it.
 on:
