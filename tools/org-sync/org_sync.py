@@ -836,14 +836,23 @@ def history():
         org_git("fetch", "-q", "--unshallow", "origin")
 
 
+# a file of this repository an action runs from its own checkout
+ACTION_FILE = re.compile(r"\$\{?GITHUB_ACTION_PATH\}?/\.\./\.\./\.\./([\w./-]+)")
+
+
 def reusable_paths(rev):
-    """The workflows of this repository at `rev` that others call, and its actions."""
+    """The workflows of this repository at `rev` that others call, its actions, and
+    the files those run from outside their own directory (a caller's pin names
+    these too, swarm-routing/.github#1370)."""
     names = org_git("ls-tree", "--name-only", f"{rev}:.github/workflows").stdout.split()
     out = [".github/actions"]
     for name in names:
         r = org_git("show", f"{rev}:.github/workflows/{name}")
         if r.returncode == 0 and re.search(r"^[ \t]*workflow_call:", r.stdout, re.M):
             out.append(f".github/workflows/{name}")
+    for name in org_git("ls-tree", "--name-only", f"{rev}:.github/actions").stdout.split():
+        r = org_git("show", f"{rev}:.github/actions/{name}/action.yml")
+        out += [p for p in ACTION_FILE.findall(r.stdout) if p not in out]
     return out
 
 
