@@ -101,6 +101,7 @@ def main():
             f"{name}: {'passes' if want else 'fails'}", passed == want and (want or got.returncode)
         )
 
+    # ubuntu-26.04's sha256sum (uutils 0.10) prints a name with special characters in quotes
     for archive, similar in PATTERNS:
         with tempfile.TemporaryDirectory() as t:
             text, sums = notes(pathlib.Path(t), {archive: b"archive\n", similar: b"other\n"})
@@ -117,7 +118,7 @@ def main():
             )
         check(
             f"{archive} beside {similar}: that file alone",
-            got.returncode == 0 and got.stdout == f"{archive}: OK\n",
+            got.returncode == 0 and got.stdout in (f"{archive}: OK\n", f"'{archive}': OK\n"),
         )
 
     texts = [ROOT / "CONTRIBUTING.md", *(ROOT / ".github/workflows").glob("*.yml")]
