@@ -1837,6 +1837,21 @@ def self_test():
             "root vcpkg: a baseline holding another version",
             rc == 1 and "has swarm-core 0.5.0#0, vcpkg.json overrides 0.7.0#0" in out,
         )
+        nopin = rooted("root-no-override")
+        write_json(os.path.join(nopin, VCPKG_MANIFEST), {"dependencies": [PORT]})
+        rc, out = govcpkg(nopin)
+        check(
+            "root vcpkg: a missing override (#894)",
+            rc == 1 and f"want one overrides entry for {PORT}" in out,
+        )
+        reads = rooted("root-reads-lock")
+        with open(os.path.join(reads, ROOT_CMAKE), "a", encoding="utf-8") as f:
+            f.write(f"file(STRINGS {LOCK} lines)\n")
+        rc, out = govcpkg(reads)
+        check(
+            "root vcpkg: a root CMakeLists.txt that also reads the lock (#894)",
+            rc == 1 and f"reads {LOCK}" in out,
+        )
         nofind = rooted("root-nofind")
         with open(os.path.join(nofind, ROOT_CMAKE), "w", encoding="utf-8") as f:
             f.write("project(d)\n")
