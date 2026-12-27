@@ -63,7 +63,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: The ci-tools image (pulled with retries)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@a5b72acbc8ac5e910af2cec920b59ef94190683d # main@2026-12-27
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@95c5a3a882aff34c0f5cec4ae4eba46708e9140d # main@2026-12-27
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
