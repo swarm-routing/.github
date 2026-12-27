@@ -14,6 +14,11 @@ description: >-
 #       fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
 # then `${{ steps.bot.outputs.token }}`. An unset secret is an empty input, so
 # before the App exists every run takes the fallback, as it did before.
+# A job that needs one repository asks for no more (#1409), for example
+#       repositories: benchmarks
+#       permission-contents: write
+# Without them the token covers every org repository with all of the App's
+# permissions. The fallback token cannot be narrowed.
 inputs:
   app-id:
     description: The App's ID (or Client ID); empty when the App is not configured
@@ -25,6 +30,30 @@ inputs:
     default: ''
   fallback-token:
     description: The token used when the App is not configured or its token cannot be made
+    required: false
+    default: ''
+  repositories:
+    description: The org repositories the App token covers, by name, comma-separated; empty means all
+    required: false
+    default: ''
+  permission-actions:
+    description: read or write. Once one permission is given, the App token has only those given; with none, all of the App's
+    required: false
+    default: ''
+  permission-contents:
+    description: read or write, as permission-actions
+    required: false
+    default: ''
+  permission-issues:
+    description: read or write, as permission-actions
+    required: false
+    default: ''
+  permission-pull-requests:
+    description: read or write, as permission-actions
+    required: false
+    default: ''
+  permission-workflows:
+    description: write, as permission-actions
     required: false
     default: ''
 outputs:
@@ -52,6 +81,13 @@ runs:
         client-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}
         owner: swarm-routing
+        # the action ignores an empty value, so without them nothing is narrowed
+        repositories: ${{ inputs.repositories }}
+        permission-actions: ${{ inputs.permission-actions }}
+        permission-contents: ${{ inputs.permission-contents }}
+        permission-issues: ${{ inputs.permission-issues }}
+        permission-pull-requests: ${{ inputs.permission-pull-requests }}
+        permission-workflows: ${{ inputs.permission-workflows }}
     - name: Pick the token
       id: pick
       shell: bash
