@@ -538,7 +538,7 @@ def branch_for(task, diff):
 # has none, a workflow whose own reference its org-sync task pins (ADR-0004)
 SELF_PINNED = ".github/workflows/reusable-licence-check.yml"
 PINNED = re.compile(
-    r'^commit = "([0-9a-f]{40})"|uses: swarm-routing/\.github/[^@\s]+@([0-9a-f]{40})', re.M
+    r'(?:^commit = "([0-9a-f]{40})")|uses: swarm-routing/\.github/[^@\s]+@([0-9a-f]{40})', re.M
 )
 
 
