@@ -117,7 +117,8 @@ run-name: >-
 #   at most 4 new PRs at a time, then wait (2 min, then while the org holds
 #   more than 10 queued runs, 30 min in all) before the next 4; what the run
 #   cannot open in that time is deferred, and the hourly run (org-sync) or
-#   the next daily one proposes it. A release's jobs never queue behind a
+#   the next daily one proposes it, the repository on the oldest template
+#   commit first (#1401). A release's jobs never queue behind a
 #   whole-org refresh again (on 2026-11-16 a publish waited 19 min).
 # Daily, on every push to main that changes the templates or the generators,
 # on demand, and on each release (#479): reusable-release.yml (and
