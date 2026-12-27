@@ -12,9 +12,9 @@ name: Python CI self-test
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/reusable-python-ci.yml', '.github/workflows/python-ci-selftest.yml', 'tools/checks/fixtures/python-ci/**', 'tools/checks/fixtures/python-ci-lib/**']
+    paths: ['.github/workflows/reusable-python-ci.yml', '.github/workflows/python-ci-selftest.yml', 'tools/checks/fixtures/python-ci/**', 'tools/checks/fixtures/python-ci-lib/**', 'tools/requirements/python-ci.txt']
   pull_request:
-    paths: ['.github/workflows/reusable-python-ci.yml', '.github/workflows/python-ci-selftest.yml', 'tools/checks/fixtures/python-ci/**', 'tools/checks/fixtures/python-ci-lib/**']
+    paths: ['.github/workflows/reusable-python-ci.yml', '.github/workflows/python-ci-selftest.yml', 'tools/checks/fixtures/python-ci/**', 'tools/checks/fixtures/python-ci-lib/**', 'tools/requirements/python-ci.txt']
   workflow_dispatch:
 
 permissions:
