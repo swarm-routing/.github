@@ -2898,7 +2898,7 @@ check(
     "<!-- org-sync:begin licence-texts -->\nTexts: [`LICENSE`]" in lic and run("check", d)[0] == 0,
     "a seeded LICENSING.md has the licence-texts block, and check is clean",
 )
-# no dual-licensed part: no MIT text, and the org's own seed of it goes (#740)
+# no dual-licensed part: no MIT text needed, and one that is there stays (#740)
 check(
     "LICENSE-MIT" in lic and os.path.exists(os.path.join(d, "LICENSE-MIT")),
     "a dual root: LICENSING.md links LICENSE-MIT, which is seeded",
@@ -2907,24 +2907,33 @@ dg = fresh()
 run("init", dg, "--kind", "c-cpp", "--title", "gpl")
 check(
     "MIT"
-    not in read(os.path.join(dg, "LICENSING.md")).split("licence-texts -->")[1].split("no MIT")[0]
+    not in read(os.path.join(dg, "LICENSING.md"))
+    .split("licence-texts -->")[1]
+    .split("an MIT text")[0]
     and not os.path.exists(os.path.join(dg, "LICENSE-MIT"))
     and run("check", dg)[0] == 0,
     "no dual root: no LICENSE-MIT and no link to it (#740)",
 )
-write(os.path.join(dg, "LICENSE-MIT"), org_sync.MIT_SEED_HEAD + "o/gpl\n\nA note.\n")
-rc_mit = run("check", dg)[0]
-out_mit = run("apply", dg)[1]
-check(
-    rc_mit == 1
-    and "remove    LICENSE-MIT" in out_mit
-    and not os.path.exists(os.path.join(dg, "LICENSE-MIT"))
-    and run("check", dg)[0] == 0,
-    "no dual root: apply removes the org's LICENSE-MIT seed",
-)
-write(os.path.join(dg, "LICENSE-MIT"), "MIT License\n")
-run("apply", dg)
-check(os.path.exists(os.path.join(dg, "LICENSE-MIT")), "a LICENSE-MIT of its own stays")
+# the last dual root goes: the text follows, also where it was unmarked, and org-sync
+# never deletes a licence file (an edited one, or one the licence check still asks for)
+dl = fresh()
+run("init", dl, "--kind", "c-cpp", "--dual", "core/", "--title", "was dual")
+edit(dl, ".github/org-sync.toml", 'dual = ["core/"]', "dual = []")
+marked = read(os.path.join(dl, "LICENSING.md"))
+bare = re.sub(r"<!-- org-sync:(?:begin|end) licence-texts -->\n", "", marked)
+mit = read(os.path.join(dl, "LICENSE-MIT"))
+for what, text in (("marked", marked), ("unmarked", bare)):
+    write(os.path.join(dl, "LICENSING.md"), text)
+    run("apply", dl)
+    now = read(os.path.join(dl, "LICENSING.md"))
+    check(
+        "(LICENSE-MIT)" in text
+        and "(LICENSE-MIT)" not in now
+        and "org-sync:begin licence-texts" in now
+        and read(os.path.join(dl, "LICENSE-MIT")) == mit
+        and run("check", dl)[0] == 0,
+        f"dual emptied, {what} text: the MIT link goes, the file stays (#740)",
+    )
 
 # a root vcpkg consumer (no core/) gets its own dependencies text (#894)
 write(os.path.join(dg, "swarm-core.lock"), "SWARM_CORE_TAG=v2.0.0\n")

@@ -453,6 +453,11 @@ ADOPT_PIECES = {
             "`MIT OR GPL-2.0-only` means you may use that code under either licence, at\n"
             "your option ([LICENSE-MIT](LICENSE-MIT) or [LICENSE](LICENSE)). Every source\n"
             "file carries its SPDX identifier; CI checks it (`reusable-licence-check.yml`).\n",
+            # licensing-texts.md, unmarked where the repository has no dual root now (#740)
+            "Texts: [`LICENSE`](LICENSE) (GPL-2.0) and [`LICENSE-MIT`](LICENSE-MIT) (the\n"
+            "MIT option). Each source file states its licence in its\n"
+            "`SPDX-License-Identifier` line; CI checks it\n"
+            "(`swarm-routing/.github` `cmd/check-headers`; locally `make headers`).\n",
         ),
         "own": None,
         "at": "first",
@@ -2141,8 +2146,6 @@ def items(cfg):
     out += [("seed", p, p, None) for p in PROFILE_PAGES.get(profile, ())]
     if cfg["dual"]:
         out.insert(12, ("seed", "LICENSE-MIT", "LICENSE-MIT.in", None))
-    else:
-        out.append(("absent", "LICENSE-MIT", None, None))  # no MIT text without MIT code (#740)
     if cfg.get("swarm_core_mode"):
         # only where the repository builds on swarm-core, in the text that is true for it
         mode = cfg["swarm_core_mode"]
@@ -2434,13 +2437,9 @@ def pinned_json_template(repo_dir, name):
     return doc if isinstance(doc, dict) else None
 
 
-# templates/LICENSE-MIT.in's opening words, before the repository's name
-MIT_SEED_HEAD = "The MIT option for the dual-licensed parts of "
-
-
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
-    unchanged, adopt, conflict, missing, remove."""
+    unchanged, adopt, conflict, missing."""
     kind, path, src, name = item
     full = os.path.join(repo_dir, path)
     cur = read(full)
@@ -2451,12 +2450,6 @@ def evaluate(cfg, repo_dir, item):
         if ref_key(new) == ref_key(cur):
             return "unchanged", None, ""
         return "update", new, "references to swarm-routing/.github not at the pinned commit"
-    if kind == "absent":
-        # only the org's own seed goes, with or without a note added to it; any
-        # other file at that path is the repository's
-        if cur is None or not cur.startswith(MIT_SEED_HEAD):
-            return "unchanged", None, ""
-        return "remove", None, "the repository has no dual-licensed part (`dual` is empty)"
     want = render(cfg, repo_dir, item)
     if kind == "targets":
         if cur is None:
@@ -2747,9 +2740,6 @@ def apply_once(cfg, repo_dir, force):
             status = "adopt"
         if status in ("create", "update", "adopt") and new is not None:
             write(repo_dir, item[1], new)
-            changed.append(f"{status:9} {name}")
-        elif status == "remove":
-            os.remove(os.path.join(repo_dir, item[1]))
             changed.append(f"{status:9} {name}")
         elif status == "conflict":
             conflicts.append(f"conflict  {name}: {detail}")

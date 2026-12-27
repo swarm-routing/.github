@@ -604,10 +604,6 @@ def branch_has(clone, branch, env):
         theirs = sh(["git", "-C", clone, "show", f"FETCH_HEAD:{path}"], env=env, check=False)
         if path == ORG_SYNC_LOCK and not theirs.returncode:
             continue  # an older template pin with the same render (#586)
-        if not os.path.exists(os.path.join(clone, path)):
-            if not theirs.returncode:
-                return False  # this run removes it, the branch still holds it (#740)
-            continue
         with open(os.path.join(clone, path), encoding="utf-8", errors="replace") as fh:
             if theirs.returncode or theirs.stdout != fh.read():
                 return False
@@ -1832,17 +1828,6 @@ def self_test():
         "hollow: empty repository" in out and "FAILED" not in out and "would open a PR" in out,
     )
 
-    # branch_has: a file this run removes is on the branch only while it is not up to date (#740)
-    gone = os.path.join(work, "gone")
-    sh(["git", "clone", "-q", clone_url.format(org=ORG, repo="alpha"), gone], env=env)
-    os.remove(os.path.join(gone, "README.md"))
-    check("branch_has: the branch still holds the removed file", not branch_has(gone, "main", env))
-    sh(["git", "-C", gone, "commit", "-q", "-a", "-m", "rm"], env=env)
-    sh(["git", "-C", gone, "push", "-q", "origin", "HEAD:refs/heads/removed"], env=env)
-    sh(["git", "-C", gone, "reset", "-q", "--hard", "HEAD~1"], env=env)
-    os.remove(os.path.join(gone, "README.md"))
-    check("branch_has: the branch removed it too", branch_has(gone, "removed", env))
-    sh(["git", "-C", gone, "push", "-q", "origin", ":refs/heads/removed"], env=env)
     heads = sh(
         [
             "git",
