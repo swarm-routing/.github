@@ -6,7 +6,9 @@
 The step's own `run:` script, read from the workflow, runs under bash with a
 fake `gh`. An admitted protocol's release sends one `protocol-release` with its
 repository, tag and commit; a repository no suite admits, a missing token and
-any API failure send nothing, and none of them fails the release."""
+any API failure send nothing, and none of them fails the release. A re-run that
+found the release out (`published` is `kept`, #1361) sends nothing and prints
+the command."""
 
 import json
 import pathlib
@@ -31,6 +33,8 @@ s = json.loads(os.environ["SUITES"])
 path = next(x for x in a if x.startswith("repos/"))
 if os.environ["FAIL"] and path.endswith(os.environ["FAIL"]):
     sys.exit("HTTP 500")
+if not os.environ["GH_TOKEN"]:
+    sys.exit("no token")
 if path.endswith("/dispatches"):
     open(os.environ["SENT"], "a").write(" ".join(x for x in a if "=" in x) + "\\n")
 elif path.endswith("/suites"):
@@ -40,7 +44,7 @@ else:
 """
 
 
-def run(repo, token="t", fail=""):
+def run(repo, token="t", fail="", published=""):
     """(exit code, the dispatches sent, the job summary)."""
     wf = yaml.safe_load(WORKFLOW.read_text())
     steps = wf["jobs"]["notify-org"]["steps"]
@@ -53,6 +57,8 @@ def run(repo, token="t", fail=""):
         env = {
             "PATH": f"{tmp}:/usr/bin:/bin:{pathlib.Path(sys.executable).parent}",
             "GH_TOKEN": token,
+            "READ_TOKEN": "job",
+            "PUBLISHED": published,
             "GITHUB_REPOSITORY": repo,
             "TAG": "v1.2.3",
             "COMMIT": "a" * 40,
@@ -90,6 +96,13 @@ def main():
     for repo in ("swarm-routing/swarm-core", "swarm-routing/Term"):
         rc, sent, text = run(repo)
         check(f"{repo}: not admitted, no event", rc == 0 and not sent and "No benchmark" in text)
+    for token in ("t", ""):
+        for published in ("", "kept"):
+            rc, sent, text = run("swarm-routing/swarm-core", token=token, published=published)
+            check(
+                f"not admitted, token {token!r}, published {published!r}: no command",
+                rc == 0 and not sent and "gh workflow" not in text and "No benchmark" in text,
+            )
     payload = json.dumps(
         {"repository": "swarm-routing/Termite", "tag": "v1.2.3", "commit": "a" * 40},
         separators=(",", ":"),
@@ -99,12 +112,17 @@ def main():
         ("the list fails", {"fail": "/suites"}, "run not started"),
         ("a suite cannot be read", {"fail": "/global.toml"}, "run not started"),
         ("the dispatch fails", {"fail": "/dispatches"}, "run may not have started"),
+        ("the release was out", {"published": "kept"}, "run not started by this re-run"),
     ):
         rc, sent, text = run("swarm-routing/Termite", **args)
         check(f"{name}: a warning, not a failure", rc == 0 and not sent and outcome in text)
         check(
             f"{name}: the summary has the whole command",
             f"payload='{payload}'" in text and "dry_run=false" in text,
+        )
+        check(
+            f"{name}: the condition is stated only when the suites could not be read",
+            ("Only if a suite" in text) == (args.get("fail") in ("/suites", "/global.toml")),
         )
     wf = yaml.safe_load(WORKFLOW.read_text())
     job = wf["jobs"]["notify-org"]
