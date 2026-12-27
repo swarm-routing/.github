@@ -2906,10 +2906,7 @@ check(
 dg = fresh()
 run("init", dg, "--kind", "c-cpp", "--title", "gpl")
 check(
-    "MIT"
-    not in read(os.path.join(dg, "LICENSING.md"))
-    .split("licence-texts -->")[1]
-    .split("an MIT text")[0]
+    "MIT" not in read(os.path.join(dg, "LICENSING.md")).split("licence-texts -->")[1]
     and not os.path.exists(os.path.join(dg, "LICENSE-MIT"))
     and run("check", dg)[0] == 0,
     "no dual root: no LICENSE-MIT and no link to it (#740)",
