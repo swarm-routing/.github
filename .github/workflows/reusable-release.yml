@@ -1528,14 +1528,18 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
+          READ_TOKEN: ${{ github.token }}  # the suites are public: read without the bot's
           PUBLISHED: ${{ needs.publish.outputs.published }}
         run: |
           B=repos/swarm-routing/benchmarks
+          admitted=unknown
+          suite() { GH_TOKEN="${GH_TOKEN:-$READ_TOKEN}" timeout 30 gh api "$@"; }
           warn() {
             echo "::warning::$1"
             {
               echo "**Benchmark run ${2:-not started}:** $1."
               echo
+              [ "$admitted" != unknown ] || printf 'Only if a suite of swarm-routing/benchmarks admits %s:\n\n' "$GITHUB_REPOSITORY"
               echo "First look for a run of ${GITHUB_REPOSITORY} ${TAG} in https://github.com/swarm-routing/benchmarks/actions/workflows/release-run.yml; only if there is none, start it by hand:"
               echo
               echo '```'
@@ -1545,12 +1549,11 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          [ -n "$GH_TOKEN" ] || warn "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset), so no protocol-release event for ${TAG}"
-          names="$(timeout 30 gh api "$B/contents/suites" --jq '.[].name | select(endswith(".toml"))')" \
+          names="$(suite "$B/contents/suites" --jq '.[].name | select(endswith(".toml"))')" \
             || warn "the suites of swarm-routing/benchmarks could not be listed"
-          admitted=false
+          hits=false
           for f in $names; do
-            text="$(timeout 30 gh api -H 'Accept: application/vnd.github.raw' "$B/contents/suites/$f")" \
+            text="$(suite -H 'Accept: application/vnd.github.raw' "$B/contents/suites/$f")" \
               || warn "suites/$f of swarm-routing/benchmarks could not be read"
             # parsed as release_run.py there does, so its formatting never decides
             hit="$(python3 -I -c '
@@ -1559,12 +1562,14 @@ jobs:
           me = os.environ["GITHUB_REPOSITORY"].lower()
           print(any(str(e.get("repo", "")).lower() == me for e in suite["admitted"].values()))
           ' <<< "$text")" || warn "suites/$f of swarm-routing/benchmarks could not be parsed"
-            if [ "$hit" = True ]; then admitted=true; fi
+            if [ "$hit" = True ]; then hits=true; fi
           done
+          admitted=$hits
           if [ "$admitted" != true ]; then
             echo "No benchmark suite admits ${GITHUB_REPOSITORY}: no run started" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          [ -n "$GH_TOKEN" ] || warn "no bot token (BOT_APP_ID / BOT_APP_PRIVATE_KEY, ORG_BOT_TOKEN unset), so no protocol-release event for ${TAG}"
           [ "$PUBLISHED" != kept ] || warn "${TAG} was out before this re-run, so protocol-release was not sent again" "not started by this re-run"
           if timeout 45 gh api -X POST "$B/dispatches" \
                -f event_type=protocol-release \
