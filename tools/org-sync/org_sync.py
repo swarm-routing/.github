@@ -453,6 +453,11 @@ ADOPT_PIECES = {
             "`MIT OR GPL-2.0-only` means you may use that code under either licence, at\n"
             "your option ([LICENSE-MIT](LICENSE-MIT) or [LICENSE](LICENSE)). Every source\n"
             "file carries its SPDX identifier; CI checks it (`reusable-licence-check.yml`).\n",
+            # licensing-texts.md, unmarked where the repository has no dual root now (#740)
+            "Texts: [`LICENSE`](LICENSE) (GPL-2.0) and [`LICENSE-MIT`](LICENSE-MIT) (the\n"
+            "MIT option). Each source file states its licence in its\n"
+            "`SPDX-License-Identifier` line; CI checks it\n"
+            "(`swarm-routing/.github` `cmd/check-headers`; locally `make headers`).\n",
         ),
         "own": None,
         "at": "first",
@@ -735,7 +740,9 @@ def swarm_core_mode(repo_dir):
     """How the repository gets swarm-core's core/: "vcpkg-adapter-lock" (vcpkg mode
     with the adapter's own swarm-adapter-ns3.lock beside swarm-core.lock, the
     ns-3 module's release: AntHocNet, swarm-routing/AntHocNet#1218), "vcpkg"
-    (swarm-core.lock and a vcpkg.json that depends on swarm-core, #489), "adapter" (swarm-core.lock read by
+    (swarm-core.lock and a vcpkg.json that depends on swarm-core, #489), "vcpkg-root"
+    (the same with no core/, the root CMakeLists.txt finding the package:
+    swarm-routing/swarm-routingd, #894), "adapter" (swarm-core.lock read by
     the root CMakeLists.txt, no core/: the ns-3 adapter, swarm-routing/swarm-adapter-ns3#258),
     "lock" (swarm-core.lock), "pin"
     (a commit SWARM_CORE_REF in core/CMakeLists.txt) or None. The `dependencies`
@@ -748,10 +755,16 @@ def swarm_core_mode(repo_dir):
         except (ValueError, AttributeError):
             deps = []
         names = [d.get("name") if isinstance(d, dict) else d for d in deps]
+        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
         if "swarm-core" in names:
             adapter_lock = os.path.join(repo_dir, "swarm-adapter-ns3.lock")
-            return "vcpkg-adapter-lock" if os.path.exists(adapter_lock) else "vcpkg"
-        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
+            if os.path.exists(adapter_lock):
+                return "vcpkg-adapter-lock"
+            if not os.path.exists(os.path.join(repo_dir, "core", "CMakeLists.txt")) and re.search(
+                r"^[^#\n]*find_package\(\s*swarm-core\b", root, re.M
+            ):
+                return "vcpkg-root"
+            return "vcpkg"
         if not os.path.exists(os.path.join(repo_dir, "core", "CMakeLists.txt")) and re.search(
             r"^[^#\n]*file\(\s*(?:STRINGS|READ)\b[^#\n]*swarm-core\.lock", root, re.M
         ):
@@ -1504,6 +1517,15 @@ def calls_workflow(repo_dir, reusable):
     )
 
 
+def uses_ns3_image(cfg, repo_dir):
+    """True where "built on the ns3-dev image" holds: every protocol repository,
+    and a c-cpp one whose workflows name the image or call an ns-3 workflow
+    (swarm-core; not the daemon or the OMNeT++ adapter, #902)."""
+    return cfg["kind"] != "c-cpp" or any(
+        calls_workflow(repo_dir, s) for s in ("ghcr.io/swarm-routing/ns3-dev", "reusable-ns3-")
+    )
+
+
 def uploads_coverage(cfg, repo_dir):
     """True when a workflow of the repository sends coverage to Codecov (the
     reusable-codecov.yml job, or codecov-action itself as AntHocNet's quality.yml),
@@ -1678,7 +1700,7 @@ def badges_by_kind(cfg, repo_dir):
             out[b] = (
                 f"[![Colony Arena: {arena_id(cfg)}]({shield('Colony Arena', 'project page', 'orange')})]({url})"
             )
-        elif b == "ns3dev":
+        elif b == "ns3dev" and uses_ns3_image(cfg, repo_dir):
             out[b] = (
                 f"[![Built on: ns3-dev]({shield('built on', 'ns3-dev image', 'blue')}?logo=docker)]"
                 "(https://github.com/orgs/swarm-routing/packages/container/package/ns3-dev)"
@@ -2060,7 +2082,12 @@ def items(cfg):
         ("file", "LICENSE", "../LICENSE", None),
         ("seed", "LICENSING.md", "LICENSING.md.in", None),
         # the licence texts and the header check: the org's, refreshed (#615)
-        ("section", "LICENSING.md", "licensing-texts.md", "licence-texts"),
+        (
+            "section",
+            "LICENSING.md",
+            "licensing-texts.md" if cfg["dual"] else "licensing-texts-gpl.md",  # #740
+            "licence-texts",
+        ),
         ("file", "docs/adr/0000-template.md", "adr/0000-template.md", None),
         ("seed", "docs/adr/README.md", "adr/README.md", None),
         (

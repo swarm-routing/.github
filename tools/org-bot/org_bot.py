@@ -1610,6 +1610,9 @@ def run(args, gh=None, clone_url=None):
                 ["git", "clone", "-q", "--depth", "1", clone_url.format(org=ORG, repo=repo), clone],
                 env=env,
             )
+            if not sh(["git", "-C", clone, "rev-list", "-n", "1", "--all"], env=env).stdout.strip():
+                print(f"{repo}: empty repository (no commit yet), skipped")  # #714
+                continue
             base_sha = sh(["git", "-C", clone, "rev-parse", "HEAD"], env=env).stdout.strip()
             for task in mine:
                 # every task starts from the cloned commit, never from the last task's
@@ -1804,6 +1807,27 @@ def self_test():
     res, out = go(gh, token=None)
     check("dry run without token", "ORG_BOT_TOKEN is not set" in out and "would open a PR" in out)
     check("dry run: no API call", gh.calls == [])
+
+    # an org repository created but not pushed to yet is skipped, never a failure (#714)
+    sh(["git", "init", "-q", "--bare", os.path.join(remotes, ORG, "hollow.git")], env=env)
+    hollow = os.path.join(work, "hollow.json")
+    with open(hollow, "w") as fh:
+        json.dump(
+            {
+                "org": ORG,
+                "repos": [
+                    {"name": n, "url": f"https://github.com/{ORG}/{n}", "epics": e}
+                    for n, e in (("hollow", []), ("alpha", [epic]))
+                ],
+            },
+            fh,
+        )
+    _, out = go(FakeGitHub(), token=None, data=hollow)
+    check(
+        "an empty repository is logged and skipped, the next one still runs",
+        "hollow: empty repository" in out and "FAILED" not in out and "would open a PR" in out,
+    )
+
     heads = sh(
         [
             "git",
