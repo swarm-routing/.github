@@ -555,17 +555,22 @@ def pinned_at(gh, repo, ref):
 
 
 def oldest_first(gh, repos):
-    """`repos` by the newest template commit each was offered, on its default
-    branch or in its open refresh PR, oldest first and in the given order among
-    equals (#1401). So a repository whose PR this run would replace waits for
-    those that have none, but not for ever. An unknown commit (no lock, or one
-    not among main's last 100) comes first."""
-    try:
-        got = gh.api("GET", f"repos/{ORG}/.github/commits?sha=main&per_page=100")
-        age = {c["sha"]: n for n, c in enumerate(got)}  # 0: main's head
-    except (Failure, KeyError, TypeError) as e:
-        print(f"org-bot: main's commits unreadable ({e}); repositories in name order")
-        return list(repos)
+    """`repos` by the date of the newest template commit each was offered, on its
+    default branch or in its open refresh PR, oldest first and in the given order
+    among equals (#1401). So a repository whose PR this run would replace waits
+    for those that have none, but not for ever. The commit's own date, not its
+    place in main's history: that needs no window, however far main moved. An
+    unknown one (no lock, or a commit that cannot be read) comes first."""
+    dates = {None: ""}  # commit -> its date, each read once
+
+    def date(sha):
+        if sha not in dates:
+            try:
+                got = gh.api("GET", f"repos/{ORG}/.github/commits/{sha}")
+                dates[sha] = got["commit"]["committer"]["date"]  # ISO 8601 in UTC: sorts as text
+            except (Failure, KeyError, TypeError):
+                dates[sha] = ""
+        return dates[sha]
 
     def offered(repo):
         refs = ["HEAD"]
@@ -578,9 +583,9 @@ def oldest_first(gh, repos):
             ]
         except (Failure, KeyError, TypeError):
             pass  # the pin on its default branch decides
-        return min(age.get(pinned_at(gh, repo, ref), len(age)) for ref in refs)
+        return max(date(pinned_at(gh, repo, ref)) for ref in refs)
 
-    return sorted(repos, key=offered, reverse=True)  # stable: equals keep their order
+    return sorted(repos, key=offered)  # stable: equals keep their order
 
 
 def branch_has(clone, branch, env):
@@ -1567,7 +1572,7 @@ def run(args, gh=None, clone_url=None):
                 "(a typo, or a private, archived or forked one)"
             )
         repos = [r for r in repos if r in wanted]
-    if "org-sync" in tasks and throttle is not None and len(repos) > 1:
+    if "org-sync" in tasks and throttle is not None and throttle.batch > 0 and len(repos) > 1:
         repos = oldest_first(gh, repos)
     env = git_env(None if dry_run else token)
     results, failed = [], []
@@ -3742,7 +3747,7 @@ def self_test():
 
     # the order of a run with org-sync (#1401)
     class PinGitHub:
-        """main's commits newest first, and each (repository, ref)'s pin."""
+        """main's commits, commit(n) made in minute n, and each (repository, ref)'s pin."""
 
         def __init__(self, main, pins, prs=()):
             self.main, self.pins, self.prs, self.calls = main, dict(pins), dict(prs), []
@@ -3750,10 +3755,13 @@ def self_test():
         def api(self, method, path, body=None):
             self.calls.append((method, path))
             _, _, repo, rest = path.split("/", 3)
-            if rest.startswith("commits?"):
-                if self.main is None:
-                    raise Failure("HTTP 502")
-                return [{"sha": s} for s in self.main]
+            if rest.startswith("commits/"):
+                sha = rest.split("/")[1]
+                if sha not in self.main:
+                    raise Failure("HTTP 422")
+                n = int(sha, 16)
+                when = f"2026-01-{n // 1440 + 1:02d}T{n // 60 % 24:02d}:{n % 60:02d}:00Z"
+                return {"commit": {"committer": {"date": when}}}
             if rest.startswith("pulls?"):
                 return [
                     {"head": {"ref": b, "repo": {"full_name": full}}}
@@ -3772,14 +3780,15 @@ def self_test():
     def commit(n):
         return f"{n:040x}"
 
-    # more repositories than one run has room for, main moving before every run
+    # more repositories than one run has room for, main moving before every run,
+    # by one commit or by more than a page of its history
     names = [".github"] + [f"r{n:02d}" for n in range(21)]
-    for merged in (True, False):
+    for merged, step in ((True, 1), (False, 1), (True, 150), (False, 150)):
         pins, prs, main, runs = {(r, "HEAD"): commit(0) for r in names}, {}, [commit(0)], []
         room = 4
         turns = -(-len(names) // room)
         for n in range(1, 3 * turns + 1):
-            main.insert(0, commit(n))
+            main[:0] = [commit(c) for c in range(n * step, (n - 1) * step, -1)]
             took = oldest_first(PinGitHub(main, pins, prs), names)[:room]
             runs.append(took)
             for r in took:
@@ -3787,7 +3796,7 @@ def self_test():
                 if not merged:
                     prs[r] = [("org-bot/org-sync-1", f"{ORG}/{r}")]
         check(
-            f"oldest first: every repository gets its turn, PRs merged {merged}",
+            f"oldest first: every repository gets its turn, PRs merged {merged}, main {step} on",
             all(
                 {r for took in runs[s : s + turns] for r in took} == set(names)
                 for s in range(len(runs) - turns + 1)
@@ -3802,16 +3811,18 @@ def self_test():
         "c": [("org-bot/org-sync-9", f"{ORG}/c")],
         "e": [("org-bot/org-sync-9", "someone/e"), ("claude/x", f"{ORG}/e")],
     }
+    pgh = PinGitHub(main, pins, prs)
     check(
         "oldest first: unknown pins, then by the pin offered, equals in the given order",
-        oldest_first(PinGitHub(main, pins, prs), ["a", "b", "c", "d", "e", "nolock", "z"])
+        oldest_first(pgh, ["a", "b", "c", "d", "e", "nolock", "z"])
         == ["nolock", "z", "e", "a", "b", "c", "d"],
     )
-    with contextlib.redirect_stdout(io.StringIO()):
-        check(
-            "oldest first: main unreadable, the given order",
-            oldest_first(PinGitHub(None, pins), ["b", "a"]) == ["b", "a"],
-        )
+    asked = [path for _, path in pgh.calls if "/commits/" in path]
+    check("oldest first: each commit read once", len(asked) == len(set(asked)) == 4)
+    check(
+        "oldest first: no commit readable, the given order",
+        oldest_first(PinGitHub([], pins), ["b", "a"]) == ["b", "a"],
+    )
     # run() itself: the order holds for org-sync, a run without it keeps the names'
     two = os.path.join(work, "two.json")
     with open(two, "w") as fh:
@@ -3821,22 +3832,31 @@ def self_test():
 
     def no_clone(cmd, *a, **kw):
         if cmd[:2] == ["git", "clone"]:
-            seen[task].append(os.path.basename(cmd[-1]))
+            order.append(os.path.basename(cmd[-1]))
             raise Failure("not cloned in this test")
         return real(cmd, *a, **kw)
 
     globals()["sh"] = no_clone
     try:
-        for task in ("org-sync", "epics"):
-            seen[task] = []
+        for task, batch in (("org-sync", "4"), ("epics", "4"), ("org-sync", "0")):
+            order = seen[task, batch] = []
+            os.environ["ORG_BOT_BATCH"] = batch
             with contextlib.suppress(Failure):
                 pin = {("a", "HEAD"): commit(3), ("c", "HEAD"): commit(1)}
                 go(PinGitHub(main, pin), task=task, data=two)
     finally:
         globals()["sh"] = real
+        os.environ.pop("ORG_BOT_BATCH", None)
+        if saved["ORG_BOT_BATCH"] is not None:
+            os.environ["ORG_BOT_BATCH"] = saved["ORG_BOT_BATCH"]
     check(
-        "run: oldest first with org-sync only",
-        seen == {"org-sync": ["c", "a"], "epics": ["a", "c"]},
+        "run: oldest first with org-sync under the throttle only",
+        seen
+        == {
+            ("org-sync", "4"): ["c", "a"],
+            ("epics", "4"): ["a", "c"],
+            ("org-sync", "0"): ["a", "c"],
+        },
     )
     # the token never reaches an argument list
     e = git_env("s3cret")
