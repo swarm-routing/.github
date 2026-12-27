@@ -2936,7 +2936,13 @@ now = read(os.path.join(dl, "LICENSING.md"))
 block = "<!-- org-sync:begin licence-texts -->\n"
 head, tail = now.split(block)
 tail = tail.split("<!-- org-sync:end licence-texts -->\n")[1]
-for old in org_sync.ADOPT_PIECES[("LICENSING.md", "licence-texts")]["old"]:
+GPL_1227 = (  # its own copy, so that an entry dropped from the list fails here (#1418)
+    "Text: [`LICENSE`](LICENSE) (GPL-2.0). No path here is dual-licensed, so none\n"
+    "needs an MIT text. Each source file states its licence in its\n"
+    "`SPDX-License-Identifier` line; CI checks it\n"
+    "(`swarm-routing/.github` `cmd/check-headers`; locally `make headers`).\n"
+)
+for old in (*org_sync.ADOPT_PIECES[("LICENSING.md", "licence-texts")]["old"], GPL_1227):
     write(os.path.join(dl, "LICENSING.md"), head + old + tail)
     run("apply", dl)
     check(
