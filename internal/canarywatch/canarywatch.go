@@ -287,7 +287,7 @@ func body(failed []failure) (string, error) {
 		"canary above is green in a later run; a re-run of the run above does not count.\n" +
 		"4. A canary above that no longer exists never turns green. Close this issue by hand once only such canaries " +
 		"are left: a closed issue tracks none of its failures, and only a later run's failure opens a new one.\n\n" +
-		"Opened by org-bot's hourly `canary-watch` (swarm-routing/.github `cmd/canary-watch`, " +
+		"Opened by org-bot's `canary-watch` (swarm-routing/.github `cmd/canary-watch`, " +
 		"swarm-routing/.github#1471), which rewrites this text when a canary fails again or recovers.\n")
 	fmt.Fprintf(&b, "\n<!-- canary-watch %s -->\n", record)
 	return b.String(), nil
@@ -331,6 +331,11 @@ func (i issue) record() (was []failure, ok bool, err error) {
 	}
 	if len(was) == 0 { // `null` or `[]`: a ticket always records a failure
 		return nil, true, fmt.Errorf("#%d: its record cannot be read: it has no failure", i.Number)
+	}
+	for _, f := range was {
+		if f.Leg == "" || f.Run <= 0 { // no green could ever remove it
+			return nil, true, fmt.Errorf("#%d: its record cannot be read: a failure without a leg or a run", i.Number)
+		}
 	}
 	return was, true, nil
 }
@@ -405,7 +410,9 @@ func (w watcher) keep(r repo, have *issue, text string) (string, error) {
 	case w.dry:
 		return fmt.Sprintf("dry run: would update #%d", have.Number), nil
 	}
-	_, err := w.c.Do("PATCH", fmt.Sprintf("%s/%d", base, have.Number), map[string]any{"body": text})
+	// open again if somebody closed it since it was read: a closed ticket accepts
+	// the failures it records, and nobody has seen this one
+	_, err := w.c.Do("PATCH", fmt.Sprintf("%s/%d", base, have.Number), map[string]any{"body": text, "state": "open"})
 	return fmt.Sprintf("updated #%d", have.Number), err
 }
 
@@ -534,7 +541,8 @@ func Run(c github.Client, names []string, dry bool, out io.Writer) error {
 	return nil
 }
 
-const usage = "usage: canary-watch [--dry-run] [--repos A,B]"
+const usage = `usage: canary-watch [--dry-run] [--repos A,B]
+Without --dry-run GH_TOKEN must be the org App's (` + bot + `): a ticket of another account is not found again.`
 
 // Main is the command. GH_TOKEN: Actions read and Issues write on the watched
 // repositories; no token is a dry run.

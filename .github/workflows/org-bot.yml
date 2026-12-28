@@ -52,7 +52,7 @@ run-name: >-
 #   or an own release.yml's `vcpkg` job `PORT:`) while the registry's baseline
 #   lacks the version and no open registry PR carries it keeps a
 #   `[vcpkg] <repo> <tag>: port not bumped` issue open here, closed once bumped.
-#   A third step runs `canary-watch` (cmd/canary-watch, #1471): a red
+#   A third step runs `canary-watch` every third hour (#1471): a red
 #   dependency canary of reusable-ns3-ci.yml on a repository's main keeps one
 #   ticket open in that repository, closed by a later run's green leg.
 # - ns3-bugs (daily, with `all`; #884): in .github only, the install guide's
@@ -603,7 +603,7 @@ jobs:
             exit 0
           fi
           docker run --rm -e GH_TOKEN "$IMG" vcpkg-watch "${args[@]}" | tee -a "$RUNNER_TEMP/org-bot.txt"
-      - name: The ns-3 dependency canaries (canary-watch, hourly)
+      - name: The ns-3 dependency canaries (canary-watch, every third hour)
         id: canary
         if: ${{ !cancelled() && steps.bot.outcome == 'success' }}
         # cmd/canary-watch from the ci-tools image by digest (#1471): the newest
@@ -614,6 +614,8 @@ jobs:
         # missing or docs-only leg changes nothing. Actions: read and Issues:
         # write on those repositories. Only the App's own issues count as
         # tickets, so with the fallback token it only reads.
+        # It reads some 150 listings in about 3.5 minutes, so an hourly run does it
+        # only in every third hour (UTC); a dispatch of `release-sync` always does.
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
@@ -621,6 +623,11 @@ jobs:
           IMG: ghcr.io/swarm-routing/ci-tools@sha256:660475345d4d335d3452af67e77821ea5df3259594874d4e0aa02dc15462a1e3  # promoted from 5a667cf
         run: |
           set -o pipefail
+          hour="$(date -u +%-H)"
+          if [ "$TASK" = hourly ] && [ $((hour % 3)) -ne 0 ]; then
+            echo "canary-watch: every third hour, not now" | tee -a "$RUNNER_TEMP/org-bot.txt"
+            exit 0
+          fi
           args=()
           if [ "$SOURCE" != app ]; then
             echo "::warning::canary-watch: the token is not the App's ($SOURCE), so it writes no ticket"

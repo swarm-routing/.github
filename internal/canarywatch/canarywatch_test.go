@@ -30,6 +30,7 @@ type fake struct {
 	writes []string
 	broken string // a path that answers 500
 	stuck  bool   // an issue cannot be closed
+	raced  bool   // somebody closes the open issues once they are listed
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,11 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		page = max(page, 1)
 		send(open[min(100*(page-1), len(open)):min(100*page, len(open))])
+		for _, i := range open {
+			if f.raced {
+				i["state"] = "closed"
+			}
+		}
 	case p == issues:
 		in["number"], in["state"], in["user"] = 7+len(f.issues), "open", m{"login": bot}
 		f.issues = append(f.issues, in)
@@ -294,6 +300,14 @@ func TestClosedByHand(t *testing.T) {
 	f.add(13, "push", "failure", "failure")
 	want(t, f, "updated #8", 1)
 
+	// closed while a new failure is being written: that one is still to be seen
+	f.add(14, "push", "failure", "failure")
+	f.raced = true
+	want(t, f, "updated #8", 1)
+	if f.issues[1]["state"] != "open" {
+		t.Fatal("a new failure in a closed ticket")
+	}
+
 	// found behind a page of others, and without its labels
 	f = ara()
 	f.add(11, "push", "failure", "failure")
@@ -354,7 +368,7 @@ func TestNoVerdict(t *testing.T) {
 func TestUnreadable(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "success", "success")
-	f.issues = []m{ticketOf(7, 0, bot)}
+	f.issues = []m{ticketOf(7, 1, bot)}
 	for _, broken := range []string{"/repos/swarm-routing/ARA/actions/runs", "/repos/swarm-routing/ARA/actions/runs/1/jobs", "/repos/swarm-routing/ARA/issues"} {
 		f.broken = broken
 		out, did, err := watch(t, f, false)
@@ -371,9 +385,10 @@ func TestUnreadable(t *testing.T) {
 func TestBrokenRecord(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "failure", "failure")
-	f.issues = []m{ticketOf(7, 0, bot)}
+	f.issues = []m{ticketOf(7, 1, bot)}
 	for _, broken := range []string{"<!-- canary-watch [oops] -->", "<!-- canary-watch [oops -->", "<!-- canary-watch [\n-->",
-		"<!-- canary-watch null -->", "<!-- canary-watch [] -->"} {
+		"<!-- canary-watch null -->", "<!-- canary-watch [] -->",
+		"<!-- canary-watch [{}] -->", `<!-- canary-watch [{"leg":"a"}] -->`, `<!-- canary-watch [{"run":1}] -->`} {
 		for _, state := range []string{"open", "closed"} {
 			f.issues[0]["body"], f.issues[0]["state"] = broken, state
 			if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
