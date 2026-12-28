@@ -113,6 +113,8 @@ jobs:
         run: bash tools/doctor/doctor.sh --self-test
       - name: docker-retry self-test (.github/actions/pull-ci-tools)
         run: bash .github/actions/pull-ci-tools/docker-retry.sh --self-test
+      - name: smoke-round self-test (.github/actions/smoke-round)
+        run: bash .github/actions/smoke-round/round.sh --self-test
       - name: Forms, labels, style parse
         run: |
           python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('ISSUE_TEMPLATE/*.yml')]"
