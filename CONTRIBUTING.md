@@ -1430,7 +1430,10 @@ tail, …) and the other managed (non-seed) items come from
 CodeRabbit head's `path_filters` list is the org's entries followed by the
 repository's `coderabbit_path_filters` (a list of globs in
 `.github/org-sync.toml`, e.g. `["!results/**"]` for generated data), since
-the list sits inside the head and a hand-added entry would be drift. To change them across the org, open one PR here that edits the
+the list sits inside the head and a hand-added entry would be drift. Give it
+exclusions (`!…`) only: an include pattern limits every review to the files it
+matches, unless it is exactly one of CodeRabbit's default exclusions, as the
+org's `**/*.lock` is (#1453). To change them across the org, open one PR here that edits the
 template; after it merges, org-bot opens each adopting repository's
 `bot/org-sync` refresh PR (`org_sync.py apply`), which is the only PR that
 brings the change in. Do not open a hand-edited PR per repository alongside

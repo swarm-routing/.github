@@ -1927,6 +1927,7 @@ run("apply", d)
 text = read(cr)
 check(
     run("check", d)[0] == 0
+    and '  path_filters:\n    - "**/*.lock"\n' in text
     and '    - "!**/*.pdf"\n    - "!results/**"\n    - "!docs/*.png"\n  path_instructions:' in text
     and "LOCAL RULE" in text,
     "apply renders the repository's path filters after the org's, in order",

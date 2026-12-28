@@ -2400,7 +2400,7 @@ def render(cfg, repo_dir, item, v=None):
         # The repository's own path_filters (generated data, lockfiles) go after
         # the org's: the list sits inside the managed head, so a hand-added
         # entry would be drift and a second `path_filters:` key a YAML error.
-        anchor = '  path_filters:\n    - "!**/*.pdf"\n'
+        anchor = '  path_filters:\n    - "**/*.lock"\n    - "!**/*.pdf"\n'
         if anchor not in want:
             sys.exit("org-sync: templates/coderabbit/head.yaml lost its path_filters list")
         extra = "".join(f'    - "{f}"\n' for f in cfg["coderabbit_path_filters"])
