@@ -3149,6 +3149,77 @@ try:
         "reseeded" not in out and read(os.path.join(d, "SECURITY.md")) == old,
         "without a lock no seed is written",
     )
+
+    # 31b. A line the repository wrote inside a section goes with an update (#1446):
+    # plan and apply name it; a plain template update names none.
+    agents = os.path.join(pin, "templates", "agents", "org-rules.md")
+    write(agents, read(agents).replace("5. **Determinism.**", "5. **An older wording.**"))
+    shutil.copytree(os.path.join(ORG, "ISSUE_TEMPLATE"), os.path.join(pin, "ISSUE_TEMPLATE"))
+    subprocess.run(["git", "-C", pin, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", pin, "commit", "-qm", "older rules"], check=True, env=git_env)
+    sha = subprocess.run(
+        ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    end = "<!-- org-sync:end org-rules -->"
+    for forms in ("", "forms = true\n"):  # its forms are read from ISSUE_TEMPLATE/
+        d = fresh()
+        run("init", d, "--kind", "data", "--title", "demo")
+        cfg_file = os.path.join(d, ".github", "org-sync.toml")
+        write(cfg_file, read(cfg_file).replace('kind = "data"\n', 'kind = "data"\n' + forms))
+        run("apply", d)
+        path = os.path.join(d, "AGENTS.md")
+        new = read(path)
+        lock = os.path.join(d, ".github", "org-sync.lock")
+        write(lock, f'commit = "{sha}"\n')
+        plain = new.replace("5. **Determinism.**", "5. **An older wording.**")
+        write(path, plain)
+        _, planned = run("plan", d)
+        rc, out = run("apply", d)
+        check(
+            "update    AGENTS.md#org-rules" in planned
+            and "removed" not in planned + out
+            and read(path) == new,
+            f"a plain template update names no line {forms.strip()}",
+        )
+        mine = "10. **Ours.** Our own rule.\n```ours\n"
+        write(path, plain.replace(end, mine + end))
+        want = (
+            "removed   AGENTS.md#org-rules: 2 line(s) not from the template:\n"
+            "    | 10. **Ours.** Our own rule.\n    | ```ours\n"
+        )
+        _, planned = run("plan", d)
+        _, as_json = run("plan", d, "--json")
+        rows = {r["item"]: r for r in json.loads(as_json)["changes"]}
+        rc, out = run("apply", d)
+        check(
+            want in planned
+            and want in out
+            and rows["AGENTS.md#org-rules"]["removed"] == mine.splitlines()
+            and rc == 0
+            and read(path) == new,
+            f"plan and apply name the repository's own lines in a section {forms.strip()}",
+        )
+        _, out = run("apply", d)
+        check("removed" not in out, "nothing left to name after the apply")
+    write(path, plain.replace(end, "".join(f"own {i}\n" for i in range(60)) + end))
+    _, out = run("plan", d)
+    check(
+        "60 line(s) not from" in out and "    | own 49\n    ... and 10 more\n" in out,
+        "a long list is cut, its count is not",
+    )
+    write(path, plain.replace(end, mine + end))
+    write(lock, f'commit = "{"f" * 40}"\n')
+    _, out = run("plan", d)
+    check(
+        "removed   AGENTS.md#org-rules: 3 line(s) replaced, not compared: the templates" in out,
+        "a pin that cannot be rendered: said, not guessed",
+    )
+    os.remove(lock)
+    _, out = run("apply", d)
+    check(
+        "3 line(s) replaced, not compared: no .github/org-sync.lock" in out,
+        "without a lock: said, not guessed",
+    )
 finally:
     org_sync.PIN_ORG = saved_pin
 

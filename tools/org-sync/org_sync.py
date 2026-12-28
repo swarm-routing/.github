@@ -180,9 +180,16 @@ swarm-routing/.github's own reusable workflows (org-bot runs it there): their
 calls to its own actions and workflows at `self_pin`, the newest commit that
 changed those by more than these references.
 
+Lines of the repository's own inside a section (#1446): an update replaces the
+section's whole text. `plan` and `apply` name each line that goes and that
+neither the templates the lock pins nor today's render: a rule added between
+the markers, or text an older configuration rendered. A plain template update
+names none; without a lock that can be rendered they say that the old text was
+not compared. Nothing is kept or refused: move such a line outside the markers.
+
 Output is a summary, never file contents, so an agent reads a few lines per
-run (AntHocNet ADR-0014). Only `conflicts` and `reseed` print text: the hunks
-that need a person's judgement, and the change a reseed makes. Stdlib only; Python 3.11+ (tomllib).
+run (AntHocNet ADR-0014). Only `conflicts`, `reseed` and those lines print text:
+the hunks that need a person's judgement, and the change a reseed makes. Stdlib only; Python 3.11+ (tomllib).
 """
 
 import argparse
@@ -2625,13 +2632,23 @@ def own_text(text, path):
 
 def pinned_render(repo_dir, slug, sha, path):
     """The seed `path` as the templates at commit `sha` rendered it, or None."""
+    return (pinned_run(repo_dir, slug, sha, {path: None}, "reseed", path) or {}).get(path)
+
+
+def pinned_run(repo_dir, slug, sha, paths, *cmd):
+    """{path: text} for `paths` after the org_sync.py of commit `sha` ran `cmd`
+    in a copy of what a render reads, or None when it could not. `paths` maps
+    each path to the text it has in the copy (None: as in `repo_dir`)."""
 
     def g(*args, **kw):
         return subprocess.run(["git", "-C", PIN_ORG, *args], capture_output=True, **kw)
 
     if g("cat-file", "-e", f"{sha}^{{commit}}").returncode:
         g("fetch", "-q", "--depth", "1", "origin", sha)  # a shallow checkout (org-bot's)
-    tar = g("archive", "--format=tar", sha, "--", "templates", "tools/org-sync", "tools/fidelity")
+    # what the tool reads; ISSUE_TEMPLATE/ for a repository with `forms = true`
+    parts = ("templates", "tools/org-sync", "tools/fidelity", "ISSUE_TEMPLATE")
+    parts = g("ls-tree", "--name-only", sha, "--", *parts, text=True).stdout.split()
+    tar = g("archive", "--format=tar", sha, "--", *parts)
     if tar.returncode:
         return None
     with tempfile.TemporaryDirectory(prefix="org-sync-pin-") as tmp:
@@ -2642,7 +2659,7 @@ def pinned_render(repo_dir, slug, sha, path):
             else:  # Python 3.11 before 3.11.4
                 t.extractall(org)  # our own git objects
         # the render's inputs, as base_drift reads them; never the rest of the tree
-        for rel in (CONFIG, LOCK, path, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
+        for rel in (CONFIG, LOCK, *paths, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
             src = os.path.join(repo_dir, rel)
             if os.path.isfile(src) and not os.path.islink(src):
                 write(repo, rel, read(src))
@@ -2650,6 +2667,9 @@ def pinned_render(repo_dir, slug, sha, path):
         for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
             if os.path.isfile(os.path.join(wf, name)):
                 write(repo, f".github/workflows/{name}", read(os.path.join(wf, name)))
+        for rel, text in paths.items():
+            if text is not None:
+                write(repo, rel, text)
         # the copy is a checkout of the same origin, so the render names the same repository
         subprocess.run(["git", "init", "-q", repo], capture_output=True)
         subprocess.run(
@@ -2657,10 +2677,66 @@ def pinned_render(repo_dir, slug, sha, path):
             capture_output=True,
         )
         tool = os.path.join(org, "tools", "org-sync", "org_sync.py")
-        r = subprocess.run(
-            [sys.executable, "-I", tool, "reseed", path, repo], capture_output=True, text=True
-        )
-        return read(os.path.join(repo, path)) if r.returncode == 0 else None
+        r = subprocess.run([sys.executable, "-I", tool, *cmd, repo], capture_output=True, text=True)
+        if r.returncode > 1 or r.stderr.strip():  # 1 with a quiet stderr: a conflict left alone
+            return None
+        return {rel: read(os.path.join(repo, rel)) for rel in paths}
+
+
+# An `update` replaces a section's whole text, so a line the repository wrote
+# there goes with it (#1446). It is told from the template's old text by the
+# render of the pinned templates: a line in neither that render nor the file
+# after the update is named by `plan` and `apply`.
+LOST_SHOWN = 50  # lines printed per section; the count is always the full one
+
+
+def lost_lines(cfg, repo_dir):
+    """[(item label, lines, why)] for each section an update takes lines from
+    that neither the pinned nor today's templates render; `lines` is None and
+    `why` says so when the old text could not be compared."""
+    gone = []
+    for item in items(cfg):
+        if item[0] != "section":
+            continue
+        status, new, _ = evaluate(cfg, repo_dir, item)
+        if status != "update":
+            continue
+        cur = read(os.path.join(repo_dir, item[1]))
+        s, e = find_section(cur, item[3], item[1])
+        keep = {ln.strip() for ln in new.splitlines()}
+        lines = [ln for ln in cur[s:e].splitlines() if ln.strip() and ln.strip() not in keep]
+        if lines:
+            gone.append((item, cur, lines))
+    if not gone:
+        return []
+    sha = read_lock(repo_dir)
+    # the sections emptied, so the text read back is the pinned templates' alone
+    files = {item[1]: own_text(cur, item[1]) for item, cur, _ in gone}
+    old = pinned_run(repo_dir, cfg["repo"], sha, files, "apply") if sha else None
+    why = f"the templates {LOCK} pins cannot be rendered" if sha else f"no {LOCK}"
+    out = []
+    for item, _, lines in gone:
+        if old is None:
+            out.append((label(item), None, f"{len(lines)} line(s) replaced, not compared: {why}"))
+            continue
+        s, e = find_section(old[item[1]], item[3], item[1])
+        org = {ln.strip() for ln in old[item[1]][s:e].splitlines()}
+        own = [ln for ln in lines if ln.strip() not in org]
+        if own:
+            out.append((label(item), own, f"{len(own)} line(s) not from the template"))
+    return out
+
+
+def lost_report(lost):
+    """The lines `plan` and `apply` print for lost_lines()."""
+    out = []
+    for name, lines, why in lost:
+        out.append(f"{'removed':9} {name}: {why}" + (":" if lines else ""))
+        # the bar keeps a line that is a code fence from closing org-bot's in the PR body
+        out += [f"    | {ln}" for ln in (lines or [])[:LOST_SHOWN]]
+        if lines and len(lines) > LOST_SHOWN:
+            out.append(f"    ... and {len(lines) - LOST_SHOWN} more")
+    return out
 
 
 def untouched_seeds(cfg, repo_dir):
@@ -2875,7 +2951,9 @@ def cmd_init(a):
 def cmd_plan(a):
     cfg = load_config(a.repo)
     rows = plan(cfg, a.repo)
+    lost = lost_lines(cfg, a.repo)
     if a.json:
+        named = {name: (lines, why) for name, lines, why in lost}
         out, same = [], 0
         for item, status, new, detail in rows:
             if status == "unchanged":
@@ -2888,6 +2966,9 @@ def cmd_plan(a):
                 r["lines"] = sum(1 for x in d if x[:1] in "+-" and x[:3] not in ("+++", "---"))
             if detail:
                 r["detail"] = detail
+            if r["item"] in named:
+                lines, why = named[r["item"]]
+                r["removed"] = why if lines is None else lines
             out.append(r)
         print(json.dumps({"unchanged": same, "changes": out}, separators=(",", ":")))
     else:
@@ -2897,6 +2978,8 @@ def cmd_plan(a):
                     f"{status:9} {label(item)}"
                     + (f": {detail}" if detail and status != "unchanged" else "")
                 )
+        for line in lost_report(lost):
+            print(line)
     return 0
 
 
@@ -2904,6 +2987,7 @@ def cmd_apply(a):
     cfg = load_config(a.repo)
     reseed = getattr(a, "reseed_untouched", False)
     cfg["pin"] = target_pin(cfg, a.repo, reseed)
+    lost = lost_lines(cfg, a.repo)  # before anything is written
     changed, conflicts = apply(
         cfg,
         a.repo,
@@ -2914,7 +2998,7 @@ def cmd_apply(a):
     pinned = write_lock(a.repo, changed, cfg["pin"])
     if pinned:
         changed.append(pinned)
-    for line in changed + conflicts:
+    for line in changed + lost_report(lost) + conflicts:
         print(line)
     if not changed and not conflicts:
         print("org-sync: nothing to do")

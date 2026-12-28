@@ -2263,8 +2263,15 @@ def self_test():
         fh.write(text.replace('kind = "data"\n', 'kind = "data"\nposture = "a dataset"\n'))
     with open(os.path.join(adopted, "SECURITY.md")) as fh:
         before = fh.read()
-    with open(os.path.join(adopted, "AGENTS.md"), "a") as fh:
+    with open(os.path.join(adopted, "AGENTS.md")) as fh:
+        agents = fh.read()
+    end = "<!-- org-sync:end org-rules -->"
+    with open(os.path.join(adopted, "AGENTS.md"), "w") as fh:  # and a rule of its own (#1446)
+        fh.write(agents.replace(end, "10. **Ours.** A rule of our own.\n" + end))
         fh.write("\n<!-- org-sync:begin stale -->\nold\n<!-- org-sync:end stale -->\n")
+    head = sh(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.strip()
+    with open(os.path.join(adopted, ".github", "org-sync.lock"), "w") as fh:
+        fh.write(f'commit = "{head}"\n')
     notes = generate("org-sync", "adopted", adopted, data, [])
     with open(os.path.join(adopted, "AGENTS.md")) as fh:
         check(
@@ -2272,6 +2279,11 @@ def self_test():
             "org-sync:begin stale" not in fh.read()
             and any("removed   AGENTS.md#stale (orphan)" in n for n in notes),
         )
+    check(
+        "org-sync's PR body names the repository's own lines a refresh removes (#1446)",
+        "removed   AGENTS.md#org-rules: 1 line(s) not from the template:\n"
+        "    | 10. **Ours.** A rule of our own.\n" in pr_body("org-sync", notes, ""),
+    )
     with open(os.path.join(adopted, "SECURITY.md")) as fh:
         after = fh.read()
     check(
