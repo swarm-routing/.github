@@ -446,13 +446,13 @@ adds its row here):
 | Repository | Prefix | Published as |
 |------------|--------|--------------|
 | swarm-routing/swarm-core | `SWC` (maintainer decision, 2026-11-29; was swarm-adapter-ns3's, no ticket renamed) | releases: `swarm-core.lock` in consumers, the `swarm-core` vcpkg port |
-| swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases and the commit consumers pin |
-| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
-| swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port, once published |
+| swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases, the commit consumers pin, the `swarm-adapter-ns3` vcpkg port |
+| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI, the `sim-tools-ns3` vcpkg port |
+| swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port |
 | swarm-routing/ARA | `ARA` | the `ara-core` vcpkg port |
 | swarm-routing/BeeAdHoc | `BAH` | the `beeadhoc-core` vcpkg port |
-| swarm-routing/HOPNET | `HOP` | the `hopnet-core` vcpkg port, once published |
-| swarm-routing/Termite | `TRM` | the `termite-core` vcpkg port, once published |
+| swarm-routing/HOPNET | `HOP` | the `hopnet-core` vcpkg port |
+| swarm-routing/Termite | `TRM` | the `termite-core` vcpkg port |
 | swarm-routing/POSANT | `PSN` (maintainer decision, 2026-12-04) | the `posant-core` vcpkg port, from v0.1.0 |
 | swarm-routing/BeeSensor | `BSN` (maintainer decision, 2026-12-05) | the `beesensor-core` vcpkg port, from v0.1.0 |
 | swarm-routing/Q-Swarm | `QSW` (maintainer decision, 2026-12-05) | the `q-swarm-core` vcpkg port, from v0.1.0 |
@@ -888,7 +888,7 @@ step is vcpkg mode, below.
 Maintainer decision 2026-11-16 (#489): an org repository's `core/` takes
 swarm-core **through vcpkg** in manifest mode, so every PR also tests the port
 an outside consumer installs (the registry, below). The ns-3 build keeps the
-release tag, as vcpkg has no ns-3 port (#440).
+release tag: it runs in the org's ns-3 image, not on the registry's `ns3` port.
 
 - **The files.** At the repository root, `vcpkg.json` depends on
   `swarm-core` and pins it with an `overrides` entry (version and
@@ -936,21 +936,23 @@ release tag, as vcpkg has no ns-3 port (#440).
 
 ### Outside the org: the vcpkg registry
 
-A project outside the org takes the simulator-free C++ cores from the org's
-vcpkg git registry, [swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry)
+A project outside the org takes the simulator-free C++ cores and the ns-3
+modules from the org's vcpkg git registry,
+[swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry)
 (epic #436, maintainer decision 2026-11-15). In-org repositories move onto it
 too, in vcpkg mode (above, #489), so a broken port is found by our own CI
 first; the site's WebAssembly build follows
 (swarm-routing/swarm-routing.github.io#153).
 
-- **What is a port.** One per released core: `swarm-core` today; `ara-core`,
-  `beeadhoc-core`, `termite-core`, `hopnet-core` and `anthocnet-core` wait in
-  the registry's `templates/` until their repository's first release that
-  installs `core/` as a CMake package (`<name>-core`, imported target
-  `<name>::core`, `find_dependency(swarm-core)`). Each port downloads a
-  published release asset and checks it by SHA512; CI installs every port on
+- **What is a port.** One per released core, in the registry's `ports/`:
+  `swarm-core` and each protocol's `<name>-core`, a CMake package (imported
+  target `<name>::core`, Q-Swarm's `qswarm::core`;
+  `find_dependency(swarm-core)`). A new core waits in the registry's
+  `templates/` until its repository's first release, which moves it. Two
+  ns-3 modules are ports too, on the `ns3` port and for `x64-linux` only:
+  `swarm-adapter-ns3` and `sim-tools-ns3` (#881). Each port downloads a
+  published release asset and checks it by SHA512; CI installs every core on
   `x64-linux` and `wasm32-emscripten` and builds a `find_package` consumer.
-  The ns-3 modules are not ports (#440).
 - **Using it.** The registry in the consumer's `vcpkg-configuration.json`
   (next to a default registry with its baseline), the port in `vcpkg.json`,
   then `find_package(<name>-core CONFIG REQUIRED)` with vcpkg's toolchain
