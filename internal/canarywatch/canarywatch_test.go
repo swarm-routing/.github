@@ -71,7 +71,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(open)
 	case p == issues:
-		in["number"], in["state"] = 7+len(f.issues), "open"
+		in["number"], in["state"], in["user"] = 7+len(f.issues), "open", m{"login": bot}
 		f.issues = append(f.issues, in)
 		send(in)
 	case strings.HasSuffix(p, "/comments"):
@@ -105,6 +105,24 @@ func (f *fake) add(id int, event, conclusion, build string) {
 		})
 	}
 	f.jobs[id] = jobs
+}
+
+// twin is a second canary leg in the run, "" for none.
+func (f *fake) twin(id int, conclusion string) {
+	if conclusion != "" {
+		f.jobs[id] = append(f.jobs[id], m{
+			"name": "ci / ns-3.49 debug canary", "conclusion": conclusion,
+			"steps": []m{{"name": buildStep, "conclusion": conclusion}},
+		})
+	}
+}
+
+// ticketOf is an open issue whose body records a failure in that run.
+func ticketOf(number, run int, login string) m {
+	return m{
+		"number": number, "title": Title, "state": "open", "user": m{"login": login},
+		"body": fmt.Sprintf(`<!-- canary-watch [{"leg":"ns3.yml: ci / ns-latest debug canary","run":%d}] -->`, run),
+	}
 }
 
 func ara() *fake {
@@ -141,16 +159,16 @@ func want(t *testing.T, f *fake, line string, writes int) {
 func TestRedThenGreen(t *testing.T) {
 	f := ara()
 	f.add(10, "push", "success", "success")
-	want(t, f, "ARA: ns3.yml green in run 10\n", 0)
+	want(t, f, "ARA: ns3.yml: ci / ns-latest debug canary green in run 10\n", 0)
 
 	f.add(11, "push", "failure", "failure")
 	if out, did, err := watch(t, f, true); err != nil || len(did) != 0 || !strings.Contains(out, "dry run: would open") {
 		t.Fatalf("dry run wrote %q (err %v):\n%s", did, err, out)
 	}
-	want(t, f, "ARA: ns3.yml RED in run 11 (Build + test); opened #7\n", 1)
+	want(t, f, "ARA: ns3.yml: ci / ns-latest debug canary RED in run 11 (Build + test); opened #7\n", 1)
 	i := f.issues[0]
 	if i["title"] != Title || !reflect.DeepEqual(i["labels"], []any{"bug", "ns3", "ci", "priority:P2"}) ||
-		!strings.Contains(i["body"].(string), "[ci / ns-latest debug canary](https://x.example/11)") {
+		!strings.Contains(i["body"].(string), "`ns3.yml: ci / ns-latest debug canary` | [11](https://x.example/11)") {
 		t.Fatalf("the ticket: %v", i)
 	}
 	want(t, f, "#7 open, unchanged", 0)
@@ -170,7 +188,7 @@ func TestRedThenGreen(t *testing.T) {
 	// a re-run of the red run turns it green: that is no later run
 	f.add(15, "schedule", "success", "success")
 	f.runs = append(f.runs[:1], f.runs[2:]...)
-	want(t, f, "green in run 15; #7 stays open: the green leg is no later run's", 0)
+	want(t, f, "green in run 15; #7 open, unchanged", 0)
 
 	f.add(16, "schedule", "success", "success")
 	if out, did, err := watch(t, f, true); err != nil || len(did) != 0 || !strings.Contains(out, "dry run: would close #7") {
@@ -180,33 +198,88 @@ func TestRedThenGreen(t *testing.T) {
 	if i["state"] != "closed" || !strings.Contains(i["comment"].(string), "https://x.example/16") {
 		t.Fatalf("not closed with the run: %v", i)
 	}
-	want(t, f, "ARA: ns3.yml green in run 16\na private repository, skipped\ncanary-watch: 1 canaries, 0 red, 0 unreadable\n", 0)
+	want(t, f, "ARA: ns3.yml: ci / ns-latest debug canary green in run 16\na private repository, skipped\ncanary-watch: 1 canaries, 0 red, 0 unreadable\n", 0)
+}
+
+// Each sequence ends with the ticket open: nothing in it is the failed leg's
+// own green in a later run (review of #1477).
+func TestStaysOpen(t *testing.T) {
+	// a re-run that turns the newest failure into no verdict, then into a green
+	f := ara()
+	f.add(10, "push", "failure", "failure")
+	f.add(20, "push", "failure", "failure")
+	want(t, f, "RED in run 20 (Build + test); opened #7", 1)
+	f.jobs[20][1]["conclusion"] = "cancelled"
+	want(t, f, "RED in run 10 (Build + test); #7 open, unchanged", 0)
+	f.jobs[20][1]["conclusion"] = "success"
+	f.jobs[20][1]["steps"] = []m{{"name": buildStep, "conclusion": "success"}}
+	want(t, f, "green in run 20; #7 open, unchanged", 0)
+}
+
+func TestTwoCanaries(t *testing.T) {
+	const second = "ns3.yml: ci / ns-3.49 debug canary"
+	f := ara()
+	f.add(11, "push", "failure", "failure")
+	f.twin(11, "failure")
+	want(t, f, "opened #7", 1)
+	f.add(12, "push", "success", "success")
+	f.twin(12, "cancelled")
+	want(t, f, second+" RED in run 11 (Build + test); ns3.yml: ci / ns-latest debug canary green in run 12; updated #7", 1)
+	if b := f.issues[0]["body"].(string); !strings.Contains(b, second) || strings.Contains(b, "ns-latest") {
+		t.Fatalf("the record keeps the wrong canary:\n%s", b)
+	}
+	// the failed one's run ages out: no verdict is no green
+	f.runs = f.runs[:1]
+	want(t, f, "green in run 12; ns3.yml: a canary without a verdict in its recent runs; #7 open, unchanged", 0)
+	f.add(13, "push", "success", "success")
+	want(t, f, "green in run 13; #7 open, unchanged", 0)
+	f.add(14, "push", "success", "success")
+	f.twin(14, "success")
+	want(t, f, "closed #7", 2)
+	if c := f.issues[0]["comment"].(string); !strings.Contains(c, second) || strings.Contains(c, "ns-latest") {
+		t.Fatalf("the comment names the wrong canary:\n%s", c)
+	}
+}
+
+func TestNoLeg(t *testing.T) {
+	// a run that failed before its matrix was made does not hide the red one
+	f := ara()
+	f.add(11, "push", "failure", "failure")
+	f.add(12, "push", "", "")
+	f.runs[0]["conclusion"] = "failure"
+	want(t, f, "RED in run 11 (Build + test); opened #7", 1)
+	// a caller that dropped its canary: nothing to read, nothing closed
+	f.add(13, "push", "", "")
+	want(t, f, "canary-watch: 0 canaries, 0 red, 0 unreadable\n", 0)
 }
 
 func TestNoVerdict(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "cancelled", "")
-	want(t, f, "ARA: ns3.yml no verdict in its recent runs\n", 0)
+	want(t, f, "ARA: ns3.yml: a canary without a verdict in its recent runs\n", 0)
 	// a ticket stays while nothing says that the canary is green
-	f.issues = []m{{"number": 7, "title": Title, "state": "open", "body": "<!-- canary-watch run=1 -->"}}
-	want(t, f, "no verdict in its recent runs; #7 stays open\n", 0)
+	f.issues = []m{ticketOf(7, 1, bot)}
+	want(t, f, "in its recent runs; updated #7\n", 1)
+	want(t, f, "in its recent runs; #7 open, unchanged\n", 0)
 
-	// a caller without a canary, and a person's issue or PR of that title
+	// a caller without a canary; a person's issue, with a copied marker too, and
+	// a pull request are no ticket and stay as they are
 	f = ara()
 	f.add(1, "push", "", "")
 	want(t, f, "canary-watch: 0 canaries, 0 red, 0 unreadable\n", 0)
-	f.add(2, "push", "failure", "skipped")
-	f.issues = []m{
-		{"number": 7, "title": Title, "state": "open", "body": "mine"},
-		{"number": 8, "title": Title, "state": "open", "body": "<!-- canary-watch run=1 -->", "pull_request": m{}},
-	}
-	want(t, f, "RED in run 2 (step not named); opened #9", 1)
+	f.add(2, "push", "success", "success")
+	pr := ticketOf(8, 1, bot)
+	pr["pull_request"] = m{}
+	f.issues = []m{ticketOf(7, 1, "somebody"), pr}
+	want(t, f, "green in run 2\n", 0)
+	f.add(3, "push", "failure", "skipped")
+	want(t, f, "RED in run 3 (step not named); opened #9", 1)
 }
 
 func TestUnreadable(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "success", "success")
-	f.issues = []m{{"number": 7, "title": Title, "state": "open", "body": "<!-- canary-watch run=0 -->"}}
+	f.issues = []m{ticketOf(7, 0, bot)}
 	for _, broken := range []string{"/repos/swarm-routing/ARA/actions/runs", "/repos/swarm-routing/ARA/actions/runs/1/jobs", "/repos/swarm-routing/ARA/issues"} {
 		f.broken = broken
 		out, did, err := watch(t, f, false)
@@ -216,6 +289,17 @@ func TestUnreadable(t *testing.T) {
 		if strings.Contains(out, "secret") {
 			t.Errorf("a private repository named:\n%s", out)
 		}
+	}
+}
+
+// A record the bot can no longer read is an error, not a second ticket.
+func TestBrokenRecord(t *testing.T) {
+	f := ara()
+	f.add(1, "push", "failure", "failure")
+	f.issues = []m{ticketOf(7, 0, bot)}
+	f.issues[0]["body"] = "<!-- canary-watch [oops] -->"
+	if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
+		t.Fatalf("writes %q, err %v:\n%s", did, err, out)
 	}
 }
 

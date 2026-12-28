@@ -7,12 +7,15 @@
 // nobody.
 //
 // For every public org repository it finds the workflows that call
-// reusable-ns3-ci.yml in the default branch's recent runs, and reads the
-// newest run whose canary leg says something: the leg failed, or its
-// `Build + test` step passed. A cancelled leg, a leg still to run and a
-// docs-only one, green with nothing built, say nothing. While that run is red,
-// one issue in that repository stays open, updated in place. A later run's
-// green leg closes it; a re-run of the red run does not.
+// reusable-ns3-ci.yml in the default branch's recent runs, and reads for each
+// canary leg, by its name, the newest run in which it says something: the leg
+// failed, or its `Build + test` step passed. A cancelled leg, a leg that did not
+// start and one that is green with nothing built say nothing.
+//
+// One issue in that repository records the legs that failed, each with its run.
+// A leg leaves the record by its own green in a later run only: not by a re-run
+// of the failed run, another leg's green or its silence. The issue closes when
+// the record is empty.
 package canarywatch
 
 import (
@@ -25,7 +28,6 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/swarm-routing/.github/internal/github"
@@ -40,6 +42,8 @@ const (
 	called = Org + "/.github/.github/workflows/reusable-ns3-ci.yml@"
 	// buildStep is the leg's step that proves the module built and its tests ran.
 	buildStep = "Build + test"
+	// bot opens the tickets; an issue of anybody else is never one.
+	bot = "swarm-routing-bot[bot]"
 	// lookBack is how many runs of a workflow are read for one that says something.
 	lookBack = 20
 	maxPages = 10
@@ -51,7 +55,7 @@ var Labels = []string{"bug", "ns3", "ci", "priority:P2"}
 var (
 	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	canary   = regexp.MustCompile(`(^|/ )ns-\S+ debug canary$`)
-	marker   = regexp.MustCompile(`<!-- canary-watch run=(\d+) -->`)
+	marker   = regexp.MustCompile(`<!-- canary-watch (\[.*\]) -->`)
 )
 
 type repo struct {
@@ -86,10 +90,12 @@ type job struct {
 }
 
 type issue struct {
-	Number int             `json:"number"`
-	Title  string          `json:"title"`
-	Body   string          `json:"body"`
-	PR     json.RawMessage `json:"pull_request"`
+	Number int    `json:"number"`
+	Body   string `json:"body"`
+	User   struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	PR json.RawMessage `json:"pull_request"`
 }
 
 // leg is a canary leg that says something, and its run.
@@ -97,6 +103,19 @@ type leg struct {
 	run run
 	job job
 	red bool
+}
+
+// name identifies the leg from run to run: workflow file and job.
+func (l leg) name() string { return path.Base(l.run.Path) + ": " + l.job.Name }
+
+// failure is a leg's last known failure, as the ticket records it.
+type failure struct {
+	Leg     string `json:"leg"`
+	Run     int64  `json:"run"`
+	URL     string `json:"url"`
+	Created string `json:"created"`
+	SHA     string `json:"sha"`
+	Step    string `json:"step"`
 }
 
 // step is the leg's first failed step.
@@ -184,92 +203,135 @@ func (w watcher) callers(r repo) ([]string, error) {
 	return out, nil
 }
 
-// newest is the workflow's newest canary leg that says something, nil when it
-// has no such leg in lookBack runs; has says whether it has a canary at all.
-func (w watcher) newest(r repo, file string) (found *leg, has bool, err error) {
+// newest is, for each canary leg of the workflow, the newest run in which it says
+// something; has says whether a leg was seen at all, silent whether one of them
+// said nothing in lookBack runs.
+func (w watcher) newest(r repo, file string) (found []leg, has, silent bool, err error) {
 	runs, err := w.runs(r, "workflows/"+url.PathEscape(file)+"/", lookBack)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
+	said := map[string]bool{} // by job name; false: seen, no verdict yet
 	for _, x := range runs {
 		var got struct {
 			Total int   `json:"total_count"`
 			Jobs  []job `json:"jobs"`
 		}
 		if err := w.get(fmt.Sprintf("repos/%s/%s/actions/runs/%d/jobs?per_page=100", Org, r.Name, x.ID), &got); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if got.Total > len(got.Jobs) {
-			return nil, false, fmt.Errorf("run %d has %d jobs, more than one page", x.ID, got.Total)
+			return nil, false, false, fmt.Errorf("run %d has %d jobs, more than one page", x.ID, got.Total)
 		}
-		here := false
-		var green *leg
 		for _, j := range got.Jobs {
-			if !canary.MatchString(j.Name) {
+			if !canary.MatchString(j.Name) || said[j.Name] {
 				continue
 			}
-			here, has = true, true
-			switch j.Conclusion {
-			case "failure", "timed_out":
-				return &leg{x, j, true}, true, nil
-			case "success":
-				for _, s := range j.Steps {
-					if s.Name == buildStep && s.Conclusion == "success" {
-						green = &leg{x, j, false}
-					}
-				}
+			verdict := j.Conclusion == "failure" || j.Conclusion == "timed_out"
+			red := verdict
+			for _, s := range j.Steps {
+				verdict = verdict || j.Conclusion == "success" && s.Name == buildStep && s.Conclusion == "success"
+			}
+			said[j.Name] = verdict
+			if verdict {
+				found = append(found, leg{x, j, red})
 			}
 		}
-		if green != nil {
-			return green, true, nil
-		}
-		// a cancelled run may have ended before its matrix was made; any
-		// other run without the leg is a caller without a canary
-		if !here && x.Conclusion != "cancelled" {
-			return nil, has, nil
+		// every leg seen has its verdict. None seen: a run that passed without
+		// a leg is a caller without a canary; any other may have ended before
+		// its matrix was made
+		if silent = open(said); !silent && (len(said) > 0 || x.Conclusion == "success") {
+			break
 		}
 	}
-	return nil, has, nil
+	sort.Slice(found, func(i, j int) bool { return found[i].name() < found[j].name() })
+	return found, len(said) > 0, silent, nil
+}
+
+// open says whether a leg still has no verdict.
+func open(said map[string]bool) bool {
+	for _, ok := range said {
+		if !ok {
+			return true
+		}
+	}
+	return false
 }
 
 func short(sha string) string { return sha[:min(len(sha), 7)] }
 
-// body is the ticket of a repository's red legs; its marker names the newest run.
-func body(red []leg) string {
+// body is the ticket of the recorded failures; its marker is that record.
+func body(failed []failure) (string, error) {
+	record, err := json.Marshal(failed) // escapes `>`, so nothing in it ends the comment
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
-	last := int64(0)
 	b.WriteString("The dependency canary of the ns-3 CI fails: this repository's `main` does not build, or its tests " +
 		"do not pass, on the `main` of the repositories it depends on (`canary-dependencies`). The canary blocks " +
 		"nothing, so the run itself may be green. The next release of a dependency brings this failure here.\n\n" +
-		"| Workflow | Run | Commit | Failed step |\n|---|---|---|---|\n")
-	for _, l := range red {
-		last = max(last, l.run.ID)
-		fmt.Fprintf(&b, "| `%s` | [%s](%s), %s | %s | %s |\n", path.Base(l.run.Path), l.job.Name, l.job.URL,
-			l.run.Created, short(l.run.SHA), strings.ReplaceAll(l.step(), "|", `\|`))
+		"| Canary | Run | Commit | Failed step |\n|---|---|---|---|\n")
+	for _, f := range failed {
+		fmt.Fprintf(&b, "| `%s` | [%d](%s), %s | %s | %s |\n", f.Leg, f.Run, f.URL, f.Created, short(f.SHA),
+			strings.ReplaceAll(f.Step, "|", `\|`))
 	}
 	b.WriteString("\n## What to do\n\n" +
 		"1. Read the job's log. The fault is here, in a dependency's `main`, or in the runner (a failed download).\n" +
 		"2. Fix it where it is; a dependency's fault gets its ticket there, linked here.\n" +
-		"3. Nothing else: the canary runs on every push, on its schedule and on dispatch, and a green leg of a " +
-		"later run closes this issue. A re-run of the run above does not.\n\n" +
+		"3. Nothing else: the canary runs on every push, on its schedule and on dispatch. This issue closes when each " +
+		"canary above is green in a later run; a re-run of the run above does not count.\n" +
+		"4. A canary above that no longer exists never turns green: close this issue by hand.\n\n" +
 		"Opened by org-bot's hourly `canary-watch` (swarm-routing/.github `cmd/canary-watch`, " +
-		"swarm-routing/.github#1471), which updates this text when a newer run fails.\n")
-	fmt.Fprintf(&b, "\n<!-- canary-watch run=%d -->\n", last)
-	return b.String()
+		"swarm-routing/.github#1471), which rewrites this text when a canary fails again or recovers.\n")
+	fmt.Fprintf(&b, "\n<!-- canary-watch %s -->\n", record)
+	return b.String(), nil
 }
 
-// open is the repository's open ticket, nil when there is none.
-func (w watcher) open(r repo) (*issue, error) {
-	all, err := github.List[issue](w.c, "repos/"+Org+"/"+r.Name+"/issues?state=open", maxPages)
-	if err != nil {
-		return nil, err
+// merge brings the recorded failures up to the legs' newest verdicts: a failure
+// never moves back to an older run, and only its own leg's green in a later run
+// removes it. again lists the legs that removed one.
+func merge(was []failure, now []leg) (failed []failure, again []leg) {
+	at := map[string]failure{}
+	for _, f := range was {
+		at[f.Leg] = f
 	}
-	for _, i := range all {
-		if len(i.PR) == 0 && i.Title == Title && marker.MatchString(i.Body) {
-			return &i, nil
+	for _, l := range now {
+		f, ok := at[l.name()]
+		switch {
+		case l.red && l.run.ID >= f.Run:
+			at[l.name()] = failure{l.name(), l.run.ID, l.job.URL, l.run.Created, l.run.SHA, l.step()}
+		case !l.red && ok && l.run.ID > f.Run:
+			delete(at, l.name())
+			again = append(again, l)
 		}
 	}
-	return nil, nil
+	for _, f := range at {
+		failed = append(failed, f)
+	}
+	sort.Slice(failed, func(i, j int) bool { return failed[i].Leg < failed[j].Leg })
+	return failed, again
+}
+
+// ticket is the repository's open ticket and the failures it records, nil when
+// there is none. The bot's own issue with a marker is one: a marker anybody
+// else wrote proves nothing.
+func (w watcher) ticket(r repo) (*issue, []failure, error) {
+	all, err := github.List[issue](w.c, "repos/"+Org+"/"+r.Name+"/issues?state=open", maxPages)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, i := range all {
+		m := marker.FindStringSubmatch(i.Body)
+		if len(i.PR) > 0 || i.User.Login != bot || m == nil {
+			continue
+		}
+		var was []failure
+		if err := json.Unmarshal([]byte(m[1]), &was); err != nil {
+			return nil, nil, fmt.Errorf("#%d: its record cannot be read: %v", i.Number, err)
+		}
+		return &i, was, nil
+	}
+	return nil, nil, nil
 }
 
 // keep opens the ticket or updates it.
@@ -295,28 +357,21 @@ func (w watcher) keep(r repo, have *issue, text string) (string, error) {
 	return fmt.Sprintf("updated #%d", have.Number), err
 }
 
-// settle closes the ticket when every workflow's green leg is of a later run.
-func (w watcher) settle(r repo, have *issue, green []leg) (string, error) {
-	was, err := strconv.ParseInt(marker.FindStringSubmatch(have.Body)[1], 10, 64)
-	if err != nil {
-		return "", err
-	}
-	msg := "The canary is green again:\n"
-	for _, l := range green {
-		if l.run.ID <= was {
-			return fmt.Sprintf("#%d stays open: the green leg is no later run's", have.Number), nil
-		}
-		msg += fmt.Sprintf("- `%s`: [%s](%s) at %s, %s\n", path.Base(l.run.Path), l.job.Name, l.job.URL, short(l.run.SHA), l.run.Created)
-	}
+// settle closes the ticket: each canary it recorded is green in a later run.
+func (w watcher) settle(r repo, have *issue, again []leg) (string, error) {
 	if w.dry {
 		return fmt.Sprintf("dry run: would close #%d", have.Number), nil
+	}
+	msg := "The canary is green again:\n"
+	for _, l := range again {
+		msg += fmt.Sprintf("- `%s`: [%d](%s) at %s, %s\n", l.name(), l.run.ID, l.job.URL, short(l.run.SHA), l.run.Created)
 	}
 	at := fmt.Sprintf("repos/%s/%s/issues/%d", Org, r.Name, have.Number)
 	msg += "\n---\n_Generated by org-bot's `canary-watch` (swarm-routing/.github#1471)_"
 	if _, err := w.c.Do("POST", at+"/comments", map[string]any{"body": msg}); err != nil {
 		return "", err
 	}
-	_, err = w.c.Do("PATCH", at, map[string]any{"state": "closed", "state_reason": "completed"})
+	_, err := w.c.Do("PATCH", at, map[string]any{"state": "closed", "state_reason": "completed"})
 	return fmt.Sprintf("closed #%d", have.Number), err
 }
 
@@ -327,50 +382,56 @@ func (w watcher) check(r repo) (line string, red bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	var reds, greens []leg
+	var now []leg
 	var said []string
-	silent := false
 	for _, f := range files {
-		l, has, err := w.newest(r, f)
-		switch {
-		case err != nil:
+		found, has, silent, err := w.newest(r, f)
+		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", f, err)
-		case !has:
-			continue
-		case l == nil:
-			silent = true
-			said = append(said, f+" no verdict in its recent runs")
-		case l.red:
-			reds = append(reds, *l)
-			said = append(said, fmt.Sprintf("%s RED in run %d (%s)", f, l.run.ID, l.step()))
-		default:
-			greens = append(greens, *l)
-			said = append(said, fmt.Sprintf("%s green in run %d", f, l.run.ID))
 		}
+		if !has {
+			continue
+		}
+		for _, l := range found {
+			if l.red {
+				red = true
+				said = append(said, fmt.Sprintf("%s RED in run %d (%s)", l.name(), l.run.ID, l.step()))
+			} else {
+				said = append(said, fmt.Sprintf("%s green in run %d", l.name(), l.run.ID))
+			}
+		}
+		if silent {
+			said = append(said, f+": a canary without a verdict in its recent runs")
+		}
+		now = append(now, found...)
 	}
 	if len(said) == 0 {
 		return "", false, nil
 	}
-	have, err := w.open(r)
+	have, was, err := w.ticket(r)
 	if err != nil {
-		return "", false, err
+		return "", red, err
 	}
+	failed, again := merge(was, now)
 	act := ""
-	switch {
-	case len(reds) > 0:
-		act, err = w.keep(r, have, body(reds))
-	case have != nil && silent:
-		act = fmt.Sprintf("#%d stays open", have.Number)
-	case have != nil:
-		act, err = w.settle(r, have, greens)
-	}
-	if err != nil {
-		return "", len(reds) > 0, err
+	if len(failed) > 0 {
+		text, err := body(failed)
+		if err != nil {
+			return "", red, err
+		}
+		act, err = w.keep(r, have, text)
+		if err != nil {
+			return "", red, err
+		}
+	} else if have != nil {
+		if act, err = w.settle(r, have, again); err != nil {
+			return "", red, err
+		}
 	}
 	if act != "" {
 		said = append(said, act)
 	}
-	return strings.Join(said, "; "), len(reds) > 0, nil
+	return strings.Join(said, "; "), red, nil
 }
 
 // Run watches every public repository, or the named ones; one line for each

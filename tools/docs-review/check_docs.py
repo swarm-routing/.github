@@ -279,16 +279,18 @@ STATUS_FILLER = frozenset("a an and are at by for from in is it its of on the th
 
 def status(text):
     """The first sentence after `**Status:`, on one line, and its words; the word a
-    negation belongs to is `not <word>`."""
+    negation belongs to is `not <word>`, with `no` every word of its clause."""
     m = re.search(r"\*\*Status:(.+?)(?:\.(?=[\s*]|\Z)|\n\s*\n|\Z)", text or "", re.S)
     said = " ".join(re.sub(r"[*`]", "", m.group(1)).split()) if m else ""
     words, negated = set(), ""
-    for w in re.findall(r"[a-z0-9][\w-]*", said.lower()):
-        if w in ("not", "never"):
-            negated = "not "
-        elif w != "yet" and w not in STATUS_FILLER:
-            words.add(negated + w)
+    for w in re.findall(r"[a-z0-9][\w-]*|[,;:.()]", said.lower()):
+        if w in ("not", "never", "no"):
+            negated = w
+        elif not w[0].isalnum() or w in ("and", "but"):
             negated = ""
+        elif w != "yet" and w not in STATUS_FILLER:
+            words.add(f"not {w}" if negated else w)
+            negated = negated if negated == "no" else ""
     return said, words
 
 
@@ -2023,6 +2025,8 @@ def self_test():
         status(f"**Status:** building; {x}.")[1] for x in ("no known bugs", "no bugs are known")
     ]
     expect("a negation in another word order agrees", not statuses_disagree(*same))
+    tests = [status(f"**Status:** building; {x}.")[1] for x in ("no tests", "tests")]
+    expect("no tests is not tests", statuses_disagree(*tests))
     r = repo({"AGENTS.md": agents_ok.replace("## Agent skills", "## Skills")})
     expect("a missing AGENTS section fails", has(r, "FAIL", "org's sections"))
     # #490: docs/development.md with the standard sections, linked from the README
