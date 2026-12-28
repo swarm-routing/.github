@@ -201,6 +201,12 @@ func TestLocks(t *testing.T) {
 	if got, err := locks(filepath.Join(was, "missing"), now); err != nil || len(got) != 2 {
 		t.Errorf("a missing --locks-old: %v, %v", got, err)
 	}
+	if err := os.Symlink("gone", filepath.Join(was, "z.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := locks(was, now); err == nil {
+		t.Errorf("an unreadable lock in --locks-old dropped its pins: %v", got)
+	}
 }
 
 func TestReplace(t *testing.T) {

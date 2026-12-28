@@ -28,7 +28,8 @@ when swarm-core main changed `core/` since the pin, it rewrites the pinned
 commit to main's in the places above only, on the lines the check reads (the
 `SWARM_CORE_REF` lines, and every workflow's `core-deps` and ns-3 dependency
 lines, a benchmark workflow's included), and prints the files, a
-`pin-target: <sha>` line and the swarm-core commits on `core/` since the pin.
+`pin-target: <sha>` line (`canary-target: <repo>@main` when only a canary's
+name moves) and the swarm-core commits on `core/` since the pin.
 No other file or line changes: a recorded cell's `##PROV##`, a doc or a
 campaign plan naming the old commit records what a run used, and recorded
 data is never rewritten (#407). A pin the files disagree on is left to a
@@ -866,18 +867,20 @@ def bump_lock(releases, registry=REGISTRY):
         print(f"FAIL {e}")
         return 1
     if not lock_moves:
-        # every release line already there: only a canary's name can change (#859)
-        lines_move = any(ref != (a_commit if bench else a_tag) for *_, ref, bench in ns3_pins())
-        changed = move_adapter(a_tag, a_commit, core_repo == CORE_REPO)
+        # the release lines first; what the second pass adds is a canary's name (#859)
+        released = move_adapter(a_tag, a_commit, rename=False)
+        renamed = move_adapter(a_tag, a_commit, core_repo == CORE_REPO)
+        changed = sorted({*released, *renamed})
         if not changed:
             if not held:
                 print(f"swarm-core pin (lock): current, {LOCK} names {tag}, the newest release")
             return 0
-        if not a_tag or not lines_move:
+        if not released:
             print(
                 f"swarm-core pin (lock): the ns-3 canary moves to {SWARM_CORE_REPO}@main, "
                 f"its name since 2026-11-22, in {len(changed)} file(s)"
             )
+            print(f"canary-target: {SWARM_CORE_REPO}@main")
             for c in changed:
                 print(f"  {c}")
             return 0
@@ -1784,7 +1787,21 @@ def self_test():
             and "None" not in out
             and f"the ns-3 canary moves to {SWARM_CORE_REPO}@main" in out
             and "dependency moves" not in out
+            and f"canary-target: {SWARM_CORE_REPO}@main" in out
+            and "pin-target:" not in out
             and "current" in golock(same, bump_mode=True)[1],
+        )
+        # a release line at the right tag under the old name is a dependency move
+        with open(ns3_path, "w", encoding="utf-8") as f:
+            f.write(ns3_moved.replace("swarm-adapter-ns3@v0.11.0", "ns3-swarm-core@v0.11.0"))
+        rc, out = golock(same, bump_mode=True)
+        check(
+            "adapter dep: --bump reports a release line that changes its repository alone",
+            rc == 0
+            and open(ns3_path, encoding="utf-8").read() == ns3_moved
+            and "the ns-3 dependency moves to" in out
+            and f"pin-target: {a11}" in out
+            and "canary-target:" not in out,
         )
 
         # the root vcpkg layout (swarm-routing/swarm-routingd, #958): no core/, the

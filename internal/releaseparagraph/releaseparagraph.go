@@ -303,8 +303,13 @@ func locks(oldDir, newDir string) ([]Lock, error) {
 	if newDir == "" {
 		return nil, nil
 	}
+	// the last release may have had no such directory; an entry of an existing
+	// one that cannot be read stays an error
+	if _, err := os.Stat(oldDir); errors.Is(err, fs.ErrNotExist) {
+		oldDir = ""
+	}
 	was, err := lockTags(oldDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return nil, err
 	}
 	now, err := lockTags(newDir)

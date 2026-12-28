@@ -278,10 +278,23 @@ STATUS_FILLER = frozenset("a an and are at by for from in is it its of on the th
 
 
 def status(text):
-    """The first sentence after `**Status:`, on one line, and its words."""
+    """The first sentence after `**Status:`, on one line, and its words; the word a
+    negation belongs to is `not <word>`."""
     m = re.search(r"\*\*Status:(.+?)(?:\.(?=[\s*]|\Z)|\n\s*\n|\Z)", text or "", re.S)
     said = " ".join(re.sub(r"[*`]", "", m.group(1)).split()) if m else ""
-    return said, set(re.findall(r"[a-z0-9][\w-]*", said.lower())) - STATUS_FILLER
+    words, negated = set(), ""
+    for w in re.findall(r"[a-z0-9][\w-]*", said.lower()):
+        if w in ("not", "no", "never"):
+            negated = "not "
+        elif w != "yet" and w not in STATUS_FILLER:
+            words.add(negated + w)
+            negated = ""
+    return said, words
+
+
+def statuses_disagree(a, b):
+    """No word in common, or one says `not <word>` where the other says `<word>`."""
+    return not a & b or any(f"not {w}" in x and w not in x for x, y in ((a, b), (b, a)) for w in y)
 
 
 def badge_table(r, block):
@@ -459,7 +472,7 @@ def check(repo, online=False, fetch=None):
                 bad,
             )
         (s_readme, w_readme), (s_agents, w_agents) = status(readme), status(agents)
-        if w_readme and w_agents and not w_readme & w_agents:
+        if w_readme and w_agents and statuses_disagree(w_readme, w_agents):
             said = f"status `{s_readme[:80]}` disagrees with AGENTS.md `{s_agents[:80]}`"
             r.add("WARN", "README", said)
 
@@ -1268,7 +1281,11 @@ def git_config(repo):
 
 
 def repo_slug(repo):
-    """`swarm-routing/<name>` from the origin remote, else from the directory name."""
+    """`swarm-routing/<name>`: `title` in org-sync.toml, else the origin remote's
+    name, else the directory's (#365)."""
+    title = tomllib.loads(read(repo, ".github/org-sync.toml") or "").get("title", "")
+    if re.fullmatch(r"[\w.-]+", str(title)):
+        return f"swarm-routing/{title}"
     url, section = "", ""
     for line in git_config(repo).splitlines():
         line = line.strip()
@@ -1977,6 +1994,8 @@ def self_test():
         ("**Status:** the core is building in `core/`.", True),
         ("**Status:** the org's Phase 3;\nthe core is building.", True),
         ("**Status:** the core is empty.", False),
+        ("**Status:** the core is not yet building.", False),
+        ("**Status:** the core is building, not released.", True),
     ):
         r = repo({"README.md": readme_ok.replace("**Status: building.**", line)})
         expect(f"{line} agrees: {agree}", has(r, "WARN", "disagrees") != agree)
@@ -1990,6 +2009,16 @@ def self_test():
             }
         )
         expect(f"origin `{origin}`: the site page is {page}", has(r, "WARN", page))
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, ".git"))
+        os.makedirs(os.path.join(tmp, ".github"))
+        for rel, body in (
+            (".git/config", '[remote "origin"]\n\turl = https://github.com/swarm-routing/old\n'),
+            (".github/org-sync.toml", 'title = "new"\n'),
+        ):
+            with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
+                f.write(body)
+        expect("the title goes before the origin's name", repo_slug(tmp) == "swarm-routing/new")
     r = repo({"AGENTS.md": agents_ok.replace("## Agent skills", "## Skills")})
     expect("a missing AGENTS section fails", has(r, "FAIL", "org's sections"))
     # #490: docs/development.md with the standard sections, linked from the README
@@ -2100,7 +2129,7 @@ def self_test():
     r = repo({}, drop=("docs/rcapa/README.md",))
     expect("no docs/rcapa/README.md fails", has(r, "FAIL", "no docs/rcapa"))
     r = repo(
-        {".git/config": '[remote "origin"]\n\turl = https://github.com/swarm-routing/ns3-dev\n'},
+        {".github/org-sync.toml": 'kind = "protocol"\ntitle = "ns3-dev"\n'},
         drop=("docs/rcapa/README.md",),
     )
     expect(

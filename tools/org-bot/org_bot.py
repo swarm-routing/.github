@@ -612,11 +612,12 @@ def branch_has(clone, branch, env):
 
 def pin_target(notes):
     """What a fixed-branch PR moves to: the `pin-target: <sha>` line check-swarm-core-pin.py
-    --bump printed, or release_lock.py bump's `lock-target: <lock>@<tag>` lines, or None."""
+    --bump printed (`canary-target: <repo>@main` when only a canary's name moves), or
+    release_lock.py bump's `lock-target: <lock>@<tag>` lines, or None."""
     got = []
     for note in notes:
         for line in (note or "").splitlines():
-            if line.startswith(("pin-target:", "lock-target:")):
+            if line.startswith(("pin-target:", "canary-target:", "lock-target:")):
                 got.append(line.split(":", 1)[1].strip())
     return " ".join(got) or None
 
@@ -1200,7 +1201,7 @@ def propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle=None):
     ]
     same = [p for p in mine if p["head"]["ref"] == branch]
     target = pin_target(notes) if task in FIXED_BRANCH else None
-    if target and not same and task == "swarm-core-pin":
+    if target and not same and task == "swarm-core-pin" and re.match("[0-9a-f]{7}", target):
         # someone already opened a bump to this commit by hand: no duplicate (#208)
         hand = [
             p
@@ -2657,6 +2658,10 @@ def self_test():
     check(
         "swarm-core-pin: the same target is left alone",
         "already proposed in #42" in out and not [c for c in gh.calls if c[0] in ("POST", "PATCH")],
+    )
+    check(
+        "swarm-core-pin: a renamed canary is a target too",
+        pin_target([f"moves\ncanary-target: {ORG}/x@main\n  ns3.yml"]) == f"{ORG}/x@main",
     )
     # main gains a file naming the old pin while the PR is open: same target,
     # but the branch lacks that file's bump, so it is refreshed (CodeRabbit, #359)
