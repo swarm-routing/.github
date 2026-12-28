@@ -387,6 +387,21 @@ func TestMadePrivateSince(t *testing.T) {
 	if !ok || !strings.Contains(first, "alpha run 2 (CI, claude/x, queued)") || strings.Contains(rest, "alpha") || strings.Contains(rest, "claude/") {
 		t.Errorf("made private during a cancel\n%s", out)
 	}
+	// after its last line, before the summary that names its zombies again:
+	// the listing of the next repository is when it changes
+	f = org()
+	f.status["POST alpha/actions/runs/3/cancel"] = 409
+	f.status["POST alpha/actions/runs/3/force-cancel"] = 409
+	f.onGet = func(path string) {
+		if strings.HasPrefix(path, "hush/actions/runs?status=") {
+			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":true,"default_branch":"trunk"}`
+		}
+	}
+	_, out = sweep(t, f, "--cancel")
+	if !strings.Contains(out, "alpha run 3 (CI, claude/x, queued): superseded: the branch moved on: zombie") ||
+		!strings.Contains(out, "report them to its support: private repository 2 run 3\n") {
+		t.Errorf("made private before the summary\n%s", out)
+	}
 }
 
 // GitHub answers a renamed or moved repository's old name with the new one:

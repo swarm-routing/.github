@@ -468,22 +468,28 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 	var mask repomask.Masker
 	total := map[string]int{}
 	done := map[string]int{}
-	var zombies []string
+	type zombie struct {
+		r  Repo
+		id int64
+	}
+	var zombies []zombie
+	hidden := map[string]bool{} // private when last read: never named again
+	// name is what to call a repository in the next line of the output, read
+	// again for each: it may have been made private since
+	name := func(r Repo) string {
+		if !hidden[r.FullName] {
+			hidden[r.FullName] = r.Private || alwaysPrivate[strings.ToLower(r.Name)] || !public(c, r)
+		}
+		return mask.Repo(r.Name, hidden[r.FullName], r.FullName, r.Name)
+	}
 	failed, tried, left := 0, 0, 0
 	for _, r := range list {
 		if r.Archived {
 			continue
 		}
-		private := r.Private || alwaysPrivate[strings.ToLower(r.Name)]
-		// name is what to call the repository in the next line of the output,
-		// read again for each: it may have been made private since
-		name := func() string {
-			private = private || !public(c, r)
-			return mask.Repo(r.Name, private, r.FullName, r.Name)
-		}
 		runs, cut, err := unfinished(c, r.FullName)
 		if err != nil {
-			shown := name()
+			shown := name(r)
 			fmt.Fprintf(out, "%s: FAILED: %v\n", shown, mask.Error(err))
 			failed++
 			continue
@@ -496,8 +502,8 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 			total[class]++
 			stale := class == Superseded || class == Gone
 			line := func() string {
-				s := fmt.Sprintf("%s run %d", name(), run.ID)
-				if !private {
+				s := fmt.Sprintf("%s run %d", name(r), run.ID)
+				if !hidden[r.FullName] {
 					s += fmt.Sprintf(" (%s, %s, %s)", run.Name, run.HeadBranch, run.Status)
 				}
 				return s
@@ -527,15 +533,15 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 				verdict = "FAILED: " + mask.Scrub(refused.Error())
 			}
 			if verdict == "zombie" {
-				zombies = append(zombies, fmt.Sprintf("%s run %d", mask.Repo(r.Name, private, r.FullName, r.Name), run.ID))
+				zombies = append(zombies, zombie{r, run.ID})
 			}
 			fmt.Fprintf(out, "  %s: %s: %s: %s\n", text, class, why, verdict)
 		}
 		if len(runs) > 0 {
-			fmt.Fprintf(out, "%s: %s\n", name(), counts(count, classes))
+			fmt.Fprintf(out, "%s: %s\n", name(r), counts(count, classes))
 		}
 		if len(cut) > 0 {
-			fmt.Fprintf(out, "%s: INCOMPLETE: %d or more %s runs, GitHub lists no more\n", name(), maxPages*100, strings.Join(cut, " and "))
+			fmt.Fprintf(out, "%s: INCOMPLETE: %d or more %s runs, GitHub lists no more\n", name(r), maxPages*100, strings.Join(cut, " and "))
 			failed++
 		}
 	}
@@ -545,7 +551,11 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 			counts(done, []string{"cancel requested", "force-cancel requested", "kept", "already finished", "zombie"}), left, failed)
 	}
 	if len(zombies) > 0 {
-		fmt.Fprintf(out, "stale-runs: GitHub refuses to cancel these; report them to its support: %s\n", strings.Join(zombies, ", "))
+		var named []string
+		for _, z := range zombies {
+			named = append(named, fmt.Sprintf("%s run %d", name(z.r), z.id))
+		}
+		fmt.Fprintf(out, "stale-runs: GitHub refuses to cancel these; report them to its support: %s\n", strings.Join(named, ", "))
 	}
 	return failed, nil
 }
