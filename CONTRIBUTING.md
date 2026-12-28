@@ -538,6 +538,8 @@ defaults in `templates/agents/agent-defaults.md`).
   Commit: `type(scope)!: subject`, scope and `!` optional, subject starting
   lowercase. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert` (the list `reusable-pr-title.yml` enforces).
+  The `!` is the one mark of a breaking change; the check refuses a commit with
+  a `BREAKING CHANGE:` footer under a title without it (#1482).
 - **The session link reaches `main` through the commit messages** (#1090).
   Agent commits end with a `Claude-Session: <session URL>` trailer, and an
   agent PR body ends with "🤖 Generated with [Claude Code](…)" and the same
