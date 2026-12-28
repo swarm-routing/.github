@@ -55,7 +55,7 @@ on:
 permissions: {}
 
 env:
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:889a379f4d99bee535690e0893e5aadf79ca474646bdcf43574db4312ceea2ea  # promoted from 2deb48b
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:c4582222b4acb618b21db30ea5ce4570bb21a551a5d561d346ec54adae4411b0  # promoted from 1e16da5
 
 jobs:
   pick:
