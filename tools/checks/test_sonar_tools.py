@@ -4,7 +4,8 @@
 """Self-test for the tool install in reusable-ns3-ci.yml's SonarQube step (#364).
 
 The step's own lines, read from the workflow, run against stub commands: the
-analysis is report-only, so a mirror outage skips it and never fails the job."""
+analysis is report-only, so a mirror outage skips it; an install that fails with
+the package index there fails the job."""
 
 import pathlib
 import subprocess
@@ -62,14 +63,14 @@ def run(tools, bad_updates=0, bad_install=""):
 def main():
     bad = 0
     ok, skip = "run=true", "run=false"
-    for name, got, calls, output in (
-        ("tools present", run(["unzip", "curl", "gpg"]), [], ok),
-        ("one missing", run(["unzip", "curl"]), ["update", "install"], ok),
-        ("index back after two tries", run([], 2), ["update"] * 3 + ["install"], ok),
-        ("no index", run([], 9), ["update"] * 3, skip),
-        ("install fails", run([], 0, "100"), ["update", "install"], skip),
+    for name, got, code, calls, output in (
+        ("tools present", run(["unzip", "curl", "gpg"]), 0, [], ok),
+        ("one missing", run(["unzip", "curl"]), 0, ["update", "install"], ok),
+        ("index back after two tries", run([], 2), 0, ["update"] * 3 + ["install"], ok),
+        ("no index", run([], 9), 0, ["update"] * 3, skip),
+        ("install fails", run([], 0, "100"), 100, ["update", "install"], ""),
     ):
-        want = (0, calls, output, output == skip)
+        want = (code, calls, output, output == skip)
         have = (*got[:3], "::warning::SonarQube Cloud analysis skipped" in got[3])
         print(f"{'ok  ' if have == want else 'FAIL'} {name}")
         if have != want:
