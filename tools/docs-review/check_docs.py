@@ -149,7 +149,7 @@ def config(repo):
     if text:
         cfg = tomllib.loads(text)
     d = cfg.get("docs", {})
-    name = os.path.basename(os.path.abspath(repo))
+    name = repo_slug(repo).split("/")[1]
     # the site's ids (site/hub/projects.json) where they differ from the title
     # (as org-sync's arena badge: the skills repo has no page; the site is the site)
     default_id = {".github": "org-commons", "swarm-routing.github.io": ""}.get(
@@ -273,10 +273,15 @@ def layout_dirs(text):
     return out
 
 
+# words that say nothing about a status, so sharing one is no agreement (#365)
+STATUS_FILLER = frozenset("a an and are at by for from in is it its of on the this to with".split())
+
+
 def status(text):
-    """The first word of a `**Status: …**` line, lower-cased, without punctuation."""
-    m = re.search(r"\*\*Status:\*?\*?\s*([A-Za-z-]+)", text or "")
-    return m.group(1).lower() if m else None
+    """The first sentence after `**Status:`, on one line, and its words."""
+    m = re.search(r"\*\*Status:(.+?)(?:\.(?=[\s*]|\Z)|\n\s*\n|\Z)", text or "", re.S)
+    said = " ".join(re.sub(r"[*`]", "", m.group(1)).split()) if m else ""
+    return said, set(re.findall(r"[a-z0-9][\w-]*", said.lower())) - STATUS_FILLER
 
 
 def badge_table(r, block):
@@ -453,9 +458,10 @@ def check(repo, online=False, fetch=None):
                 "layout names directories that do not exist (mark them planned)",
                 bad,
             )
-        s_readme, s_agents = status(readme), status(agents)
-        if s_readme and s_agents and s_readme != s_agents:
-            r.add("WARN", "README", f"status `{s_readme}` disagrees with AGENTS.md `{s_agents}`")
+        (s_readme, w_readme), (s_agents, w_agents) = status(readme), status(agents)
+        if w_readme and w_agents and not w_readme & w_agents:
+            said = f"status `{s_readme[:80]}` disagrees with AGENTS.md `{s_agents[:80]}`"
+            r.add("WARN", "README", said)
 
     check_citation(repo, cfg, readme, r)
 
@@ -1352,8 +1358,8 @@ def gh_issue(slug, n):
 def check_ai_facts(repo, r, online=False, fetch=None):
     fetch = fetch or gh_issue
     tlines = template_lines()
-    name = os.path.basename(os.path.abspath(repo))
     slug = repo_slug(repo)
+    name = slug.split("/")[1]
     texts = {f: read(repo, f) for f in AI_FILES}
     whole_plan = any(
         re.search(r"layout below is the plan|is the plan;", t or "") for t in texts.values()
@@ -1966,6 +1972,24 @@ def self_test():
     expect("a missing Epics section warns", has(r, "WARN", "missing"))
     r = repo({"README.md": readme_ok.replace("**Status: building.**", "**Status: empty.**")})
     expect("a status that disagrees with AGENTS.md warns", has(r, "WARN", "disagrees"))
+    # the sentence counts, not its first word (#365)
+    for line, agree in (
+        ("**Status:** the core is building in `core/`.", True),
+        ("**Status:** the org's Phase 3;\nthe core is building.", True),
+        ("**Status:** the core is empty.", False),
+    ):
+        r = repo({"README.md": readme_ok.replace("**Status: building.**", line)})
+        expect(f"{line} agrees: {agree}", has(r, "WARN", "disagrees") != agree)
+    # the name is the origin remote's, whatever the directory is called (#365)
+    for origin, page in (("", "/projects/tmp"), (".github", "/projects/org-commons/")):
+        r = repo(
+            {
+                ".github/org-sync.toml": "[settings]\n",
+                ".git/config": f'[remote "origin"]\n\turl = https://github.com/swarm-routing/{origin}\n',
+                "README.md": "# x\n",
+            }
+        )
+        expect(f"origin `{origin}`: the site page is {page}", has(r, "WARN", page))
     r = repo({"AGENTS.md": agents_ok.replace("## Agent skills", "## Skills")})
     expect("a missing AGENTS section fails", has(r, "FAIL", "org's sections"))
     # #490: docs/development.md with the standard sections, linked from the README

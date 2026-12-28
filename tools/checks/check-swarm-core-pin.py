@@ -866,12 +866,14 @@ def bump_lock(releases, registry=REGISTRY):
         print(f"FAIL {e}")
         return 1
     if not lock_moves:
+        # every release line already there: only a canary's name can change (#859)
+        lines_move = any(ref != (a_commit if bench else a_tag) for *_, ref, bench in ns3_pins())
         changed = move_adapter(a_tag, a_commit, core_repo == CORE_REPO)
         if not changed:
             if not held:
                 print(f"swarm-core pin (lock): current, {LOCK} names {tag}, the newest release")
             return 0
-        if not a_tag:
+        if not a_tag or not lines_move:
             print(
                 f"swarm-core pin (lock): the ns-3 canary moves to {SWARM_CORE_REPO}@main, "
                 f"its name since 2026-11-22, in {len(changed)} file(s)"
@@ -1780,6 +1782,8 @@ def self_test():
             and open(ns3_path, encoding="utf-8").read() == ns3_moved
             and ".github/workflows/ns3.yml" in out
             and "None" not in out
+            and f"the ns-3 canary moves to {SWARM_CORE_REPO}@main" in out
+            and "dependency moves" not in out
             and "current" in golock(same, bump_mode=True)[1],
         )
 
