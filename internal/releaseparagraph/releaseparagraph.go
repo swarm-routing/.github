@@ -109,7 +109,7 @@ func clean(s, repo string) string {
 // plain writes text that is in no code span: a Markdown link as its text, what
 // GitHub would link or notify as code, every other character as itself.
 func plain(b *strings.Builder, code func(string), s, repo string) {
-	s = linkRE.ReplaceAllString(s, "$1")
+	s = unlink(s)
 	put := func(t string) {
 		t = bareRef.ReplaceAllString(t, "${1}"+repo+"#${2}")
 		b.WriteString(escape.Replace(entity.ReplaceAllString(t, "&amp;$1")))
@@ -125,6 +125,24 @@ func plain(b *strings.Builder, code func(string), s, repo string) {
 		done = m[1]
 	}
 	put(s[done:])
+}
+
+// unlink writes each Markdown link as its text. A bracket behind a backslash
+// opens or closes no link, so that text stays as it is.
+func unlink(s string) string {
+	escaped := func(t string) bool {
+		return (len(t)-len(strings.TrimRight(t, `\`)))%2 == 1
+	}
+	var b strings.Builder
+	done := 0
+	for _, m := range linkRE.FindAllStringSubmatchIndex(s, -1) {
+		if escaped(s[:m[2]-1]) || escaped(s[m[2]:m[3]]) {
+			continue
+		}
+		b.WriteString(s[done:m[0]] + s[m[2]:m[3]])
+		done = m[1]
+	}
+	return b.String() + s[done:]
 }
 
 func plural(n int, one string) string {
@@ -271,10 +289,14 @@ func lockTags(dir string) (map[string]string, error) {
 }
 
 // locks compares the lock files at both ends, sorted by name. Without the new
-// end there is nothing to compare: no pin is called removed.
+// end there is nothing to compare: no pin is called removed. A new end that is
+// named but missing is an error, since every pin would read as removed.
 func locks(oldDir, newDir string) ([]Lock, error) {
 	if newDir == "" {
 		return nil, nil
+	}
+	if _, err := os.ReadDir(newDir); err != nil {
+		return nil, err
 	}
 	was, err := lockTags(oldDir)
 	if err != nil {
@@ -326,7 +348,8 @@ func Insert(changelog, tag, paragraph string) (string, error) {
 
 // replace writes now over the file, which must still hold was. The new text
 // goes to a file beside it that is renamed over it, so a failed write leaves
-// the old text whole.
+// the old text whole. The check is no lock: a write between it and the rename
+// is lost, so the caller must be the file's only writer.
 func replace(path, was, now string) error {
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -377,7 +400,7 @@ func Main(args []string, getenv func(string) string, hc *http.Client, api string
 	since := fl.String("since", "", "the previous tag (empty: the first release)")
 	log := fl.String("log", "", "file of commit subjects, one a line (git log --first-parent --format=%s)")
 	oldLocks := fl.String("locks-old", "", "directory of the *.lock files at the previous tag")
-	newLocks := fl.String("locks-new", "", "directory of the *.lock files now")
+	newLocks := fl.String("locks-new", "", "directory of the *.lock files now (must exist; empty: every pin is gone)")
 	roadmap := fl.String("roadmap", "", "docs/roadmap.md (missing: no ladder)")
 	changelog := fl.String("changelog", "", "CHANGELOG.md whose empty section gets the paragraph; without it, only print")
 	if err := fl.Parse(args); err != nil {

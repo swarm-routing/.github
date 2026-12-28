@@ -124,6 +124,8 @@ func TestClean(t *testing.T) {
 		"[a](b(c)) [d]: e":                               "\\[a\\](b(c)) \\[d\\]: e",
 		"at https://x.example/@a, WWW.x.example":         "at `https://x.example/@a,` `WWW.x.example`",
 		"[`x`](https://x.example)":                       "\\[`x`\\](`https://x.example`)",
+		`accept \[a-z](suffix) [b](c)`:                   `accept \\\[a-z\](suffix) b`,
+		`\\[a](b) [c\](d)`:                               `\\\\a \[c\\\](d)`,
 		"mail a.b@x.example":                             "mail `a.b@x.example`",
 		"a@b.example@name":                               "`a@b.example@name`",
 		`ends in \`:                                      `ends in \\`,
@@ -188,6 +190,9 @@ func TestLocks(t *testing.T) {
 	}
 	if got, err := locks(was, ""); err != nil || len(got) != 0 {
 		t.Errorf("no --locks-new: %v, %v", got, err)
+	}
+	if got, err := locks(was, filepath.Join(now, "missing")); err == nil {
+		t.Errorf("a missing --locks-new called the pins removed: %v", got)
 	}
 }
 
