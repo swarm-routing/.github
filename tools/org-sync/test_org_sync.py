@@ -3109,6 +3109,14 @@ sha = subprocess.run(
 saved_pin = org_sync.PIN_ORG
 saved_token = os.environ.get("GH_TOKEN")
 org_sync.PIN_ORG = pin
+
+
+def pin_main(rev):  # only commits of the org's main are run
+    ref = "refs/remotes/origin/main"
+    subprocess.run(["git", "-C", pin, "update-ref", ref, rev], check=True)
+
+
+pin_main(sha)
 try:
     d = fresh()
     run("init", d, "--kind", "data", "--title", "demo")
@@ -3165,6 +3173,7 @@ try:
     sha = subprocess.run(
         ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
+    pin_main(sha)
     end = "<!-- org-sync:end org-rules -->"
     for forms in ("", "forms = true\n"):  # its forms are read from ISSUE_TEMPLATE/
         d = fresh()
@@ -3215,6 +3224,24 @@ try:
     write(path, plain.replace(end, "x" * 400 + "\n" + end))
     _, out = run("plan", d)
     check("    | " + "x" * 300 + " ...\n" in out, "a long line is cut")
+    many = [(i, ["y" * 400] * 50, "") for i in org_sync.items(org_sync.load_config(d))[:9]]
+    report = org_sync.lost_report(many)
+    size = len("\n".join(report))
+    check(
+        19000 < size < 20100
+        and report[-1].endswith(f"and {9 * 51 - len(report) + 1} more lines of this report"),
+        "a long report is cut as a whole",
+    )
+    write(path, plain.replace(end, mine + end))
+    pin_main(f"{sha}^")
+    _, out = run("plan", d)
+    check(
+        f"3 line(s) replaced, not compared: .github/org-sync.lock's commit {sha[:12]} is not on main"
+        in out
+        and org_sync.pinned_render(d, "swarm-routing/demo", sha, "SECURITY.md") is None,
+        "a commit that is not on main is not run",
+    )
+    pin_main(sha)
     # the template's own line, indented: another meaning in Markdown, so another line
     rule = next(ln for ln in plain.splitlines() if ln.startswith("5. **An older"))
     write(path, plain.replace(end, f"    {rule}\n{end}"))
@@ -3247,7 +3274,8 @@ try:
     write(lock, f'commit = "{"f" * 40}"\n')
     _, out = run("plan", d)
     check(
-        "removed   AGENTS.md#org-rules: 3 line(s) replaced, not compared: the templates" in out,
+        "removed   AGENTS.md#org-rules: 3 line(s) replaced, not compared: .github/org-sync.lock's commit ffff"
+        in out,
         "a pin that cannot be rendered: said, not guessed",
     )
     os.remove(lock)

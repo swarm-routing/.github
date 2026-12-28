@@ -2630,6 +2630,22 @@ def own_text(text, path):
     return text
 
 
+def on_main(sha):
+    """Is `sha` a commit of PIN_ORG's own main? GitHub serves a fork's commits
+    from the same address, and a repository's lock names whatever was written."""
+
+    def g(*args):
+        return subprocess.run(["git", "-C", PIN_ORG, *args], capture_output=True, text=True)
+
+    main = "refs/remotes/origin/main"
+    if g("merge-base", "--is-ancestor", sha, main).returncode == 0:
+        return True
+    # a shallow checkout (org-bot's), or a main that moved since the last fetch
+    shallow = g("rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    g("fetch", "-q", *(["--unshallow"] if shallow else []), "origin", f"+refs/heads/main:{main}")
+    return g("merge-base", "--is-ancestor", sha, main).returncode == 0
+
+
 def pinned_render(repo_dir, slug, sha, path):
     """The seed `path` as the templates at commit `sha` rendered it, or None."""
     return (pinned_run(repo_dir, slug, sha, {path: None}, "reseed", path) or {}).get(path)
@@ -2637,14 +2653,15 @@ def pinned_render(repo_dir, slug, sha, path):
 
 def pinned_run(repo_dir, slug, sha, paths, *cmd):
     """{path: text} for `paths` after the org_sync.py of commit `sha` ran `cmd`
-    in a copy of what a render reads, or None when it could not. `paths` maps
-    each path to the text it has in the copy (None: as in `repo_dir`)."""
+    in a copy of what a render reads, or None when it could not: only a commit
+    of main is run, and without a token. `paths` maps each path to the text it
+    has in the copy (None: as in `repo_dir`)."""
 
     def g(*args, **kw):
         return subprocess.run(["git", "-C", PIN_ORG, *args], capture_output=True, **kw)
 
-    if g("cat-file", "-e", f"{sha}^{{commit}}").returncode:
-        g("fetch", "-q", "--depth", "1", "origin", sha)  # a shallow checkout (org-bot's)
+    if not on_main(sha):
+        return None
     # what the tool reads; ISSUE_TEMPLATE/ for a repository with `forms = true`
     parts = ("templates", "tools/org-sync", "tools/fidelity", "ISSUE_TEMPLATE")
     parts = g("ls-tree", "--name-only", sha, "--", *parts, text=True).stdout.split()
@@ -2677,7 +2694,6 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
             capture_output=True,
         )
         tool = os.path.join(org, "tools", "org-sync", "org_sync.py")
-        # the lock names the commit whose code runs here: it gets no token (org-bot's)
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TMPDIR")}
         r = subprocess.run(
             [sys.executable, "-I", tool, *cmd, repo],
@@ -2696,7 +2712,8 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
 # after the update is named by `plan` and `apply`.
 # Lines are compared whole: an indent changes what Markdown or YAML says.
 LOST_SHOWN = 50  # lines printed per section; the count is always the full one
-LOST_WIDTH = 300  # characters printed per line: the report goes into a PR body
+LOST_WIDTH = 300  # characters printed per line
+LOST_MAX = 20000  # characters of the whole report: it goes into a PR body (65536 at most)
 
 
 def lost_lines(cfg, repo_dir):
@@ -2722,7 +2739,10 @@ def lost_lines(cfg, repo_dir):
     # the sections emptied, so the text read back is the pinned templates' alone
     files = {item[1]: own_text(cur, item[1]) for item, cur, _ in gone}
     old = pinned_run(repo_dir, cfg["repo"], sha, files, "apply") if sha else None
-    why = f"the templates {LOCK} pins cannot be rendered" if sha else f"no {LOCK}"
+    why = f"no {LOCK}"
+    if sha and old is None:
+        main = on_main(sha)
+        why = f"{LOCK}'s commit {sha[:12]} " + ("does not render" if main else "is not on main")
     out = []
     for item, _, lines in gone:
         if old is None:
@@ -2766,6 +2786,12 @@ def lost_report(lost):
         ]
         if len(lines) > LOST_SHOWN:
             out.append(f"    ... and {len(lines) - LOST_SHOWN} more")
+    size, shown = 0, 0
+    while shown < len(out) and size + len(out[shown]) < LOST_MAX:
+        size += len(out[shown]) + 1
+        shown += 1
+    if shown < len(out):
+        out[shown:] = [f"    ... and {len(out) - shown} more lines of this report"]
     return out
 
 
