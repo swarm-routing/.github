@@ -139,7 +139,11 @@ func unlink(s string) string {
 		if escaped(s[:m[2]-1]) || escaped(s[m[2]:m[3]]) {
 			continue
 		}
-		b.WriteString(s[done:m[0]] + s[m[2]:m[3]])
+		start := m[0]
+		if escaped(s[:start]) {
+			start = m[2] - 1 // the backslash is the `!`'s: a link, no image
+		}
+		b.WriteString(s[done:start] + s[m[2]:m[3]])
 		done = m[1]
 	}
 	return b.String() + s[done:]
@@ -250,18 +254,22 @@ func ladderRow(roadmap, tag string) string {
 
 // lockTags reads every `*.lock` directly in dir: {file: "name tag"} of its
 // first `<PREFIX>_REPO` / `<PREFIX>_TAG` pair, spaces around the `=` allowed as
-// in tools/checks/release_lock.py. A missing directory is empty.
+// in tools/checks/release_lock.py.
 func lockTags(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	if dir == "" {
 		return out, nil
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "*.lock"))
+	// no Glob: it would read a `[` in dir as a pattern and drop read errors
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range files {
-		data, err := os.ReadFile(f)
+		if !strings.HasSuffix(f.Name(), ".lock") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -280,7 +288,7 @@ func lockTags(dir string) (map[string]string, error) {
 		}
 		for _, p := range repos {
 			if tag := vals[p+"_TAG"]; tag != "" {
-				out[filepath.Base(f)] = vals[p+"_REPO"] + " " + tag
+				out[f.Name()] = vals[p+"_REPO"] + " " + tag
 				break
 			}
 		}
@@ -295,8 +303,10 @@ func locks(oldDir, newDir string) ([]Lock, error) {
 	if newDir == "" {
 		return nil, nil
 	}
-	if _, err := os.ReadDir(newDir); err != nil {
-		return nil, err
+	// the last release may have had no such directory; an entry of an existing
+	// one that cannot be read stays an error
+	if _, err := os.Stat(oldDir); errors.Is(err, fs.ErrNotExist) {
+		oldDir = ""
 	}
 	was, err := lockTags(oldDir)
 	if err != nil {

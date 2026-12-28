@@ -126,6 +126,7 @@ func TestClean(t *testing.T) {
 		"[`x`](https://x.example)":                       "\\[`x`\\](`https://x.example`)",
 		`accept \[a-z](suffix) [b](c)`:                   `accept \\\[a-z\](suffix) b`,
 		`\\[a](b) [c\](d)`:                               `\\\\a \[c\\\](d)`,
+		`\![a](b) \\![c](d)`:                             `\\!a \\\\c`,
 		"mail a.b@x.example":                             "mail `a.b@x.example`",
 		"a@b.example@name":                               "`a@b.example@name`",
 		`ends in \`:                                      `ends in \\`,
@@ -164,7 +165,10 @@ func TestUsage(t *testing.T) {
 }
 
 func TestLocks(t *testing.T) {
-	was, now := t.TempDir(), t.TempDir()
+	was, now := t.TempDir(), filepath.Join(t.TempDir(), "new[1]")
+	if err := os.Mkdir(now, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for path, text := range map[string]string{
 		filepath.Join(was, "a.lock"):      "A_REPO=o/a\nA_TAG=v1.0.0\n",
 		filepath.Join(now, "a.lock"):      " # a comment\nA_REPO = o/a\n  A_TAG\t= v1.1.0 \n",
@@ -193,6 +197,15 @@ func TestLocks(t *testing.T) {
 	}
 	if got, err := locks(was, filepath.Join(now, "missing")); err == nil {
 		t.Errorf("a missing --locks-new called the pins removed: %v", got)
+	}
+	if got, err := locks(filepath.Join(was, "missing"), now); err != nil || len(got) != 2 {
+		t.Errorf("a missing --locks-old: %v, %v", got, err)
+	}
+	if err := os.Symlink("gone", filepath.Join(was, "z.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := locks(was, now); err == nil {
+		t.Errorf("an unreadable lock in --locks-old dropped its pins: %v", got)
 	}
 }
 

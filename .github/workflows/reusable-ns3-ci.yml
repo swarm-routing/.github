@@ -544,13 +544,23 @@ jobs:
           # there and the analysis fails ("NoSuchFileException")
           echo "compile-commands=$src/build/compile_commands.json" >> "$GITHUB_OUTPUT"
           # The scan action downloads the scanner and verifies its signature
-          # with gpg; the ns3-dev images carry none of the three tools.
-          for tool in unzip curl gpg; do
-            command -v "$tool" > /dev/null || {
-              timeout 600 apt-get update -qq
-              timeout 600 apt-get install -y -qq --no-install-recommends unzip curl gnupg > /dev/null
-              break; }
-          done
+          # with gpg; the ns3-dev images carry none of the three tools. A mirror
+          # outage (no package index after the retries) skips the analysis, as
+          # SonarQube Cloud being down does (#364); an install that fails with the
+          # index there is a broken setup, not an outage, and fails the job.
+          if ! { command -v unzip && command -v curl && command -v gpg; } > /dev/null; then
+            tools=no
+            for delay in 10 20 0; do
+              timeout 300 apt-get update -qq --error-on=any && { tools=yes; break; }
+              [ "$delay" -gt 0 ] || break
+              echo "apt-get update failed; retrying in $delay s" >&2; sleep "$delay"
+            done
+            if [ "$tools" = no ]; then
+              echo "::warning::SonarQube Cloud analysis skipped for $key: no package index to install unzip, curl and gnupg from"
+              echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            timeout 600 apt-get install -y -qq --no-install-recommends unzip curl gnupg > /dev/null
+          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: pycov-download
