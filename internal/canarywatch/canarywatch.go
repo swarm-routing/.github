@@ -329,20 +329,33 @@ func (i issue) record() (was []failure, ok bool, err error) {
 	if err := json.Unmarshal([]byte(m[1]), &was); err != nil {
 		return nil, true, fmt.Errorf("#%d: its record cannot be read: %v", i.Number, err)
 	}
+	if len(was) == 0 { // `null` or `[]`: a ticket always records a failure
+		return nil, true, fmt.Errorf("#%d: its record cannot be read: it has no failure", i.Number)
+	}
 	return was, true, nil
 }
 
 // fresh drops the red legs whose failure a closed ticket already records:
-// somebody closed it knowing that run.
+// somebody closed it knowing that run. Such a ticket changed after the run was
+// made, so the listing starts at the oldest red run.
 func (w watcher) fresh(r repo, now []leg) ([]leg, error) {
-	var closed []issue
-	if err := w.get("repos/"+Org+"/"+r.Name+"/issues?state=closed&creator="+url.QueryEscape(bot)+
-		"&labels=ns3,ci&per_page=100", &closed); err != nil {
+	since := ""
+	for _, l := range now {
+		if l.red && (since == "" || l.run.Created < since) {
+			since = l.run.Created
+		}
+	}
+	closed, err := github.List[issue](w.c, "repos/"+Org+"/"+r.Name+"/issues?state=closed&creator="+
+		url.QueryEscape(bot)+"&since="+url.QueryEscape(since), maxPages)
+	if err != nil {
 		return nil, err
 	}
 	known := map[string]int64{}
 	for _, i := range closed {
-		was, _, _ := i.record() // an unreadable one accepts nothing
+		was, _, err := i.record()
+		if err != nil {
+			return nil, err
+		}
 		for _, f := range was {
 			known[f.Leg] = max(known[f.Leg], f.Run)
 		}

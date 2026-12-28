@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,11 +67,19 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == issues && r.Method == "GET":
 		open := []m{}
 		for _, i := range f.issues {
-			if i["state"] == r.URL.Query().Get("state") {
+			// a page is 100 issues, and ?since= is the oldest red run's time
+			q := r.URL.Query()
+			if q.Get("state") == "closed" && (q.Get("since") != "2026-12-28T10:33:00Z" || q.Get("creator") != bot || q.Has("labels")) {
+				http.Error(w, "query", http.StatusBadRequest)
+				return
+			}
+			if i["state"] == q.Get("state") {
 				open = append(open, i)
 			}
 		}
-		send(open)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
+		send(open[min(100*(page-1), len(open)):min(100*page, len(open))])
 	case p == issues:
 		in["number"], in["state"], in["user"] = 7+len(f.issues), "open", m{"login": bot}
 		f.issues = append(f.issues, in)
@@ -284,6 +293,24 @@ func TestClosedByHand(t *testing.T) {
 	}
 	f.add(13, "push", "failure", "failure")
 	want(t, f, "updated #8", 1)
+
+	// found behind a page of others, and without its labels
+	f = ara()
+	f.add(11, "push", "failure", "failure")
+	for n := 0; n < 100; n++ {
+		f.issues = append(f.issues, m{"number": 7 + n, "state": "closed", "user": m{"login": bot}, "body": ""})
+	}
+	last := ticketOf(107, 11, bot)
+	last["state"] = "closed"
+	f.issues = append(f.issues, last)
+	want(t, f, "a failure that a closed ticket records opens none\n", 0)
+	// more of them than the cap: an error, not a failure that nobody closed
+	for n := 0; n < 1000; n++ {
+		f.issues = append(f.issues, last)
+	}
+	if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "more than 10 pages") {
+		t.Fatalf("writes %q, err %v:\n%s", did, err, out)
+	}
 }
 
 // The comment comes before the close, so a ticket is never closed without its
@@ -345,10 +372,13 @@ func TestBrokenRecord(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "failure", "failure")
 	f.issues = []m{ticketOf(7, 0, bot)}
-	for _, broken := range []string{"<!-- canary-watch [oops] -->", "<!-- canary-watch [oops -->", "<!-- canary-watch [\n-->"} {
-		f.issues[0]["body"] = broken
-		if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
-			t.Fatalf("%q: writes %q, err %v:\n%s", broken, did, err, out)
+	for _, broken := range []string{"<!-- canary-watch [oops] -->", "<!-- canary-watch [oops -->", "<!-- canary-watch [\n-->",
+		"<!-- canary-watch null -->", "<!-- canary-watch [] -->"} {
+		for _, state := range []string{"open", "closed"} {
+			f.issues[0]["body"], f.issues[0]["state"] = broken, state
+			if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
+				t.Fatalf("%s %q: writes %q, err %v:\n%s", state, broken, did, err, out)
+			}
 		}
 	}
 }
