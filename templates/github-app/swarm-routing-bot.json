@@ -10,7 +10,7 @@
         "backstop.yml",
         "backstop-timer.yml",
         "ns3-image-check.yml",
-        "org-bot.yml (release-rebuild, release-sync-watch, vcpkg-watch)"
+        "org-bot.yml (release-rebuild, release-sync-watch, vcpkg-watch, canary-watch)"
       ]
     },
     {
@@ -130,7 +130,7 @@
         "bestpractices.yml",
         "labels.yml",
         "ns3-image-check.yml",
-        "org-bot.yml (release-aftercare, security-alerts, ticket-audit, vcpkg-watch)",
+        "org-bot.yml (release-aftercare, security-alerts, ticket-audit, vcpkg-watch, canary-watch)",
         "swarm-routing/ns3-upstream-report lifecycle.yml"
       ]
     },
