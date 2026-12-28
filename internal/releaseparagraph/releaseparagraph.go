@@ -36,8 +36,16 @@ var (
 	repoRE    = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	subjectRE = regexp.MustCompile(`^([a-z]+)(?:\([^)]*\))?!?: (.+)$`)
 	bareRef   = regexp.MustCompile(`(^|[\s(,\[])#(\d+)\b`)
-	mention   = regexp.MustCompile("(^|[^\\w`/@])(@[A-Za-z0-9][\\w/.-]*)")
 	headingRE = regexp.MustCompile(`^## `)
+	ticks     = regexp.MustCompile("`+")
+	linkRE    = regexp.MustCompile(`!?\[([^\[\]]*)\]\([^()\s]*(?:\s+"[^"]*")?\)`)
+	// live is what GitHub links or notifies without any markup: a URL, a mail
+	// address, a mention (group 1 is the character before it).
+	live = regexp.MustCompile("(?i)(?:[a-z][a-z0-9+.-]*://|www\\.|mailto:|xmpp:)[^\\s<>()\\[\\]`]+" +
+		"|[\\w.+-]+@[\\w-]*\\.[a-z][\\w/.@-]*" +
+		"|(^|[\\W_])@+[a-z0-9][\\w/.@-]*")
+	entity = regexp.MustCompile(`&(#?\w+;)`)
+	escape = strings.NewReplacer(`\`, `\\`, "`", "\\`", "[", `\[`, "]", `\]`, "<", "&lt;")
 )
 
 // kinds names each commit type in the order the paragraph lists them.
@@ -48,7 +56,8 @@ var kinds = []struct{ typ, name string }{
 	{"chore", "Maintenance"}, {"", "Other"},
 }
 
-// Lock is a `*.lock` file's pinned release that changed.
+// Lock is a `*.lock` file's pinned release that changed; New is empty when the
+// pin is gone.
 type Lock struct{ Name, Old, New string }
 
 // Input is the record the paragraph is written from.
@@ -68,12 +77,72 @@ type Issue struct {
 }
 
 // clean makes a title safe and unambiguous in the changelog: one line, a bare
-// #N written with its repository, no HTML and nobody notified.
+// #N written with its repository, no HTML, no link and nobody notified. A
+// closed code span is kept as it is, since nothing in it is live.
 func clean(s, repo string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = bareRef.ReplaceAllString(s, "${1}"+repo+"#${2}")
-	return mention.ReplaceAllString(s, "${1}`${2}`")
+	var b strings.Builder
+	code := func(span string) {
+		// two spans that touch would read as one
+		if strings.HasSuffix(b.String(), "`") {
+			b.WriteByte(' ')
+		}
+		b.WriteString(span)
+	}
+	runs := ticks.FindAllStringIndex(s, -1)
+	text := 0
+	for i := 0; i < len(runs); i++ {
+		// a span ends at the next run of as many backticks
+		for j := i + 1; j < len(runs); j++ {
+			if runs[j][1]-runs[j][0] == runs[i][1]-runs[i][0] {
+				plain(&b, code, s[text:runs[i][0]], repo)
+				code(s[runs[i][0]:runs[j][1]])
+				text, i = runs[j][1], j
+				break
+			}
+		}
+	}
+	plain(&b, code, s[text:], repo)
+	return b.String()
+}
+
+// plain writes text that is in no code span: a Markdown link as its text, what
+// GitHub would link or notify as code, every other character as itself.
+func plain(b *strings.Builder, code func(string), s, repo string) {
+	s = unlink(s)
+	put := func(t string) {
+		t = bareRef.ReplaceAllString(t, "${1}"+repo+"#${2}")
+		b.WriteString(escape.Replace(entity.ReplaceAllString(t, "&amp;$1")))
+	}
+	done := 0
+	for _, m := range live.FindAllStringSubmatchIndex(s, -1) {
+		start := m[0]
+		if m[3] > 0 {
+			start = m[3]
+		}
+		put(s[done:start])
+		code("`" + s[start:m[1]] + "`")
+		done = m[1]
+	}
+	put(s[done:])
+}
+
+// unlink writes each Markdown link as its text. A bracket behind a backslash
+// opens or closes no link, so that text stays as it is.
+func unlink(s string) string {
+	escaped := func(t string) bool {
+		return (len(t)-len(strings.TrimRight(t, `\`)))%2 == 1
+	}
+	var b strings.Builder
+	done := 0
+	for _, m := range linkRE.FindAllStringSubmatchIndex(s, -1) {
+		if escaped(s[:m[2]-1]) || escaped(s[m[2]:m[3]]) {
+			continue
+		}
+		b.WriteString(s[done:m[0]] + s[m[2]:m[3]])
+		done = m[1]
+	}
+	return b.String() + s[done:]
 }
 
 func plural(n int, one string) string {
@@ -117,7 +186,9 @@ func Paragraph(in Input) string {
 	out := []string{head + "."}
 	for _, l := range in.Locks {
 		s := fmt.Sprintf("`%s` locks %s", l.Name, l.New)
-		if l.Old != "" {
+		if l.New == "" {
+			s = fmt.Sprintf("`%s` no longer locks %s", l.Name, l.Old)
+		} else if l.Old != "" {
 			s += " (before: " + l.Old + ")"
 		}
 		out = append(out, s+".")
@@ -160,7 +231,8 @@ func ladderRow(roadmap, tag string) string {
 		if !strings.HasPrefix(ln, "|") {
 			continue
 		}
-		cells := strings.Split(strings.Trim(ln, "|"), "|")
+		// `\|` is a pipe inside a cell, not a border
+		cells := strings.Split(strings.Trim(strings.ReplaceAll(ln, `\|`, "\x00"), "|"), "|")
 		first := strings.Fields(strings.ReplaceAll(cells[0], "*", ""))
 		if len(first) == 0 || first[0] != tag {
 			continue
@@ -168,7 +240,7 @@ func ladderRow(roadmap, tag string) string {
 		var rest []string
 		for _, c := range cells[1:] {
 			if c = strings.TrimSpace(c); c != "" {
-				rest = append(rest, c)
+				rest = append(rest, strings.ReplaceAll(c, "\x00", "|"))
 			}
 		}
 		return strings.Join(rest, "; ")
@@ -177,7 +249,8 @@ func ladderRow(roadmap, tag string) string {
 }
 
 // lockTags reads every `*.lock` directly in dir: {file: "name tag"} of its
-// first `<PREFIX>_REPO` / `<PREFIX>_TAG` pair. A missing directory is empty.
+// first `<PREFIX>_REPO` / `<PREFIX>_TAG` pair, spaces around the `=` allowed as
+// in tools/checks/release_lock.py. A missing directory is empty.
 func lockTags(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	if dir == "" {
@@ -195,7 +268,8 @@ func lockTags(dir string) (map[string]string, error) {
 		vals := map[string]string{}
 		var repos []string
 		for _, ln := range strings.Split(string(data), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(ln), "=")
+			k, v, ok := strings.Cut(ln, "=")
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 			if !ok || strings.HasPrefix(k, "#") {
 				continue
 			}
@@ -214,8 +288,16 @@ func lockTags(dir string) (map[string]string, error) {
 	return out, nil
 }
 
-// locks compares the lock files at both ends, sorted by name.
+// locks compares the lock files at both ends, sorted by name. Without the new
+// end there is nothing to compare: no pin is called removed. A new end that is
+// named but missing is an error, since every pin would read as removed.
 func locks(oldDir, newDir string) ([]Lock, error) {
+	if newDir == "" {
+		return nil, nil
+	}
+	if _, err := os.ReadDir(newDir); err != nil {
+		return nil, err
+	}
 	was, err := lockTags(oldDir)
 	if err != nil {
 		return nil, err
@@ -228,6 +310,11 @@ func locks(oldDir, newDir string) ([]Lock, error) {
 	for name, v := range now {
 		if was[name] != v {
 			out = append(out, Lock{name, was[name], v})
+		}
+	}
+	for name, v := range was {
+		if now[name] == "" {
+			out = append(out, Lock{name, v, ""})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -259,6 +346,39 @@ func Insert(changelog, tag, paragraph string) (string, error) {
 	return "", fmt.Errorf("no '## %s' heading", tag)
 }
 
+// replace writes now over the file, which must still hold was. The new text
+// goes to a file beside it that is renamed over it, so a failed write leaves
+// the old text whole. The check is no lock: a write between it and the rename
+// is lost, so the caller must be the file's only writer.
+func replace(path, was, now string) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".release-paragraph-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // gone already after the rename
+	_, err = tmp.WriteString(now)
+	err = errors.Join(err, tmp.Chmod(info.Mode().Perm()), tmp.Sync(), tmp.Close())
+	if err != nil {
+		return err
+	}
+	cur, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(cur) != was {
+		return fmt.Errorf("%s changed while its paragraph was written; not touched", path)
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 func readOptional(path string) (string, error) {
 	if path == "" {
 		return "", nil
@@ -280,7 +400,7 @@ func Main(args []string, getenv func(string) string, hc *http.Client, api string
 	since := fl.String("since", "", "the previous tag (empty: the first release)")
 	log := fl.String("log", "", "file of commit subjects, one a line (git log --first-parent --format=%s)")
 	oldLocks := fl.String("locks-old", "", "directory of the *.lock files at the previous tag")
-	newLocks := fl.String("locks-new", "", "directory of the *.lock files now")
+	newLocks := fl.String("locks-new", "", "directory of the *.lock files now (must exist; empty: every pin is gone)")
 	roadmap := fl.String("roadmap", "", "docs/roadmap.md (missing: no ladder)")
 	changelog := fl.String("changelog", "", "CHANGELOG.md whose empty section gets the paragraph; without it, only print")
 	if err := fl.Parse(args); err != nil {
@@ -343,7 +463,7 @@ func Main(args []string, getenv func(string) string, hc *http.Client, api string
 			fmt.Fprintf(stderr, "release-paragraph: %s already has notes for %s; unchanged\n", *changelog, *tag)
 			return 0
 		}
-		if err := os.WriteFile(*changelog, []byte(out), 0o644); err != nil {
+		if err := replace(*changelog, string(text), out); err != nil {
 			return fail(err)
 		}
 	}

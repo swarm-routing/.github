@@ -24,8 +24,10 @@ round() {
   local -a campaign
   read -ra campaign <<< "${CAMPAIGN:-python3 -m ns3_tool.campaign}"
   while :; do
-    if "${campaign[@]}" status plan.json > status.txt 2> status.err; then
+    if "${campaign[@]}" status plan.json > status.new 2> status.err; then
+      mv status.new status.txt  # a failed read leaves the last good one
       cat status.err
+      : > status.err
       refused=0
       if grep -q $'\tnot-dispatched$' status.txt; then
         # without --wait it returns at the cap; the cells left are sent by a later pass
@@ -46,7 +48,8 @@ round() {
       fi
     fi
     if [ "$SECONDS" -ge "$end" ]; then
-      echo "this round's time is over, cells are still running: the next round goes on with a new token"
+      echo "this round's time is over, cells are not finished: the next round goes on with a new token"
+      [ ! -s status.err ] || echo "::warning::the last read failed: $(tail -n 1 status.err)"
       return 0
     fi
     sleep "${ROUND_POLL:-60}"
@@ -109,6 +112,11 @@ SH
   check "single 401s and other failures are read again" 60 0 true 0
   start "success failure"
   check "a cell that failed" 60 1 false 0
+  start "in_progress success" 502
+  check "a round that ends on failed reads" 2 0 false 0
+  grep -qx $'c1\t1\tin_progress' "$tmp/status.txt" || { echo "self-test: FAIL the last good status is lost"; exit 1; }
+  grep -q '::warning::the last read failed: RuntimeError: rest GET x: HTTP 502' "$tmp/out" \
+    || { echo "self-test: FAIL the last error is not named"; cat "$tmp/out"; exit 1; }
   start "not-dispatched" "success"; : > "$tmp/refuse"
   check "a refused dispatch" 60 1 false 1
   echo "self-test: PASS"

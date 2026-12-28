@@ -307,7 +307,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${SMOKE_DONE:-}" != true ]; then
-            echo "::error::cells still not finished after the last round:"; grep -v $'\tsuccess$' "$OUT/status.txt" || true; exit 1
+            echo "::error::cells still not finished after the last round:"; grep -v $'\tsuccess$' "$OUT/status.txt" || true
+            [ ! -s "$OUT/status.err" ] || echo "::error::the last read failed: $(tail -n 1 "$OUT/status.err")"
+            exit 1
           fi
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
             ns3-image-check judge --repo "$REPO" /out/verdicts.txt | tee "$OUT/judge.txt"
