@@ -25,7 +25,8 @@ name: ns3-image check
 #   when any job's cost is unknown
 #   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at the lock's
 #   ROUTING_BENCH_BUILD_COMMIT, dispatches the cells in that repository
-#   with the org bot's token, waits, collects and prints `verdicts`, and
+#   with the org bot's token, waits, collects and prints `verdicts`
+#   (.github/actions/smoke-round, a new token each round, #1461), and
 #   `ns3-image-check judge` reads them: a dPDR or d_NRL 95 % interval that
 #   excludes zero on the new image is a move.
 # - `verdict`: one comment on the PR with every verdict line; a move opens an
@@ -284,43 +285,30 @@ jobs:
           { cat "$OUT/seed.txt"
             docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
               ns3-image-check budget --minutes "$minutes" /out/plan.txt; } | tee "$OUT/budget.txt"
-      - name: Bot token
-        id: bot
-        uses: ./.github/actions/bot-token
+      # rounds of at most 47 minutes, each with its own bot token, which lives one hour
+      # (#1461): 7 of them fill the job's limit. The first that sees every cell finished
+      # reads the verdicts and sets SMOKE_DONE; a round that fails ends the job
+      - &round
+        name: Dispatch the cells, wait, collect and read the verdicts (a round)
+        if: env.SMOKE_DONE != 'true'
+        uses: ./.github/actions/smoke-round
+        timeout-minutes: 57  # under the token's hour, the collect included
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
-      - name: Dispatch the cells, wait, collect and read the verdicts
-        timeout-minutes: 330
-        env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
-        run: |
-          set -euo pipefail
-          cd "$OUT"
-          # --wait only sleeps at the cap: it returns once the last cell is sent
-          python3 -m ns3_tool.campaign dispatch plan.json --wait
-          # every logged run finished (a reused one is already success), bounded by
-          # this step's timeout; a run that did not succeed fails the job, named
-          while :; do
-            if ! python3 -m ns3_tool.campaign status plan.json > status.txt; then
-              sleep 60; continue  # a failed read: again, within the step's timeout
-            fi
-            if ! cut -f3 status.txt | grep -qE '^(queued|in_progress|waiting|pending|requested|not-dispatched)$'; then
-              break
-            fi
-            sleep 60
-          done
-          cat status.txt
-          if cut -f3 status.txt | grep -qv '^success$'; then
-            echo "::error::cells that did not succeed:"; grep -v $'\tsuccess$' status.txt; exit 1
-          fi
-          python3 -m ns3_tool.campaign collect plan.json --out cells
-          python3 -m ns3_tool.campaign verdicts plan.json --dir cells > verdicts.txt
-          cat verdicts.txt
+      - *round
+      - *round
+      - *round
+      - *round
+      - *round
+      - *round
       - name: Judge
         run: |
           set -euo pipefail
+          if [ "${SMOKE_DONE:-}" != true ]; then
+            echo "::error::cells still not finished after the last round:"; grep -v $'\tsuccess$' "$OUT/status.txt" || true; exit 1
+          fi
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
             ns3-image-check judge --repo "$REPO" /out/verdicts.txt | tee "$OUT/judge.txt"
       - name: Keep what the check read

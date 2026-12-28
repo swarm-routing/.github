@@ -1,0 +1,37 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: smoke-round
+description: >-
+  One round of the image check's smoke (#1461): a fresh bot token, then the
+  dispatch and the wait for at most 47 minutes, since an App token lives one
+  hour. ns3-image-check.yml repeats it until SMOKE_DONE is true.
+# The caller has checked out this repository, put sim-tools' package on
+# PYTHONPATH and written plan.json to $OUT.
+inputs:
+  app-id:
+    description: as in bot-token
+    required: false
+    default: ''
+  private-key:
+    description: as in bot-token
+    required: false
+    default: ''
+  fallback-token:
+    description: as in bot-token
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Bot token
+      id: bot
+      uses: ./.github/actions/bot-token
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        fallback-token: ${{ inputs.fallback-token }}
+    - name: Dispatch the cells, wait, collect and read the verdicts
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.bot.outputs.token }}
+      run: cd "$OUT" && "$GITHUB_ACTION_PATH/round.sh" run
