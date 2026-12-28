@@ -2786,11 +2786,11 @@ def lost_report(lost):
         ]
         if len(lines) > LOST_SHOWN:
             out.append(f"    ... and {len(lines) - LOST_SHOWN} more")
-    size, shown = 0, 0
-    while shown < len(out) and size + len(out[shown]) < LOST_MAX:
-        size += len(out[shown]) + 1
-        shown += 1
-    if shown < len(out):
+    if len("\n".join(out)) > LOST_MAX:
+        size, shown = 60, 0  # the room its last line takes at most
+        while size + len(out[shown]) + 1 <= LOST_MAX:
+            size += len(out[shown]) + 1
+            shown += 1
         out[shown:] = [f"    ... and {len(out) - shown} more lines of this report"]
     return out
 

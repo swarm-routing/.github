@@ -3224,14 +3224,16 @@ try:
     write(path, plain.replace(end, "x" * 400 + "\n" + end))
     _, out = run("plan", d)
     check("    | " + "x" * 300 + " ...\n" in out, "a long line is cut")
-    many = [(i, ["y" * 400] * 50, "") for i in org_sync.items(org_sync.load_config(d))[:9]]
-    report = org_sync.lost_report(many)
-    size = len("\n".join(report))
-    check(
-        19000 < size < 20100
-        and report[-1].endswith(f"and {9 * 51 - len(report) + 1} more lines of this report"),
-        "a long report is cut as a whole",
-    )
+    sections = [i for i in org_sync.items(org_sync.load_config(d)) if i[0] == "section"]
+    for width in (400, 8):
+        many = [(sections[0], ["y" * width] * 50, "")] * 40
+        report = org_sync.lost_report(many)
+        size, left = len("\n".join(report)), 40 * 51 - (len(report) - 1)
+        check(
+            org_sync.LOST_MAX - 400 < size <= org_sync.LOST_MAX
+            and report[-1] == f"    ... and {left} more lines of this report",
+            f"a long report is cut as a whole, its last line included ({width})",
+        )
     write(path, plain.replace(end, mine + end))
     pin_main(f"{sha}^")
     _, out = run("plan", d)

@@ -2278,6 +2278,9 @@ def self_test():
     with open(os.path.join(adopted, "AGENTS.md"), "w") as fh:  # and a rule of its own (#1446)
         fh.write(agents.replace(end, "10. **Ours.** A rule of our own.\n" + end))
         fh.write("\n<!-- org-sync:begin stale -->\nold\n<!-- org-sync:end stale -->\n")
+    lock = os.path.join(adopted, ".github", "org-sync.lock")
+    if os.path.exists(lock):  # `init` writes one from a clean main or detached checkout only
+        os.remove(lock)
     notes = generate("org-sync", "adopted", adopted, data, [])
     with open(os.path.join(adopted, "AGENTS.md")) as fh:
         check(
