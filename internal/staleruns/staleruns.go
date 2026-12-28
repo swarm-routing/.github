@@ -22,7 +22,7 @@
 // only when the repository, the run, its ref and its PR, read again right before, still say
 // so. GitHub accepts a cancel before the run ends, so it is "requested". A
 // private repository is "private repository N", its branches unnamed
-// (internal/repomask).
+// (internal/repomask), also one made private since it was listed.
 package staleruns
 
 import (
@@ -199,6 +199,11 @@ func (k *classifier) pulls(owner, branch string) ([]pull, error) {
 }
 
 func (k *classifier) byBranch(run Run, branch string) (class, why string) {
+	if run.Event == "push" { // before the branch of that name, whose head may be the run's commit
+		if class, why := k.byTag(branch); class != "" {
+			return class, why
+		}
+	}
 	sha, ok, err := k.ref("heads", branch)
 	switch {
 	case err != nil:
@@ -214,17 +219,13 @@ func (k *classifier) byBranch(run Run, branch string) (class, why string) {
 			return Protected, byClosing
 		}
 		return Superseded, "the branch moved on"
-	}
-	if _, tag, err := k.ref("tags", branch); err != nil {
-		return Unresolved, "the tag could not be read"
-	} else if tag {
-		return Protected, "a tag" // also when a branch has its name
-	}
-	if ok {
+	case ok:
 		return Superseded, "the branch moved on"
-	}
-	if run.Event == "push" {
+	case run.Event == "push":
 		return Gone, "the branch was deleted"
+	}
+	if class, why := k.byTag(branch); class != "" {
+		return class, why
 	}
 	// a pull request's run: one its `closed` event started also has no branch
 	prs, err := k.pulls(k.owner(), branch)
@@ -232,6 +233,18 @@ func (k *classifier) byBranch(run Run, branch string) (class, why string) {
 		return Unresolved, "no branch, and its PR could not be read"
 	}
 	return closedBefore(run, prs)
+}
+
+// byTag: protected when a tag has the name, unresolved when that could not be
+// read, "" when there is none.
+func (k *classifier) byTag(name string) (class, why string) {
+	switch _, tag, err := k.ref("tags", name); {
+	case err != nil:
+		return Unresolved, "the tag could not be read"
+	case tag:
+		return Protected, "a tag"
+	}
+	return "", ""
 }
 
 func (k *classifier) owner() string {
@@ -429,9 +442,20 @@ func repos(c github.Client, only []string) ([]Repo, error) {
 		if err := json.Unmarshal(data, &r); err != nil {
 			return nil, fmt.Errorf("a repository of --repos: no usable answer")
 		}
+		if !strings.EqualFold(r.FullName, Org+"/"+n) { // GitHub follows a rename or a move
+			return nil, fmt.Errorf("a repository of --repos: GitHub answers with another one (renamed or moved?)")
+		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// public reads a repository again: false when it is private now, or when that
+// is not certain.
+func public(c github.Client, r Repo) bool {
+	data, err := c.Do("GET", "repos/"+r.FullName, nil)
+	now := Repo{Private: true}
+	return err == nil && json.Unmarshal(data, &now) == nil && now.FullName == r.FullName && !now.Private
 }
 
 // Sweep reports, and with doCancel cancels, the stale runs. It returns the
@@ -444,16 +468,28 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 	var mask repomask.Masker
 	total := map[string]int{}
 	done := map[string]int{}
-	var zombies []string
+	type zombie struct {
+		r  Repo
+		id int64
+	}
+	var zombies []zombie
+	hidden := map[string]bool{} // private when last read: never named again
+	// name is what to call a repository in the next line of the output, read
+	// again for each: it may have been made private since
+	name := func(r Repo) string {
+		if !hidden[r.FullName] {
+			hidden[r.FullName] = r.Private || alwaysPrivate[strings.ToLower(r.Name)] || !public(c, r)
+		}
+		return mask.Repo(r.Name, hidden[r.FullName], r.FullName, r.Name)
+	}
 	failed, tried, left := 0, 0, 0
 	for _, r := range list {
 		if r.Archived {
 			continue
 		}
-		private := r.Private || alwaysPrivate[strings.ToLower(r.Name)]
-		shown := mask.Repo(r.Name, private, r.FullName, r.Name)
 		runs, cut, err := unfinished(c, r.FullName)
 		if err != nil {
+			shown := name(r)
 			fmt.Fprintf(out, "%s: FAILED: %v\n", shown, mask.Error(err))
 			failed++
 			continue
@@ -465,40 +501,47 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 			count[class]++
 			total[class]++
 			stale := class == Superseded || class == Gone
-			line := fmt.Sprintf("%s run %d", shown, run.ID)
-			if !private {
-				line += fmt.Sprintf(" (%s, %s, %s)", run.Name, run.HeadBranch, run.Status)
+			line := func() string {
+				s := fmt.Sprintf("%s run %d", name(r), run.ID)
+				if !hidden[r.FullName] {
+					s += fmt.Sprintf(" (%s, %s, %s)", run.Name, run.HeadBranch, run.Status)
+				}
+				return s
 			}
 			if !stale {
 				if verbose {
-					fmt.Fprintf(out, "  %s: %s: %s\n", line, class, why)
+					fmt.Fprintf(out, "  %s: %s: %s\n", line(), class, why)
 				}
 				continue
 			}
 			verdict := "would cancel"
+			var refused error
 			if doCancel && tried == MaxCancels {
 				verdict = "left for the next run"
 				left++
 			} else if doCancel {
 				tried++
-				if verdict, err = cancel(c, r, run.ID); err != nil {
-					verdict = "FAILED: " + mask.Scrub(err.Error())
+				if verdict, refused = cancel(c, r, run.ID); refused != nil {
 					failed++
 				} else {
 					kind, _, _ := strings.Cut(verdict, ":")
 					done[kind]++
 				}
-				if verdict == "zombie" {
-					zombies = append(zombies, fmt.Sprintf("%s run %d", shown, run.ID))
-				}
 			}
-			fmt.Fprintf(out, "  %s: %s: %s: %s\n", line, class, why, verdict)
+			text := line() // after the cancel, and before the error is scrubbed
+			if refused != nil {
+				verdict = "FAILED: " + mask.Scrub(refused.Error())
+			}
+			if verdict == "zombie" {
+				zombies = append(zombies, zombie{r, run.ID})
+			}
+			fmt.Fprintf(out, "  %s: %s: %s: %s\n", text, class, why, verdict)
 		}
 		if len(runs) > 0 {
-			fmt.Fprintf(out, "%s: %s\n", shown, counts(count, classes))
+			fmt.Fprintf(out, "%s: %s\n", name(r), counts(count, classes))
 		}
 		if len(cut) > 0 {
-			fmt.Fprintf(out, "%s: INCOMPLETE: %d or more %s runs, GitHub lists no more\n", shown, maxPages*100, strings.Join(cut, " and "))
+			fmt.Fprintf(out, "%s: INCOMPLETE: %d or more %s runs, GitHub lists no more\n", name(r), maxPages*100, strings.Join(cut, " and "))
 			failed++
 		}
 	}
@@ -508,7 +551,11 @@ func Sweep(c github.Client, only []string, doCancel, verbose bool, out io.Writer
 			counts(done, []string{"cancel requested", "force-cancel requested", "kept", "already finished", "zombie"}), left, failed)
 	}
 	if len(zombies) > 0 {
-		fmt.Fprintf(out, "stale-runs: GitHub refuses to cancel these; report them to its support: %s\n", strings.Join(zombies, ", "))
+		var named []string
+		for _, z := range zombies {
+			named = append(named, fmt.Sprintf("%s run %d", name(z.r), z.id))
+		}
+		fmt.Fprintf(out, "stale-runs: GitHub refuses to cancel these; report them to its support: %s\n", strings.Join(named, ", "))
 	}
 	return failed, nil
 }
@@ -527,6 +574,8 @@ Lists every unfinished workflow run of the org's repositories (or --repos') as
 current, superseded, branch gone, protected or unresolved. Read-only unless
 --cancel, which requests the cancel of superseded and branch-gone runs only,
 each after a second look right before; list again to see which have ended.
+GitHub has no conditional cancel: a branch that moves back to a run's commit
+between that look and the request has a current run cancelled (re-run it).
 --verbose also lists the runs it keeps. GH_TOKEN: Actions, Contents and Pull
 requests read (Actions write to cancel).
 exit: 0 done, 1 something failed, 2 usage`

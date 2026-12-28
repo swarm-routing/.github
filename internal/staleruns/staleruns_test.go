@@ -80,6 +80,7 @@ var cases = []struct {
 	{run(30, "workflow_run", "claude/deleted", "old"), Protected},
 	{run(31, "pull_request_target", "claude/deleted", "old"), Protected},
 	{run(32, "push", "v2", "old"), Protected}, // a tag, and a branch of that name moved on
+	{run(33, "push", "v3", "new"), Protected}, // a tag, and a branch of that name at the run's commit
 	// kept: not readable, or no PR says when the branch went
 	{run(40, "pull_request", "claude/broken", "x"), Unresolved},
 	{run(41, "pull_request", "claude/nopr", "x"), Unresolved},
@@ -101,6 +102,8 @@ type fake struct {
 	routes map[string]string
 	status map[string]int // METHOD path -> status, default 200 (202 for a POST)
 	posts  []string
+	gets   []string
+	onGet  func(path string) // before the answer
 	onPost func(path string) // what changes on GitHub meanwhile
 }
 
@@ -119,6 +122,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{}`))
 		return
+	}
+	f.gets = append(f.gets, path)
+	if f.onGet != nil {
+		f.onGet(path)
 	}
 	if strings.Contains(path, "actions/runs?status=") && f.routes[path] == "" {
 		_, _ = w.Write([]byte(`{"workflow_runs":[]}`))
@@ -152,12 +159,14 @@ func org() *fake {
 			{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"trunk"},
 			{"name":"hush","full_name":"swarm-routing/hush","private":true,"default_branch":"main"},
 			{"name":"old","full_name":"swarm-routing/old","archived":true}]`,
-		"alpha": `{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"trunk"}`,
+		"alpha": `{"name":"alpha","full_name":"swarm-routing/alpha","private":false,"default_branch":"trunk"}`,
 		"alpha/actions/runs?status=queued&per_page=100&page=1":      `{"workflow_runs":[` + strings.Join(runs, ",") + `]}`,
 		"alpha/actions/runs?status=in_progress&per_page=100&page=1": `{"workflow_runs":[` + runs[0] + `]}`, // moved between two listings
 		"alpha/git/ref/heads/claude/x":                              ref("new"),
 		"alpha/git/ref/tags/v2":                                     ref("t"),
 		"alpha/git/ref/heads/v2":                                    ref("new"),
+		"alpha/git/ref/tags/v3":                                     ref("t"),
+		"alpha/git/ref/heads/v3":                                    ref("new"),
 		"alpha/git/ref/tags/v1.2.3":                                 ref("t"),
 		"alpha/pulls/7":                                             pr("open", "claude/x", "new", own),
 		"alpha/pulls/8":                                             pr("closed", "claude/merged", "m", own),
@@ -309,7 +318,7 @@ func TestCancelReadsAgain(t *testing.T) {
 		{"the run cannot be read", "3", func(f *fake) { f.status["GET alpha/actions/runs/3"] = 500 }, "FAILED: "},
 		{"the branch cannot be read", "3", func(f *fake) { f.status["GET alpha/git/ref/heads/claude/x"] = 500 }, "kept: now unresolved"},
 		{"the branch is the default one now", "3", func(f *fake) {
-			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","default_branch":"claude/x"}`
+			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":false,"default_branch":"claude/x"}`
 		}, "kept: now protected"},
 		{"the repository cannot be read", "3", func(f *fake) { f.status["GET alpha"] = 500 }, "FAILED: "},
 	} {
@@ -322,7 +331,7 @@ func TestCancelReadsAgain(t *testing.T) {
 			}
 		}
 		_, out := sweep(t, f, "--cancel", "--repos", "alpha")
-		if !strings.Contains(out, ": "+c.want) || !strings.Contains(out, "alpha run "+c.id+" ") {
+		if !strings.Contains(out, ": "+c.want) || !strings.Contains(out, " run "+c.id) {
 			t.Errorf("%s: no %q\n%s", c.name, c.want, out)
 		}
 		for _, p := range f.posts {
@@ -330,6 +339,90 @@ func TestCancelReadsAgain(t *testing.T) {
 				t.Errorf("%s: %s", c.name, p)
 			}
 		}
+	}
+}
+
+// A repository made private after the listing, or no longer readable, is
+// named nowhere from then on, and neither are its branches and workflows.
+func TestMadePrivateSince(t *testing.T) {
+	for _, args := range [][]string{{"--verbose"}, {"--cancel"}} {
+		for _, change := range []func(f *fake){
+			func(f *fake) {
+				f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":true,"default_branch":"trunk"}`
+			},
+			func(f *fake) { delete(f.routes, "alpha") },
+			func(f *fake) { f.routes["alpha"] = "{}" },
+			func(f *fake) { f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha"}` }, // the flag missing
+		} {
+			f := org()
+			f.status["POST alpha/actions/runs/3/cancel"] = 409 // a zombie, named in the last line too
+			f.status["POST alpha/actions/runs/3/force-cancel"] = 409
+			f.status["POST alpha/actions/runs/6/cancel"] = 403 // an error whose text names the path
+			f.onGet = func(path string) {
+				if strings.HasPrefix(path, "alpha/actions/runs?status=") {
+					change(f)
+				}
+			}
+			_, out := sweep(t, f, args...)
+			for _, hidden := range []string{"alpha", "claude/", "CI", "trunk"} {
+				if strings.Contains(out, hidden) {
+					t.Errorf("%v: %q is in the output\n%s", args, hidden, out)
+				}
+			}
+			if !strings.Contains(out, "private repository 1 run 2: superseded: ") {
+				t.Errorf("%v: run 2\n%s", args, out)
+			}
+		}
+	}
+	// while a cancel is under way: the lines before stay, the rest is masked
+	f := org()
+	f.status["POST alpha/actions/runs/3/cancel"] = 403
+	f.onPost = func(path string) {
+		if path == "alpha/actions/runs/3/cancel" {
+			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":true,"default_branch":"trunk"}`
+		}
+	}
+	_, out := sweep(t, f, "--cancel", "--repos", "alpha")
+	first, rest, ok := strings.Cut(out, "private repository 1 run 3: superseded: the branch moved on: FAILED: ")
+	if !ok || !strings.Contains(first, "alpha run 2 (CI, claude/x, queued)") || strings.Contains(rest, "alpha") || strings.Contains(rest, "claude/") {
+		t.Errorf("made private during a cancel\n%s", out)
+	}
+	// after its last line, before the summary that names its zombies again:
+	// the listing of the next repository is when it changes
+	f = org()
+	f.status["POST alpha/actions/runs/3/cancel"] = 409
+	f.status["POST alpha/actions/runs/3/force-cancel"] = 409
+	f.onGet = func(path string) {
+		if strings.HasPrefix(path, "hush/actions/runs?status=") {
+			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":true,"default_branch":"trunk"}`
+		}
+	}
+	_, out = sweep(t, f, "--cancel")
+	if !strings.Contains(out, "alpha run 3 (CI, claude/x, queued): superseded: the branch moved on: zombie") ||
+		!strings.Contains(out, "report them to its support: private repository 2 run 3\n") {
+		t.Errorf("made private before the summary\n%s", out)
+	}
+}
+
+// GitHub answers a renamed or moved repository's old name with the new one:
+// none of its runs is read, and the answer's name is not printed.
+func TestAnotherRepository(t *testing.T) {
+	f := org()
+	f.routes["was"] = f.routes["alpha"]
+	f.routes["moved"] = `{"name":"moved","full_name":"someone/moved","default_branch":"main"}`
+	for _, name := range []string{"was", "moved", "alpha,was"} {
+		f.gets = nil
+		code, out := sweep(t, f, "--cancel", "--repos", name)
+		if code != 1 || !strings.Contains(out, "another one") || strings.Contains(out, "alpha") || strings.Contains(out, "someone") {
+			t.Errorf("%s: exit %d\n%s", name, code, out)
+		}
+		if strings.Contains(strings.Join(f.gets, " "), "/actions/") || len(f.posts) != 0 {
+			t.Errorf("%s: read %v, wrote %v", name, f.gets, f.posts)
+		}
+	}
+	f.routes["Alpha"] = f.routes["alpha"]
+	if code, out := sweep(t, f, "--repos", "Alpha"); code != 0 { // GitHub ignores case
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }
 
@@ -380,6 +473,9 @@ func TestUsageAndFailures(t *testing.T) {
 		if code, _ := sweep(t, org(), args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
+	}
+	if code, out := sweep(t, org(), "--help"); code != 0 || !strings.Contains(out, "no conditional cancel") {
+		t.Errorf("--help: exit %d\n%s", code, out)
 	}
 	if code, out := sweep(t, org(), "--repos", "nope"); code != 1 || strings.Contains(out, "nope") {
 		t.Errorf("an unreadable repository: exit %d %s", code, out)
