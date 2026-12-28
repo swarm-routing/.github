@@ -1097,14 +1097,13 @@ Every epic of every public repository, open first. A status is derived from the 
 
 ### [ARA](https://github.com/swarm-routing/ARA)
 
-| Epic | Status | Sub-issues closed |
-|------|--------|-------------------|
-| [#173](https://github.com/swarm-routing/ARA/issues/173) developer experience: a newcomer can build, test and contribute from the docs alone | In progress | 3 / 4 |
+No open epic: the work here is tracked as single issues.
 
-<details><summary>Closed: 1 epic</summary>
+<details><summary>Closed: 2 epics</summary>
 
 | Epic | Closed |
 |------|--------|
+| [#173](https://github.com/swarm-routing/ARA/issues/173) developer experience: a newcomer can build, test and contribute from the docs alone | Done 2026-12-28 |
 | [#3](https://github.com/swarm-routing/ARA/issues/3) ARA as a standalone hexagonal protocol (Phase 3) | Done 2026-12-25 |
 
 </details>
