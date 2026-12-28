@@ -321,6 +321,13 @@ func TestCancelReadsAgain(t *testing.T) {
 			f.routes["alpha"] = `{"name":"alpha","full_name":"swarm-routing/alpha","private":false,"default_branch":"claude/x"}`
 		}, "kept: now protected"},
 		{"the repository cannot be read", "3", func(f *fake) { f.status["GET alpha"] = 500 }, "FAILED: "},
+		{"a tag of the branch's name appears while its ref is read", "3", func(f *fake) {
+			f.onGet = func(path string) {
+				if path == "alpha/git/ref/heads/claude/x" {
+					f.routes["alpha/git/ref/tags/claude/x"] = ref("t")
+				}
+			}
+		}, "kept: now protected"},
 	} {
 		f := org()
 		first := true

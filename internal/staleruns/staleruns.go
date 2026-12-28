@@ -199,12 +199,12 @@ func (k *classifier) pulls(owner, branch string) ([]pull, error) {
 }
 
 func (k *classifier) byBranch(run Run, branch string) (class, why string) {
-	if run.Event == "push" { // before the branch of that name, whose head may be the run's commit
+	sha, ok, err := k.ref("heads", branch)
+	if run.Event == "push" { // read last, to see a tag made meanwhile; judged first, as a branch may share its name
 		if class, why := k.byTag(branch); class != "" {
 			return class, why
 		}
 	}
-	sha, ok, err := k.ref("heads", branch)
 	switch {
 	case err != nil:
 		return Unresolved, "the branch could not be read"
