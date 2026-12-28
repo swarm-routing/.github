@@ -331,9 +331,9 @@ jobs:
           docker run --rm -e GH_TOKEN "$img" vcpkg-watch --dry-run --repos swarm-core,AntHocNet | tee vcpkg-watch.txt
           grep -Eq '^vcpkg-watch: [0-2] recent releases, [0-2] with a port checked, [0-2] not bumped$' vcpkg-watch.txt \
             || { echo "::error::vcpkg-watch: no summary line"; exit 1; }
-          # canary-watch (#1471): a read-only dry run on every public repository, as the hourly one.
+          # canary-watch (#1471): a read-only dry run on the repositories with a dependency canary.
           # The image must run the tool; what a repository has today only warns, or it would hold the image back
-          docker run --rm -e GH_TOKEN "$img" canary-watch --dry-run > canary-watch.txt || true
+          docker run --rm -e GH_TOKEN "$img" canary-watch --dry-run --repos ARA,BeeAdHoc,BeeSensor,HOPNET,Termite > canary-watch.txt || true
           cat canary-watch.txt
           grep -Eqx 'canary-watch: [0-9]+ canaries, [0-9]+ red, [0-9]+ unreadable' canary-watch.txt \
             || { echo "::error::canary-watch: no summary line"; exit 1; }
