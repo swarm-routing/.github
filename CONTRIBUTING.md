@@ -957,8 +957,11 @@ first; the site's WebAssembly build follows
   `x64-linux` and `wasm32-emscripten` and builds a `find_package` consumer.
 - **Using it.** The registry in the consumer's `vcpkg-configuration.json`
   (next to a default registry with its baseline), the port in `vcpkg.json`,
-  then `find_package(<name>-core CONFIG REQUIRED)` with vcpkg's toolchain
-  file. Its `vcpkg-configuration.json` (each baseline a commit the consumer
+  then the package with vcpkg's toolchain file: `find_package(<name>-core
+  CONFIG REQUIRED)` for a core, `find_package(swarm-adapter-ns3 CONFIG
+  REQUIRED)` (target `ns3::swarm-core`) or `find_package(sim-tools-ns3 CONFIG
+  REQUIRED)` (target `ns3::routing-bench`) for a module. Its
+  `vcpkg-configuration.json` (each baseline a commit the consumer
   chooses and moves on purpose):
 
   ```json
@@ -978,6 +981,10 @@ first; the site's WebAssembly build follows
     ]
   }
   ```
+
+  `packages` names every port that this registry supplies, dependencies
+  included: a protocol core also needs `swarm-core`, `sim-tools-ns3` needs
+  `ns3`, and `swarm-adapter-ns3` needs `ns3` and `swarm-core`.
 
   Before a library's 1.0 any minor may break its API, so the consumer pins
   the version with `overrides` in `vcpkg.json`
