@@ -5,10 +5,8 @@ The org's procedures ship as the Claude Code plugin **`swarm-routing`**
 repository's `.claude/settings.json` enables; other agents install the same
 skills with `npx skills add swarm-routing/skills` ([skills.sh](https://skills.sh)).
 A skill is the procedure; its script does the work without it (golden rule 9),
-so an agent without the skill, or a session that does not read this
-repository's settings, starts from the script. Plugin missing (it was
-`org-repo` before 2026-11-09)? Run `claude plugin marketplace update
-swarm-routing` and start a new session.
+so an agent without the skill starts from the script. Plugin missing? Run
+`claude plugin marketplace update swarm-routing` and start a new session.
 
 | Task | Script (any agent; in `swarm-routing/.github` unless named) | Skill |
 |---|---|---|
@@ -20,8 +18,9 @@ swarm-routing` and start a new session.
 | Write or review docs/references.bib (every paper and org release relied on, confirmed from its record) | `tools/fidelity/fidelity.py` (bib), `tools/zenodo/zenodo.py` | `references` |
 | Take open pull requests from review to merge | `tools/pr-status/pr_status.py` | `pr-shepherd` |
 | Measure what the agent files cost a session, or where its tokens went | `swarm-routing/skills` `tools/token-audit/token_audit.py` | `token-audit` |
-| Register a repository for the OpenSSF Best Practices badge, or check its answers | `cmd/bestpractices` (Go) | `bestpractices` |
+| Register for the OpenSSF Best Practices badge, or check the answers | `cmd/bestpractices` (Go) | `bestpractices` |
 | Check or bump the release a repository builds on (`swarm-core.lock`, `ns3-tools.lock`) | `tools/checks/release_lock.py`, `tools/checks/check-swarm-core-pin.py` | `dependency-bump` |
+| Repair or add a port of the org's vcpkg registry | `swarm-routing/vcpkg-registry` `tools/port_bump.py` | `vcpkg-port` |
 | Cut a release on the maintainer's request, and its aftercare | `tools/release/release_check.py`, `tools/zenodo/zenodo.py` | `release` |
 | Run a benchmark campaign from a plan | `swarm-routing/sim-tools` `python/ns3_tool/campaign.py` | `ns3-campaign` |
 | Record a reviewed SonarQube Cloud false positive or accepted finding | `tools/sonar-triage/sonar_triage.py` | `sonar-triage` |
