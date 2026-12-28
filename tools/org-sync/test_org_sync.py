@@ -3107,6 +3107,7 @@ sha = subprocess.run(
     ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
 ).stdout.strip()
 saved_pin = org_sync.PIN_ORG
+saved_token = os.environ.get("GH_TOKEN")
 org_sync.PIN_ORG = pin
 try:
     d = fresh()
@@ -3155,6 +3156,10 @@ try:
     agents = os.path.join(pin, "templates", "agents", "org-rules.md")
     write(agents, read(agents).replace("5. **Determinism.**", "5. **An older wording.**"))
     shutil.copytree(os.path.join(ORG, "ISSUE_TEMPLATE"), os.path.join(pin, "ISSUE_TEMPLATE"))
+    tool = os.path.join(pin, "tools", "org-sync", "org_sync.py")  # one that refuses to see a token
+    guard = 'if __name__ == "__main__":\n'
+    write(tool, read(tool).replace(guard, guard + '    assert "GH_TOKEN" not in os.environ\n'))
+    os.environ["GH_TOKEN"] = "not-for-the-pinned-tool"
     subprocess.run(["git", "-C", pin, "add", "-A"], check=True)
     subprocess.run(["git", "-C", pin, "commit", "-qm", "older rules"], check=True, env=git_env)
     sha = subprocess.run(
@@ -3207,6 +3212,37 @@ try:
         "60 line(s) not from" in out and "    | own 49\n    ... and 10 more\n" in out,
         "a long list is cut, its count is not",
     )
+    write(path, plain.replace(end, "x" * 400 + "\n" + end))
+    _, out = run("plan", d)
+    check("    | " + "x" * 300 + " ...\n" in out, "a long line is cut")
+    # the template's own line, indented: another meaning in Markdown, so another line
+    rule = next(ln for ln in plain.splitlines() if ln.startswith("5. **An older"))
+    write(path, plain.replace(end, f"    {rule}\n{end}"))
+    _, out = run("plan", d)
+    check(f"1 line(s) not from the template:\n    |     {rule[:99]}" in out, "an indent counts")
+    # one line in two sections that both go; and one the file keeps outside them
+    write(lock, f'commit = "{sha}"\n')
+    end2 = "<!-- org-sync:end conventions -->"
+    twice = plain.replace(end, "Ours twice.\n" + end).replace(end2, "Ours twice.\n" + end2)
+    write(path, twice)
+    _, planned = run("plan", d)
+    write(path, twice + "Ours twice.\n")
+    _, kept = run("plan", d)
+    write(path, twice)
+    _, out = run("apply", d)
+    check(
+        planned.count("    | Ours twice.\n") == out.count("    | Ours twice.\n") == 2
+        and "removed" not in kept
+        and "Ours twice." not in read(path),
+        "a line in two replaced sections is named in both, one kept elsewhere in none",
+    )
+    item = next(i for i in org_sync.items(org_sync.load_config(d)) if i[3] == "org-rules")
+    back = [(item, [rule, end], "")]
+    check(
+        org_sync.still_lost(back, d) == [(item, [rule], "")],
+        "a line a later pass of apply brought back is not named",
+    )
+    write(lock, f'commit = "{sha}"\n')
     write(path, plain.replace(end, mine + end))
     write(lock, f'commit = "{"f" * 40}"\n')
     _, out = run("plan", d)
@@ -3222,6 +3258,9 @@ try:
     )
 finally:
     org_sync.PIN_ORG = saved_pin
+    os.environ.pop("GH_TOKEN", None)
+    if saved_token is not None:
+        os.environ["GH_TOKEN"] = saved_token
 
 # the dependabot seed (#716): github-actions always, plus each manifest's
 # directory; fixtures and vendored trees are not watched; an existing file stays

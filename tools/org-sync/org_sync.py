@@ -2677,7 +2677,14 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
             capture_output=True,
         )
         tool = os.path.join(org, "tools", "org-sync", "org_sync.py")
-        r = subprocess.run([sys.executable, "-I", tool, *cmd, repo], capture_output=True, text=True)
+        # the lock names the commit whose code runs here: it gets no token (org-bot's)
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TMPDIR")}
+        r = subprocess.run(
+            [sys.executable, "-I", tool, *cmd, repo],
+            capture_output=True,
+            text=True,
+            env={**env, "HOME": tmp},
+        )
         if r.returncode > 1 or r.stderr.strip():  # 1 with a quiet stderr: a conflict left alone
             return None
         return {rel: read(os.path.join(repo, rel)) for rel in paths}
@@ -2687,24 +2694,26 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
 # there goes with it (#1446). It is told from the template's old text by the
 # render of the pinned templates: a line in neither that render nor the file
 # after the update is named by `plan` and `apply`.
+# Lines are compared whole: an indent changes what Markdown or YAML says.
 LOST_SHOWN = 50  # lines printed per section; the count is always the full one
+LOST_WIDTH = 300  # characters printed per line: the report goes into a PR body
 
 
 def lost_lines(cfg, repo_dir):
-    """[(item label, lines, why)] for each section an update takes lines from
-    that neither the pinned nor today's templates render; `lines` is None and
-    `why` says so when the old text could not be compared."""
-    gone = []
+    """[(item, lines, why)] for each section an update takes lines from that
+    neither the pinned nor today's templates render; with a `why`, the old text
+    could not be compared and `lines` are all it replaces."""
+    updated, final = [], {}
     for item in items(cfg):
-        if item[0] != "section":
-            continue
-        status, new, _ = evaluate(cfg, repo_dir, item)
-        if status != "update":
-            continue
-        cur = read(os.path.join(repo_dir, item[1]))
+        if item[0] == "section" and evaluate(cfg, repo_dir, item)[0] == "update":
+            cur = read(os.path.join(repo_dir, item[1]))
+            updated.append((item, cur))
+            # every section of the file, as another one may hold the same line
+            final[item[1]] = with_sections(cfg, repo_dir, item[1], cur)
+    gone = []
+    for item, cur in updated:
         s, e = find_section(cur, item[3], item[1])
-        keep = {ln.strip() for ln in new.splitlines()}
-        lines = [ln for ln in cur[s:e].splitlines() if ln.strip() and ln.strip() not in keep]
+        lines = not_in(cur[s:e].splitlines(), final[item[1]])
         if lines:
             gone.append((item, cur, lines))
     if not gone:
@@ -2717,24 +2726,45 @@ def lost_lines(cfg, repo_dir):
     out = []
     for item, _, lines in gone:
         if old is None:
-            out.append((label(item), None, f"{len(lines)} line(s) replaced, not compared: {why}"))
+            out.append((item, lines, why))
             continue
         s, e = find_section(old[item[1]], item[3], item[1])
-        org = {ln.strip() for ln in old[item[1]][s:e].splitlines()}
-        own = [ln for ln in lines if ln.strip() not in org]
+        own = not_in(lines, old[item[1]][s:e])
         if own:
-            out.append((label(item), own, f"{len(own)} line(s) not from the template"))
+            out.append((item, own, ""))
     return out
+
+
+def not_in(lines, text):
+    """The nonblank `lines` that are no line of `text`."""
+    has = set(text.splitlines())
+    return [ln for ln in lines if ln.strip() and ln not in has]
+
+
+def still_lost(lost, repo_dir):
+    """`lost` less what the written file holds after all: a later pass of
+    `apply` can bring a line back (a badge whose file it created)."""
+    now = [
+        (i, not_in(lines, read(os.path.join(repo_dir, i[1])) or ""), why) for i, lines, why in lost
+    ]
+    return [x for x in now if x[1]]
 
 
 def lost_report(lost):
     """The lines `plan` and `apply` print for lost_lines()."""
     out = []
-    for name, lines, why in lost:
-        out.append(f"{'removed':9} {name}: {why}" + (":" if lines else ""))
+    for item, lines, why in lost:
+        n = f"{'removed':9} {label(item)}: {len(lines)} line(s)"
+        if why:
+            out.append(f"{n} replaced, not compared: {why}")
+            continue
+        out.append(f"{n} not from the template:")
         # the bar keeps a line that is a code fence from closing org-bot's in the PR body
-        out += [f"    | {ln}" for ln in (lines or [])[:LOST_SHOWN]]
-        if lines and len(lines) > LOST_SHOWN:
+        out += [
+            f"    | {ln[:LOST_WIDTH]}" + (" ..." if len(ln) > LOST_WIDTH else "")
+            for ln in lines[:LOST_SHOWN]
+        ]
+        if len(lines) > LOST_SHOWN:
             out.append(f"    ... and {len(lines) - LOST_SHOWN} more")
     return out
 
@@ -2953,7 +2983,7 @@ def cmd_plan(a):
     rows = plan(cfg, a.repo)
     lost = lost_lines(cfg, a.repo)
     if a.json:
-        named = {name: (lines, why) for name, lines, why in lost}
+        named = {label(item): (lines, why) for item, lines, why in lost}
         out, same = [], 0
         for item, status, new, detail in rows:
             if status == "unchanged":
@@ -2968,7 +2998,7 @@ def cmd_plan(a):
                 r["detail"] = detail
             if r["item"] in named:
                 lines, why = named[r["item"]]
-                r["removed"] = why if lines is None else lines
+                r["removed"] = f"{len(lines)} line(s) not compared: {why}" if why else lines
             out.append(r)
         print(json.dumps({"unchanged": same, "changes": out}, separators=(",", ":")))
     else:
@@ -2998,7 +3028,7 @@ def cmd_apply(a):
     pinned = write_lock(a.repo, changed, cfg["pin"])
     if pinned:
         changed.append(pinned)
-    for line in changed + lost_report(lost) + conflicts:
+    for line in changed + lost_report(still_lost(lost, a.repo)) + conflicts:
         print(line)
     if not changed and not conflicts:
         print("org-sync: nothing to do")
