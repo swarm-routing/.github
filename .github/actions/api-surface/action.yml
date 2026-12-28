@@ -4,7 +4,7 @@ name: api-surface
 description: >-
   The public C++ API record (docs/api-surface.txt) of swarm-core or
   swarm-adapter-ns3 is current, and nothing in it was removed or changed
-  without a breaking mark (swarm-routing/swarm-adapter-ns3#272).
+  without a `!` in the pull request's title (swarm-routing/swarm-adapter-ns3#272).
 # Runs tools/checks/check-api-surface.py of this repository at the commit the
 # caller pins, so both repositories run one script and org-bot's org-sync
 # refresh moves it like every other org workflow. The job, and so the name of
@@ -53,7 +53,6 @@ runs:
         REPO: ${{ inputs.repo }}
         NS3_IMAGE: ${{ inputs.ns3-image }}
         TITLE: ${{ github.event.pull_request.title }}
-        BODY: ${{ github.event.pull_request.body }}
         BASE: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
@@ -75,6 +74,5 @@ runs:
           git -C "$REPO" show "$BASE:./docs/api-surface.txt" > "$RUNNER_TEMP/base-api-surface.txt"
           args+=(--base-snapshot "$RUNNER_TEMP/base-api-surface.txt")
         fi
-        printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.md"
         python3 -I "$GITHUB_ACTION_PATH/../../../tools/checks/check-api-surface.py" check --repo "$REPO" \
-          --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md" --strict "${args[@]}"
+          --title "$TITLE" --strict "${args[@]}"

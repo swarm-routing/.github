@@ -64,9 +64,10 @@ unit holds every `core/` header, another every module header.
   - **breaking**: a line of the base record (`--base-snapshot`, the record on
     the PR's base) is gone from the committed one, i.e. an item was removed or
     changed. That is a breaking change (api-policy "Versions"), allowed only
-    when the PR says so: a `!` before the colon of its Conventional Commit
-    title (`feat!: ...`, `fix(core)!: ...`) or a `BREAKING CHANGE:` footer in
-    its body (outside a fenced code block, where it is only an example).
+    when the PR says so with a `!` before the colon of its Conventional Commit
+    title (`feat!: ...`, `fix(core)!: ...`). A `BREAKING CHANGE:` footer in the
+    body explains the change but does not mark it: the squash commit on main,
+    which decides the next version, takes the title and not the body (#1369).
 
 Report-only until the v1.0.0 freeze: without `--strict` it prints each
 finding as a GitHub warning and exits 0; with `--strict` it exits 1 on any
@@ -109,7 +110,6 @@ FUNCTION_KINDS = {
     "CXXConversionDecl",
 }
 BREAKING_TITLE = re.compile(r"^[a-z]+(\([^)]*\))?!:")
-BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.M)
 
 
 # Experimental: in the record, marked, and outside the 1.0 SemVer promise
@@ -965,36 +965,11 @@ def items(text: str) -> list[str]:
     return [line for line in text.splitlines() if line and not line.startswith("#")]
 
 
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+def is_breaking(title: str) -> bool:
+    return bool(BREAKING_TITLE.match(title.strip()))
 
 
-def outside_fences(body: str) -> str:
-    """BODY without its fenced code blocks (``` or ~~~, closed by a fence of the
-    same character at least as long, or by the end of the body; CommonMark), so
-    a footer quoted as an example does not count (swarm-routing/swarm-core#35)."""
-    out, fence = [], ""
-    for line in body.splitlines():
-        m = FENCE.match(line)
-        if not fence:
-            if m:
-                fence = m.group(1)
-            else:
-                out.append(line)
-        elif (
-            m
-            and m.group(1)[0] == fence[0]
-            and len(m.group(1)) >= len(fence)
-            and not line[m.end() :].strip()
-        ):
-            fence = ""
-    return "\n".join(out)
-
-
-def is_breaking(title: str, body: str) -> bool:
-    return bool(BREAKING_TITLE.match(title.strip()) or BREAKING_FOOTER.search(outside_fences(body)))
-
-
-def findings(generated: str, committed: str, base: str | None, title: str, body: str) -> list[str]:
+def findings(generated: str, committed: str, base: str | None, title: str) -> list[str]:
     found = []
     if generated != committed:
         diff = "".join(
@@ -1016,11 +991,12 @@ def findings(generated: str, committed: str, base: str | None, title: str, body:
             for x in set(items(base)) - set(items(committed))
             if not x.startswith(EXPERIMENTAL_MARK)
         )
-        if gone and not is_breaking(title, body):
+        if gone and not is_breaking(title):
             found.append(
                 f"{len(gone)} API item(s) removed or changed against the base, and the PR is not marked "
-                "breaking (a `!` before the colon of its title, or a `BREAKING CHANGE:` footer in its body; "
-                'docs/api-policy.md "Versions"):\n' + "\n".join(f"  - {g}" for g in gone)
+                "breaking: put a `!` before the colon of its title (a `BREAKING CHANGE:` footer in its body "
+                'does not reach main; docs/api-policy.md "Versions"):\n'
+                + "\n".join(f"  - {g}" for g in gone)
             )
     return found
 
@@ -1067,7 +1043,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("-o", "--output", type=Path, help=f"default: REPO/{SNAPSHOT}")
     ap.add_argument("--base-snapshot", type=Path)
     ap.add_argument("--title", default="")
-    ap.add_argument("--body-file", type=Path)
+    ap.add_argument("--body-file", help="ignored: the PR's body does not reach main (#1369)")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--repo", type=Path, default=Path("."))
     ap.add_argument(
@@ -1111,9 +1087,8 @@ def main(argv: list[str]) -> int:
         if args.base_snapshot and args.base_snapshot.exists()
         else None
     )
-    body = args.body_file.read_text() if args.body_file else ""
     return report(
-        findings(text, committed, base, args.title, body), args.strict, compared=base is not None
+        findings(text, committed, base, args.title), args.strict, compared=base is not None
     )
 
 
@@ -1415,35 +1390,16 @@ def self_test() -> int:
         except SurfaceError:
             pass
         # the check
-        assert findings(text, text, text, "feat: x", "") == []
+        assert findings(text, text, text, "feat: x") == []
         added = text + "core function swarm::core::new_fn: int ()\n"
-        assert findings(added, added, text, "feat: add", "") == [], "an addition is not breaking"
-        stale = findings(text, added, text, "feat: add", "")
+        assert findings(added, added, text, "feat: add") == [], "an addition is not breaking"
+        stale = findings(text, added, text, "feat: add")
         assert len(stale) == 1 and "stale" in stale[0]
         removed = HEADER + "".join(f"{x}\n" for x in sorted(got) if "free_fn" not in x)
-        f = findings(removed, removed, text, "feat: drop free_fn", "")
-        assert len(f) == 1 and "free_fn" in f[0] and "not marked breaking" in f[0]
-        assert findings(removed, removed, text, "feat!: drop free_fn", "") == []
-        assert findings(removed, removed, text, "refactor(core)!: drop", "") == []
-        assert (
-            findings(removed, removed, text, "feat: drop", "text\n\nBREAKING CHANGE: free_fn goes")
-            == []
-        )
-        assert (
-            findings(removed, removed, text, "feat: drop", "text\n\nBREAKING-CHANGE: free_fn goes")
-            == []
-        )
-        # a footer quoted inside a code fence is an example, not the PR's mark (swarm-routing/swarm-core#35)
-        for fence in ("```", "~~~", "````"):
-            quoted = f"how to mark one:\n\n{fence}text\nBREAKING CHANGE: say what\n{fence}\n"
-            f = findings(removed, removed, text, "feat: drop", quoted)
-            assert len(f) == 1 and "not marked breaking" in f[0], fence
-            assert (
-                findings(removed, removed, text, "feat: drop", quoted + "\nBREAKING CHANGE: x")
-                == []
-            )
-        unclosed = "```\nBREAKING CHANGE: inside an unclosed fence\n"
-        assert len(findings(removed, removed, text, "feat: drop", unclosed)) == 1
+        f = findings(removed, removed, text, "feat: drop free_fn")
+        assert len(f) == 1 and "free_fn" in f[0] and "put a `!`" in f[0]
+        assert findings(removed, removed, text, "feat!: drop free_fn") == []
+        assert findings(removed, removed, text, "refactor(core)!: drop") == []
         # the list: a name and what is in it, never a longer name; a bad line refused
         assert experimental("swarm::core::FuzzyThing::x")
         assert experimental("ns3::Monitor::Location")
@@ -1459,14 +1415,14 @@ def self_test() -> int:
         assert not experimental("swarm::core::FuzzyThing")
         # an experimental item may go or change in any release; a frozen one made experimental may not
         no_exp = HEADER + "".join(f"{x}\n" for x in sorted(got) if "FuzzyThing" not in x)
-        assert findings(no_exp, no_exp, text, "feat: drop", "") == []
+        assert findings(no_exp, no_exp, text, "feat: drop") == []
         frozen = text.replace(
             "experimental core struct swarm::core::FuzzyThing",
             "core struct swarm::core::FuzzyThing",
         )
-        f = findings(text, text, frozen, "feat: mark", "")
+        f = findings(text, text, frozen, "feat: mark")
         assert len(f) == 1 and "FuzzyThing" in f[0]
-        assert findings(removed, removed, None, "feat: drop", "") == [], (
+        assert findings(removed, removed, None, "feat: drop") == [], (
             "no base record: nothing to compare"
         )
         with contextlib.redirect_stdout(io.StringIO()):
