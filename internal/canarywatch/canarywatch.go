@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -391,8 +392,9 @@ func (w watcher) ticket(r repo) (*issue, []failure, error) {
 	return nil, nil, nil
 }
 
-// keep opens the ticket or updates it.
-func (w watcher) keep(r repo, have *issue, text string) (string, error) {
+// keep opens the ticket or updates it; fresh says that it gets a failure which
+// it did not record.
+func (w watcher) keep(r repo, have *issue, text string, fresh bool) (string, error) {
 	base := "repos/" + Org + "/" + r.Name + "/issues"
 	switch {
 	case have == nil && w.dry:
@@ -410,9 +412,13 @@ func (w watcher) keep(r repo, have *issue, text string) (string, error) {
 	case w.dry:
 		return fmt.Sprintf("dry run: would update #%d", have.Number), nil
 	}
-	// open again if somebody closed it since it was read: a closed ticket accepts
-	// the failures it records, and nobody has seen this one
-	_, err := w.c.Do("PATCH", fmt.Sprintf("%s/%d", base, have.Number), map[string]any{"body": text, "state": "open"})
+	change := map[string]any{"body": text}
+	if fresh {
+		// open again if somebody closed it since it was read: a closed ticket
+		// accepts the failures it records, and nobody has seen this one
+		change["state"] = "open"
+	}
+	_, err := w.c.Do("PATCH", fmt.Sprintf("%s/%d", base, have.Number), change)
 	return fmt.Sprintf("updated #%d", have.Number), err
 }
 
@@ -487,7 +493,10 @@ func (w watcher) check(r repo) (line string, red bool, err error) {
 		if err != nil {
 			return "", red, err
 		}
-		act, err = w.keep(r, have, text)
+		fresh := slices.ContainsFunc(failed, func(f failure) bool {
+			return !slices.ContainsFunc(was, func(o failure) bool { return o.Leg == f.Leg && o.Run == f.Run })
+		})
+		act, err = w.keep(r, have, text, fresh)
 		if err != nil {
 			return "", red, err
 		}
