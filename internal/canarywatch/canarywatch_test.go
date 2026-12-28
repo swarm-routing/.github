@@ -28,6 +28,7 @@ type fake struct {
 	issues []m
 	writes []string
 	broken string // a path that answers 500
+	stuck  bool   // an issue cannot be closed
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +66,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == issues && r.Method == "GET":
 		open := []m{}
 		for _, i := range f.issues {
-			if i["state"] == "open" {
+			if i["state"] == r.URL.Query().Get("state") {
 				open = append(open, i)
 			}
 		}
@@ -78,6 +79,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Sscanf(p, issues+"/%d/comments", &id)
 		f.issues[id-7]["comment"] = in["body"]
 		send(m{})
+	case f.stuck && in["state"] == "closed":
+		http.Error(w, "boom", http.StatusInternalServerError)
 	case strings.HasPrefix(p, issues+"/"):
 		_, _ = fmt.Sscanf(p, issues+"/%d", &id)
 		for k, v := range in {
@@ -232,7 +235,7 @@ func TestTwoCanaries(t *testing.T) {
 	f.runs = f.runs[:1]
 	want(t, f, "green in run 12; ns3.yml: a canary without a verdict in its recent runs; #7 open, unchanged", 0)
 	f.add(13, "push", "success", "success")
-	want(t, f, "green in run 13; #7 open, unchanged", 0)
+	want(t, f, "green in run 13; ns3.yml: a canary without a verdict in its recent runs; #7 open, unchanged", 0)
 	f.add(14, "push", "success", "success")
 	f.twin(14, "success")
 	want(t, f, "closed #7", 2)
@@ -248,9 +251,54 @@ func TestNoLeg(t *testing.T) {
 	f.add(12, "push", "", "")
 	f.runs[0]["conclusion"] = "failure"
 	want(t, f, "RED in run 11 (Build + test); opened #7", 1)
-	// a caller that dropped its canary: nothing to read, nothing closed
+	// nor does one that passed without it
 	f.add(13, "push", "", "")
-	want(t, f, "canary-watch: 0 canaries, 0 red, 0 unreadable\n", 0)
+	want(t, f, "RED in run 11 (Build + test); #7 open, unchanged", 0)
+	// a run that did not call the ns-3 CI is not read
+	f.add(14, "push", "success", "success")
+	f.runs[0]["referenced_workflows"] = []m{}
+	want(t, f, "RED in run 11 (Build + test); #7 open, unchanged", 0)
+
+	// a second canary that only the older run has
+	f = ara()
+	f.add(11, "push", "success", "success")
+	f.twin(11, "failure")
+	f.add(12, "push", "success", "success")
+	want(t, f, "ci / ns-3.49 debug canary RED in run 11 (Build + test); ns3.yml: ci / ns-latest debug canary green in run 12; opened #7", 1)
+}
+
+// A ticket closed by hand stays closed for the failures it records, also while
+// another canary has an open one.
+func TestClosedByHand(t *testing.T) {
+	f := ara()
+	f.add(11, "push", "failure", "failure")
+	want(t, f, "opened #7", 1)
+	f.issues[0]["state"] = "closed"
+	want(t, f, "RED in run 11 (Build + test); a failure that a closed ticket records opens none\n", 0)
+	f.add(12, "push", "", "")
+	f.twin(12, "failure")
+	want(t, f, "opened #8", 1)
+	want(t, f, "#8 open, unchanged", 0)
+	if b := f.issues[1]["body"].(string); strings.Contains(b, "ns-latest") {
+		t.Fatalf("the closed one is back:\n%s", b)
+	}
+	f.add(13, "push", "failure", "failure")
+	want(t, f, "updated #8", 1)
+}
+
+// The comment comes before the close, so a ticket is never closed without its
+// reason; a close that fails is an error and is tried again.
+func TestCloseFails(t *testing.T) {
+	f := ara()
+	f.add(11, "push", "failure", "failure")
+	want(t, f, "opened #7", 1)
+	f.add(12, "push", "success", "success")
+	f.stuck = true
+	if out, _, err := watch(t, f, false); err == nil || !strings.Contains(out, "1 unreadable") || f.issues[0]["state"] != "open" {
+		t.Fatalf("err %v:\n%s", err, out)
+	}
+	f.stuck = false
+	want(t, f, "closed #7", 2)
 }
 
 func TestNoVerdict(t *testing.T) {
@@ -297,9 +345,11 @@ func TestBrokenRecord(t *testing.T) {
 	f := ara()
 	f.add(1, "push", "failure", "failure")
 	f.issues = []m{ticketOf(7, 0, bot)}
-	f.issues[0]["body"] = "<!-- canary-watch [oops] -->"
-	if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
-		t.Fatalf("writes %q, err %v:\n%s", did, err, out)
+	for _, broken := range []string{"<!-- canary-watch [oops] -->", "<!-- canary-watch [oops -->", "<!-- canary-watch [\n-->"} {
+		f.issues[0]["body"] = broken
+		if out, did, err := watch(t, f, false); err == nil || len(did) != 0 || !strings.Contains(out, "#7: its record cannot be read") {
+			t.Fatalf("%q: writes %q, err %v:\n%s", broken, did, err, out)
+		}
 	}
 }
 
@@ -319,5 +369,12 @@ func TestMain_(t *testing.T) {
 	}
 	if rc := Main([]string{"--repos", "a/b"}, none, srv.Client(), srv.URL, &out, &errb); rc != 1 {
 		t.Errorf("a bad name: rc %d", rc)
+	}
+	// a name that cannot be read may be a private repository's
+	out.Reset()
+	errb.Reset()
+	if rc := Main([]string{"--repos", "secret"}, none, srv.Client(), srv.URL, &out, &errb); rc != 1 ||
+		strings.Contains(out.String()+errb.String(), "secret") || !strings.Contains(out.String(), "(HTTP 404)\ncanary-watch: 0 canaries, 0 red, 1 unreadable\n") {
+		t.Errorf("an unreadable name: rc %d\n%s%s", rc, out.String(), errb.String())
 	}
 }

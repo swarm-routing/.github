@@ -15,7 +15,8 @@
 // One issue in that repository records the legs that failed, each with its run.
 // A leg leaves the record by its own green in a later run only: not by a re-run
 // of the failed run, another leg's green or its silence. The issue closes when
-// the record is empty.
+// the record is empty. Closing it by hand accepts the failures it records: only
+// a later run's opens a new one.
 package canarywatch
 
 import (
@@ -55,7 +56,7 @@ var Labels = []string{"bug", "ns3", "ci", "priority:P2"}
 var (
 	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	canary   = regexp.MustCompile(`(^|/ )ns-\S+ debug canary$`)
-	marker   = regexp.MustCompile(`<!-- canary-watch (\[.*\]) -->`)
+	marker   = regexp.MustCompile(`(?m)<!-- canary-watch (.*?)(?: -->|$)`)
 )
 
 type repo struct {
@@ -77,6 +78,16 @@ type run struct {
 	Referenced []struct {
 		Path string `json:"path"`
 	} `json:"referenced_workflows"`
+}
+
+// calls says whether the run called reusable-ns3-ci.yml.
+func (x run) calls() bool {
+	for _, ref := range x.Referenced {
+		if strings.HasPrefix(ref.Path, called) {
+			return true
+		}
+	}
+	return false
 }
 
 type job struct {
@@ -144,22 +155,27 @@ func (w watcher) get(p string, into any) error {
 	return nil
 }
 
-func (w watcher) repos(names []string) ([]repo, error) {
+// repos are the public repositories, or the named ones that can be read; failed
+// counts the others.
+func (w watcher) repos(names []string, log io.Writer) (out []repo, failed int, err error) {
 	if len(names) == 0 {
-		return github.List[repo](w.c, "orgs/"+Org+"/repos?type=public&sort=full_name", maxPages)
+		out, err = github.List[repo](w.c, "orgs/"+Org+"/repos?type=public&sort=full_name", maxPages)
+		return out, 0, err
 	}
-	var out []repo
 	for _, n := range names {
 		if !repoName.MatchString(n) {
-			return nil, fmt.Errorf("%q is not a repository name", n)
+			return nil, 0, fmt.Errorf("%q is not a repository name", n)
 		}
 		var r repo
 		if err := w.get("repos/"+Org+"/"+n, &r); err != nil {
-			return nil, err
+			// without its name: it may be a private repository's, the log is public
+			fmt.Fprintf(log, "a named repository: error: not readable (HTTP %d)\n", github.Status(err))
+			failed++
+			continue
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return out, failed, nil
 }
 
 // runs lists a page of the default branch's completed runs, newest first,
@@ -192,11 +208,9 @@ func (w watcher) callers(r repo) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, x := range recent {
-		for _, ref := range x.Referenced {
-			if f := path.Base(x.Path); strings.HasPrefix(ref.Path, called) && !seen[f] {
-				seen[f] = true
-				out = append(out, f)
-			}
+		if f := path.Base(x.Path); x.calls() && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
 		}
 	}
 	sort.Strings(out)
@@ -205,7 +219,8 @@ func (w watcher) callers(r repo) ([]string, error) {
 
 // newest is, for each canary leg of the workflow, the newest run in which it says
 // something; has says whether a leg was seen at all, silent whether one of them
-// said nothing in lookBack runs.
+// said nothing. It reads all lookBack runs: a leg that the newer ones lack may
+// have failed in an older one.
 func (w watcher) newest(r repo, file string) (found []leg, has, silent bool, err error) {
 	runs, err := w.runs(r, "workflows/"+url.PathEscape(file)+"/", lookBack)
 	if err != nil {
@@ -213,6 +228,9 @@ func (w watcher) newest(r repo, file string) (found []leg, has, silent bool, err
 	}
 	said := map[string]bool{} // by job name; false: seen, no verdict yet
 	for _, x := range runs {
+		if !x.calls() {
+			continue
+		}
 		var got struct {
 			Total int   `json:"total_count"`
 			Jobs  []job `json:"jobs"`
@@ -237,25 +255,12 @@ func (w watcher) newest(r repo, file string) (found []leg, has, silent bool, err
 				found = append(found, leg{x, j, red})
 			}
 		}
-		// every leg seen has its verdict. None seen: a run that passed without
-		// a leg is a caller without a canary; any other may have ended before
-		// its matrix was made
-		if silent = open(said); !silent && (len(said) > 0 || x.Conclusion == "success") {
-			break
-		}
+	}
+	for _, verdict := range said {
+		silent = silent || !verdict
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name() < found[j].name() })
 	return found, len(said) > 0, silent, nil
-}
-
-// open says whether a leg still has no verdict.
-func open(said map[string]bool) bool {
-	for _, ok := range said {
-		if !ok {
-			return true
-		}
-	}
-	return false
 }
 
 func short(sha string) string { return sha[:min(len(sha), 7)] }
@@ -280,7 +285,8 @@ func body(failed []failure) (string, error) {
 		"2. Fix it where it is; a dependency's fault gets its ticket there, linked here.\n" +
 		"3. Nothing else: the canary runs on every push, on its schedule and on dispatch. This issue closes when each " +
 		"canary above is green in a later run; a re-run of the run above does not count.\n" +
-		"4. A canary above that no longer exists never turns green: close this issue by hand.\n\n" +
+		"4. A canary above that no longer exists never turns green. Close this issue by hand once only such canaries " +
+		"are left: a closed issue tracks none of its failures, and only a later run's failure opens a new one.\n\n" +
 		"Opened by org-bot's hourly `canary-watch` (swarm-routing/.github `cmd/canary-watch`, " +
 		"swarm-routing/.github#1471), which rewrites this text when a canary fails again or recovers.\n")
 	fmt.Fprintf(&b, "\n<!-- canary-watch %s -->\n", record)
@@ -312,24 +318,57 @@ func merge(was []failure, now []leg) (failed []failure, again []leg) {
 	return failed, again
 }
 
+// record reads the failures an issue records; ok is false when it is no ticket.
+// The bot's own issue with a marker is one: a marker anybody else wrote proves
+// nothing.
+func (i issue) record() (was []failure, ok bool, err error) {
+	m := marker.FindStringSubmatch(i.Body)
+	if len(i.PR) > 0 || i.User.Login != bot || m == nil {
+		return nil, false, nil
+	}
+	if err := json.Unmarshal([]byte(m[1]), &was); err != nil {
+		return nil, true, fmt.Errorf("#%d: its record cannot be read: %v", i.Number, err)
+	}
+	return was, true, nil
+}
+
+// fresh drops the red legs whose failure a closed ticket already records:
+// somebody closed it knowing that run.
+func (w watcher) fresh(r repo, now []leg) ([]leg, error) {
+	var closed []issue
+	if err := w.get("repos/"+Org+"/"+r.Name+"/issues?state=closed&creator="+url.QueryEscape(bot)+
+		"&labels=ns3,ci&per_page=100", &closed); err != nil {
+		return nil, err
+	}
+	known := map[string]int64{}
+	for _, i := range closed {
+		was, _, _ := i.record() // an unreadable one accepts nothing
+		for _, f := range was {
+			known[f.Leg] = max(known[f.Leg], f.Run)
+		}
+	}
+	var out []leg
+	for _, l := range now {
+		if !l.red || l.run.ID > known[l.name()] {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
 // ticket is the repository's open ticket and the failures it records, nil when
-// there is none. The bot's own issue with a marker is one: a marker anybody
-// else wrote proves nothing.
+// there is none.
 func (w watcher) ticket(r repo) (*issue, []failure, error) {
 	all, err := github.List[issue](w.c, "repos/"+Org+"/"+r.Name+"/issues?state=open", maxPages)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, i := range all {
-		m := marker.FindStringSubmatch(i.Body)
-		if len(i.PR) > 0 || i.User.Login != bot || m == nil {
-			continue
+		if was, ok, err := i.record(); err != nil {
+			return nil, nil, err
+		} else if ok {
+			return &i, was, nil
 		}
-		var was []failure
-		if err := json.Unmarshal([]byte(m[1]), &was); err != nil {
-			return nil, nil, fmt.Errorf("#%d: its record cannot be read: %v", i.Number, err)
-		}
-		return &i, was, nil
 	}
 	return nil, nil, nil
 }
@@ -412,6 +451,15 @@ func (w watcher) check(r repo) (line string, red bool, err error) {
 	if err != nil {
 		return "", red, err
 	}
+	if red {
+		n := len(now)
+		if now, err = w.fresh(r, now); err != nil {
+			return "", red, err
+		}
+		if len(now) < n {
+			said = append(said, "a failure that a closed ticket records opens none")
+		}
+	}
 	failed, again := merge(was, now)
 	act := ""
 	if len(failed) > 0 {
@@ -438,11 +486,11 @@ func (w watcher) check(r repo) (line string, red bool, err error) {
 // with a canary. An unreadable repository is an error, never a green canary.
 func Run(c github.Client, names []string, dry bool, out io.Writer) error {
 	w := watcher{c, dry}
-	repos, err := w.repos(names)
+	repos, failed, err := w.repos(names, out)
 	if err != nil {
 		return err
 	}
-	checked, reds, failed := 0, 0, 0
+	checked, reds := 0, 0
 	for _, r := range repos {
 		if r.Private { // the log is public
 			fmt.Fprintln(out, "a private repository, skipped")

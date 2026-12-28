@@ -612,15 +612,22 @@ jobs:
         # Red: one ticket in that repository (labels bug, ns3, ci, priority:P2),
         # updated in place; a later run's green leg closes it; a cancelled,
         # missing or docs-only leg changes nothing. Actions: read and Issues:
-        # write on those repositories.
+        # write on those repositories. Only the App's own issues count as
+        # tickets, so with the fallback token it only reads.
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
+          SOURCE: ${{ steps.bot.outputs.source }}
           IMG: ghcr.io/swarm-routing/ci-tools@sha256:660475345d4d335d3452af67e77821ea5df3259594874d4e0aa02dc15462a1e3  # promoted from 5a667cf
         run: |
           set -o pipefail
           args=()
-          [ "$DRY_RUN" = true ] && args+=(--dry-run)
+          if [ "$SOURCE" != app ]; then
+            echo "::warning::canary-watch: the token is not the App's ($SOURCE), so it writes no ticket"
+            args+=(--dry-run)
+          elif [ "$DRY_RUN" = true ]; then
+            args+=(--dry-run)
+          fi
           [ -n "$REPOS" ] && args+=(--repos "$REPOS")
           .github/actions/pull-ci-tools/docker-retry.sh pull "$IMG" || exit 1  # with retries (#645)
           # an image promoted before #1471 lacks the tool: say so until the
