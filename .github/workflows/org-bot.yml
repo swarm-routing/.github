@@ -52,6 +52,9 @@ run-name: >-
 #   or an own release.yml's `vcpkg` job `PORT:`) while the registry's baseline
 #   lacks the version and no open registry PR carries it keeps a
 #   `[vcpkg] <repo> <tag>: port not bumped` issue open here, closed once bumped.
+#   A third step runs `canary-watch` (cmd/canary-watch, #1471): a red
+#   dependency canary of reusable-ns3-ci.yml on a repository's main keeps one
+#   ticket open in that repository, closed by a later run's green leg.
 # - ns3-bugs (daily, with `all`; #884): in .github only, the install guide's
 #   known-bugs table (templates/install/known-bugs.md) regenerated from
 #   swarm-routing/sim-tools docs/ns3-bugs.md by the Go tool `ns3-bugs`
@@ -600,17 +603,47 @@ jobs:
             exit 0
           fi
           docker run --rm -e GH_TOKEN "$IMG" vcpkg-watch "${args[@]}" | tee -a "$RUNNER_TEMP/org-bot.txt"
+      - name: The ns-3 dependency canaries (canary-watch, hourly)
+        id: canary
+        if: ${{ !cancelled() && steps.bot.outcome == 'success' }}
+        # cmd/canary-watch from the ci-tools image by digest (#1471): the newest
+        # canary leg with a verdict on each public repository's default branch
+        # (reusable-ns3-ci.yml `canary-dependencies`, which never fails its run).
+        # Red: one ticket in that repository (labels bug, ns3, ci, priority:P2),
+        # updated in place; a later run's green leg closes it; a cancelled,
+        # missing or docs-only leg changes nothing. Actions: read and Issues:
+        # write on those repositories.
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:660475345d4d335d3452af67e77821ea5df3259594874d4e0aa02dc15462a1e3  # promoted from 5a667cf
+        run: |
+          set -o pipefail
+          args=()
+          [ "$DRY_RUN" = true ] && args+=(--dry-run)
+          [ -n "$REPOS" ] && args+=(--repos "$REPOS")
+          .github/actions/pull-ci-tools/docker-retry.sh pull "$IMG" || exit 1  # with retries (#645)
+          # an image promoted before #1471 lacks the tool: say so until the
+          # ci-tools-digest PR moves the pin above
+          listed="$(docker run --rm "$IMG" list)" || exit 1
+          if ! grep -qx canary-watch <<< "$listed"; then
+            echo "::warning::canary-watch is not in $IMG yet (#1471): the ci-tools-digest PR brings it"
+            echo "canary-watch: not in this image yet" >> "$RUNNER_TEMP/org-bot.txt"
+            exit 0
+          fi
+          docker run --rm -e GH_TOKEN "$IMG" canary-watch "${args[@]}" | tee -a "$RUNNER_TEMP/org-bot.txt"
       - name: Summary
         if: always()
         env:
           EVENT: ${{ github.event_name }}
           OUTCOME: ${{ steps.run.outcome }}
           VCPKG: ${{ steps.vcpkg.outcome }}
+          CANARY: ${{ steps.canary.outcome }}
         run: |
           {
             echo "### org-bot release-sync ($TASK)"
             echo
-            echo "Event: $EVENT${DRY_RUN:+, dry run: $DRY_RUN}; release-sync: $OUTCOME; vcpkg-watch: $VCPKG"
+            echo "Event: $EVENT${DRY_RUN:+, dry run: $DRY_RUN}; release-sync: $OUTCOME; vcpkg-watch: $VCPKG; canary-watch: $CANARY"
             echo
             printf '%s\n' '```'
             cat "$RUNNER_TEMP/org-bot.txt" 2>/dev/null || echo "(no output)"
