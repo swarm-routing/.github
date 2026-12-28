@@ -39,6 +39,7 @@ FP-stub = "The file written is one of ns-3's one-line include stubs in the tool'
 FP-nodescript = "The file is a plain Node script that the repository's CI runs directly (node <file>; pages.yml) and that exits non-zero on a failed check; it uses no test framework, so the rule finds no describe/it/test call. Maintainer decision 2026-11-29."
 FP-simaddr = "The address is the base of an ns-3 Ipv4AddressHelper (SetBase) inside a simulation: it numbers the simulated nodes' virtual interfaces in a private RFC 1918 range, never configures or contacts a real host, and an example or test needs a fixed value for byte-identical output (org rule 5)."
 FP-seeded = "The generator is a std::mt19937 with a fixed seed in a codec fuzz test, used only to draw the test's input bytes and lengths; the fixed seed is deliberate, so every run feeds the same bytes (org rule 5, determinism). Nothing it draws is a secret, a key, a nonce or a security decision, and nothing of it is built into the library or the ns-3 module."
+FP-simnode = "The address names a simulated node, or one that deliberately does not exist, inside an ns-3 test's own private 10.1.0.0/24 network: it is a destination or an expected value of the test, and no real host is ever contacted."
 
 # ---- swarm-routing/benchmarks (18)
 
@@ -1351,3 +1352,140 @@ file = "tools/bench/link_change_rate.py"
 line = 155
 decision = "falsepositive"
 reason = "FP-cli"
+
+# ---- swarm-routing/ARA (15)
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIRRppozlh8vy7JtXjy"
+rule = "pythonsecurity:S8705"
+file = "tools/bench/feed.py"
+line = 85
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHHaAnoVSX3kAyfl2cZ"
+rule = "cpp:S1313"
+file = "ns3/examples/ara-example.cc"
+line = 99
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHHaAnNVSX3kAyfl2cY"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 347
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHTiGJuR8whoTq6pLyP"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 735
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHH9FfsVSX3kAyfseCv"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 823
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIQgL1bF1H5L5GKR0uS"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1109
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIQ0i2MfgFDTaFNFwI7"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1217
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIQBLuhVdsX4CW6ydYa"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1306
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIPpFt2-uIDujEqW0YH"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1406
+decision = "falsepositive"
+reason = "FP-simaddr"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHTiGJuR8whoTq6pLyQ"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 742
+decision = "falsepositive"
+reason = "FP-simnode"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaHH9FfsVSX3kAyfseCu"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 803
+decision = "falsepositive"
+reason = "FP-simnode"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIQ0i2MfgFDTaFNFwI6"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1192
+decision = "falsepositive"
+reason = "FP-simnode"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIPpFt2-uIDujEqW0YF"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1385
+decision = "falsepositive"
+reason = "FP-simnode"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIPpFt2-uIDujEqW0YG"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1386
+decision = "falsepositive"
+reason = "FP-simnode"
+
+[[issue]]
+project = "swarm-routing_ARA"
+key = "AaIPpFt2-uIDujEqW0YI"
+rule = "cpp:S1313"
+file = "ns3/test/ara-test-suite.cc"
+line = 1410
+decision = "falsepositive"
+reason = "FP-simnode"
