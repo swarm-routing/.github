@@ -284,7 +284,7 @@ def status(text):
     said = " ".join(re.sub(r"[*`]", "", m.group(1)).split()) if m else ""
     words, negated = set(), ""
     for w in re.findall(r"[a-z0-9][\w-]*", said.lower()):
-        if w in ("not", "no", "never"):
+        if w in ("not", "never"):
             negated = "not "
         elif w != "yet" and w not in STATUS_FILLER:
             words.add(negated + w)
@@ -2019,6 +2019,10 @@ def self_test():
             with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
                 f.write(body)
         expect("the title goes before the origin's name", repo_slug(tmp) == "swarm-routing/new")
+    same = [
+        status(f"**Status:** building; {x}.")[1] for x in ("no known bugs", "no bugs are known")
+    ]
+    expect("a negation in another word order agrees", not statuses_disagree(*same))
     r = repo({"AGENTS.md": agents_ok.replace("## Agent skills", "## Skills")})
     expect("a missing AGENTS section fails", has(r, "FAIL", "org's sections"))
     # #490: docs/development.md with the standard sections, linked from the README
