@@ -1014,7 +1014,16 @@ def generate(task, repo, clone, data, out, skip=None):
     return out
 
 
+NOTES_MAX = 50000  # characters; GitHub refuses a PR body over 65536
+
+
 def pr_body(task, notes, run_url):
+    target = pin_target(notes)
+    notes = "\n".join(n for n in notes if n)
+    if len(notes) > NOTES_MAX:  # a refused body would leave a pushed branch with no PR
+        notes = f"{notes[:NOTES_MAX]}\n... cut at {NOTES_MAX} of {len(notes)} characters"
+        if target and target not in notes:  # what the next run looks for
+            notes += f"\npin-target: {target}"
     lines = [
         "## What & why",
         "",
@@ -1025,7 +1034,7 @@ def pr_body(task, notes, run_url):
         "Generated content only; this repository's CI runs on this PR. Generator output:",
         "",
         "```",
-        *[n for n in notes if n],
+        notes,
         "```",
         "",
         "## Record",
@@ -2263,8 +2272,15 @@ def self_test():
         fh.write(text.replace('kind = "data"\n', 'kind = "data"\nposture = "a dataset"\n'))
     with open(os.path.join(adopted, "SECURITY.md")) as fh:
         before = fh.read()
-    with open(os.path.join(adopted, "AGENTS.md"), "a") as fh:
+    with open(os.path.join(adopted, "AGENTS.md")) as fh:
+        agents = fh.read()
+    end = "<!-- org-sync:end org-rules -->"
+    with open(os.path.join(adopted, "AGENTS.md"), "w") as fh:  # and a rule of its own (#1446)
+        fh.write(agents.replace(end, "10. **Ours.** A rule of our own.\n" + end))
         fh.write("\n<!-- org-sync:begin stale -->\nold\n<!-- org-sync:end stale -->\n")
+    lock = os.path.join(adopted, ".github", "org-sync.lock")
+    if os.path.exists(lock):  # `init` writes one from a clean main or detached checkout only
+        os.remove(lock)
     notes = generate("org-sync", "adopted", adopted, data, [])
     with open(os.path.join(adopted, "AGENTS.md")) as fh:
         check(
@@ -2272,6 +2288,18 @@ def self_test():
             "org-sync:begin stale" not in fh.read()
             and any("removed   AGENTS.md#stale (orphan)" in n for n in notes),
         )
+    big = pr_body("release-lock", ["é" * 70000, "pin-target: abc1234"], "")
+    check(
+        "a PR body stays under GitHub's limit and keeps the target (#1446)",
+        len(big) < 65536
+        and "... cut at 50000 of 70020 characters\npin-target: abc1234\n```\n" in big
+        and "## Record" in big,
+    )
+    check(
+        "org-sync's PR body says that a refresh removes a line (#1446)",
+        "removed   AGENTS.md#org-rules: 1 line(s) replaced, not compared: no .github/org-sync.lock\n"
+        in pr_body("org-sync", notes, ""),
+    )
     with open(os.path.join(adopted, "SECURITY.md")) as fh:
         after = fh.read()
     check(

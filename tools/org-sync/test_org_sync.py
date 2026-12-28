@@ -3107,7 +3107,16 @@ sha = subprocess.run(
     ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
 ).stdout.strip()
 saved_pin = org_sync.PIN_ORG
+saved_token = os.environ.get("GH_TOKEN")
 org_sync.PIN_ORG = pin
+
+
+def pin_main(rev):  # only commits of the org's main are run
+    ref = "refs/remotes/origin/main"
+    subprocess.run(["git", "-C", pin, "update-ref", ref, rev], check=True)
+
+
+pin_main(sha)
 try:
     d = fresh()
     run("init", d, "--kind", "data", "--title", "demo")
@@ -3149,8 +3158,139 @@ try:
         "reseeded" not in out and read(os.path.join(d, "SECURITY.md")) == old,
         "without a lock no seed is written",
     )
+
+    # 31b. A line the repository wrote inside a section goes with an update (#1446):
+    # plan and apply name it; a plain template update names none.
+    agents = os.path.join(pin, "templates", "agents", "org-rules.md")
+    write(agents, read(agents).replace("5. **Determinism.**", "5. **An older wording.**"))
+    shutil.copytree(os.path.join(ORG, "ISSUE_TEMPLATE"), os.path.join(pin, "ISSUE_TEMPLATE"))
+    tool = os.path.join(pin, "tools", "org-sync", "org_sync.py")  # one that refuses to see a token
+    guard = 'if __name__ == "__main__":\n'
+    write(tool, read(tool).replace(guard, guard + '    assert "GH_TOKEN" not in os.environ\n'))
+    os.environ["GH_TOKEN"] = "not-for-the-pinned-tool"
+    subprocess.run(["git", "-C", pin, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", pin, "commit", "-qm", "older rules"], check=True, env=git_env)
+    sha = subprocess.run(
+        ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    pin_main(sha)
+    end = "<!-- org-sync:end org-rules -->"
+    for forms in ("", "forms = true\n"):  # its forms are read from ISSUE_TEMPLATE/
+        d = fresh()
+        run("init", d, "--kind", "data", "--title", "demo")
+        cfg_file = os.path.join(d, ".github", "org-sync.toml")
+        write(cfg_file, read(cfg_file).replace('kind = "data"\n', 'kind = "data"\n' + forms))
+        run("apply", d)
+        path = os.path.join(d, "AGENTS.md")
+        new = read(path)
+        lock = os.path.join(d, ".github", "org-sync.lock")
+        write(lock, f'commit = "{sha}"\n')
+        plain = new.replace("5. **Determinism.**", "5. **An older wording.**")
+        write(path, plain)
+        _, planned = run("plan", d)
+        rc, out = run("apply", d)
+        check(
+            "update    AGENTS.md#org-rules" in planned
+            and "removed" not in planned + out
+            and read(path) == new,
+            f"a plain template update names no line {forms.strip()}",
+        )
+        mine = "10. **Ours.** Our own rule.\n```ours\n"
+        write(path, plain.replace(end, mine + end))
+        want = (
+            "removed   AGENTS.md#org-rules: 2 line(s) not from the template:\n"
+            "    | 10. **Ours.** Our own rule.\n    | ```ours\n"
+        )
+        _, planned = run("plan", d)
+        _, as_json = run("plan", d, "--json")
+        rows = {r["item"]: r for r in json.loads(as_json)["changes"]}
+        rc, out = run("apply", d)
+        check(
+            want in planned
+            and want in out
+            and rows["AGENTS.md#org-rules"]["removed"] == mine.splitlines()
+            and rc == 0
+            and read(path) == new,
+            f"plan and apply name the repository's own lines in a section {forms.strip()}",
+        )
+        _, out = run("apply", d)
+        check("removed" not in out, "nothing left to name after the apply")
+    write(path, plain.replace(end, "".join(f"own {i}\n" for i in range(60)) + end))
+    _, out = run("plan", d)
+    check(
+        "60 line(s) not from" in out and "    | own 49\n    ... and 10 more\n" in out,
+        "a long list is cut, its count is not",
+    )
+    write(path, plain.replace(end, "x" * 400 + "\n" + end))
+    _, out = run("plan", d)
+    check("    | " + "x" * 300 + " ...\n" in out, "a long line is cut")
+    sections = [i for i in org_sync.items(org_sync.load_config(d)) if i[0] == "section"]
+    for width in (400, 8):
+        many = [(sections[0], ["y" * width] * 50, "")] * 40
+        report = org_sync.lost_report(many)
+        size, left = len("\n".join(report)), 40 * 51 - (len(report) - 1)
+        check(
+            org_sync.LOST_MAX - 400 < size <= org_sync.LOST_MAX
+            and report[-1] == f"    ... and {left} more lines of this report",
+            f"a long report is cut as a whole, its last line included ({width})",
+        )
+    write(path, plain.replace(end, mine + end))
+    pin_main(f"{sha}^")
+    _, out = run("plan", d)
+    check(
+        f"3 line(s) replaced, not compared: .github/org-sync.lock's commit {sha[:12]} is not on main"
+        in out
+        and org_sync.pinned_render(d, "swarm-routing/demo", sha, "SECURITY.md") is None,
+        "a commit that is not on main is not run",
+    )
+    pin_main(sha)
+    # the template's own line, indented: another meaning in Markdown, so another line
+    rule = next(ln for ln in plain.splitlines() if ln.startswith("5. **An older"))
+    write(path, plain.replace(end, f"    {rule}\n{end}"))
+    _, out = run("plan", d)
+    check(f"1 line(s) not from the template:\n    |     {rule[:99]}" in out, "an indent counts")
+    # one line in two sections that both go; and one the file keeps outside them
+    write(lock, f'commit = "{sha}"\n')
+    end2 = "<!-- org-sync:end conventions -->"
+    twice = plain.replace(end, "Ours twice.\n" + end).replace(end2, "Ours twice.\n" + end2)
+    write(path, twice)
+    _, planned = run("plan", d)
+    write(path, twice + "Ours twice.\n")
+    _, kept = run("plan", d)
+    write(path, twice)
+    _, out = run("apply", d)
+    check(
+        planned.count("    | Ours twice.\n") == out.count("    | Ours twice.\n") == 2
+        and "removed" not in kept
+        and "Ours twice." not in read(path),
+        "a line in two replaced sections is named in both, one kept elsewhere in none",
+    )
+    item = next(i for i in org_sync.items(org_sync.load_config(d)) if i[3] == "org-rules")
+    back = [(item, [rule, end], "")]
+    check(
+        org_sync.still_lost(back, d) == [(item, [rule], "")],
+        "a line a later pass of apply brought back is not named",
+    )
+    write(lock, f'commit = "{sha}"\n')
+    write(path, plain.replace(end, mine + end))
+    write(lock, f'commit = "{"f" * 40}"\n')
+    _, out = run("plan", d)
+    check(
+        "removed   AGENTS.md#org-rules: 3 line(s) replaced, not compared: .github/org-sync.lock's commit ffff"
+        in out,
+        "a pin that cannot be rendered: said, not guessed",
+    )
+    os.remove(lock)
+    _, out = run("apply", d)
+    check(
+        "3 line(s) replaced, not compared: no .github/org-sync.lock" in out,
+        "without a lock: said, not guessed",
+    )
 finally:
     org_sync.PIN_ORG = saved_pin
+    os.environ.pop("GH_TOKEN", None)
+    if saved_token is not None:
+        os.environ["GH_TOKEN"] = saved_token
 
 # the dependabot seed (#716): github-actions always, plus each manifest's
 # directory; fixtures and vendored trees are not watched; an existing file stays
