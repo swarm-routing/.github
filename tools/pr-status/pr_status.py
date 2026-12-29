@@ -27,7 +27,7 @@ thread under it:
   head whose latest attempt ended in `startup_failure` (`actions/runs?head_sha=`)
   creates no check run, so it is read from the runs and counted as failed,
   `failed=<workflow> (startup_failure)` (`advisory=` once every required check
-  has reported). A check the base branch's rules
+  has reported, but never for `dco`). A check the base branch's rules
   require (`rules/branches/{base}`) that has not reported on the head is
   printed as `missing=<names>` and keeps the verdict `pending`, never `pass`;
 - `merge` is GitHub's mergeable_state (`unknown` until GitHub has computed it),
@@ -388,8 +388,9 @@ def latest_runs(gh, repo, sha):
 def gates(name, required):
     """Whether check `name` holds a merge: one the rules require, and `dco`, which
     no rule requires but which is red only on an outside contributor's commit
-    (CONTRIBUTING "Outside contributions"). Without required checks, every one."""
-    return not required or name in required or (name or "").split(" / ")[0] == "dco"
+    (CONTRIBUTING "Outside contributions"): `dco / dco`, or `dco (startup_failure)`
+    where its workflow never started. Without required checks, every one."""
+    return not required or name in required or bool(re.match(r"dco(?: |$)", name or ""))
 
 
 def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
@@ -423,7 +424,7 @@ def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
     for name in startup_failures(gh, repo, sha):
         counts["startup_failure"] += 1
         # it may be the workflow that owes a missing required check
-        (failed if missing or not required else advisory).append(name)
+        (failed if missing or gates(name, required) else advisory).append(name)
     if failed:
         verdict = "fail"
     elif pending or missing:
@@ -838,11 +839,8 @@ def head_checks(gh, repo, sha, required):
     pending = [n for n in pending if gates(n, required)]
     missing = sorted(required - seen)
     pending += [f"{name} (not reported)" for name in missing]
-    startup = startup_failures(gh, repo, sha)
-    if missing or not required:  # it may owe the missing check
-        failed += startup
-    else:
-        advisory += startup
+    for name in startup_failures(gh, repo, sha):  # it may owe the missing check
+        (failed if missing or gates(name, required) else advisory).append(name)
     return {"failed": sorted(failed), "pending": sorted(pending), "advisory": advisory}
 
 
@@ -2104,6 +2102,15 @@ def self_test():
     optional[f"repos/swarm-routing/alpha/actions/runs?head_sha={sha}&per_page=100&page=1"] = {
         "workflow_runs": [dict(sf, id=3, workflow_id=30, name="Docs")]
     }
+    unsigned = dict(optional)
+    unsigned[f"repos/swarm-routing/alpha/actions/runs?head_sha={sha}&per_page=100&page=1"] = {
+        "workflow_runs": [dict(sf, id=3, workflow_id=30, name="dco")]
+    }
+    rc, out, _ = run(["list", "--repos", "alpha"], data=unsigned)
+    check(
+        "list: a dco workflow that never started is a red CI",
+        " ci=fail(" in out.splitlines()[0] and " failed=dco (startup_failure) " in out,
+    )
     rc, out, _ = run(["wait", "alpha#5"], data=optional, sleep=None, clock=lambda: 0.0, timeout=9)
     check(
         "list, wait: a check that is not required is advisory, not a red CI",
@@ -2376,6 +2383,11 @@ def self_test():
     check(
         "merge: a startup failure holds nothing once every required check reported",
         rc == 0 and got[0] == "not required: Docs (startup_failure)",
+    )
+    rc, got, gh = one(head(), runs={"d" * 40: [dict(started, name="dco")]})
+    check(
+        "merge: a dco workflow that never started stops, whatever else passed",
+        rc == 1 and not gh.puts and got == ["failing: dco (startup_failure)"],
     )
     rc, got, gh = one([], runs={"d" * 40: [started]})
     check(
