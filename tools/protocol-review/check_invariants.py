@@ -136,8 +136,11 @@ SENTENCE = re.compile(r"(?<!vs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(\"])
 
 
 def lines_as_git(data):
-    """Bytes as text whose lines are git's: only `\\n` ends one, a lone `\\r` or `\\f` does not."""
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    """Bytes as text whose lines are git's: only `\\n` ends one, a lone `\\r` or `\\f` does not.
+
+    A byte that is not UTF-8 is kept (surrogateescape): git's file names come through here
+    too, and a changed name is a file the checks would silently leave out."""
+    return data.decode("utf-8", errors="surrogateescape").replace("\r\n", "\n")
 
 
 def git(repo, *args, check=True):
@@ -832,6 +835,12 @@ def self_test():
     for f in ("core/a.cc", ".github/workflows/x.yml"):
         r = repo({}, {f: old_mac, "core/tests/t.cc": test})
         expect(f"a bare carriage return fails: {f}", has(r, "FAIL", "carriage return"))
+    odd = "core/bad-\udcff.cc"  # the byte 0xff, as os.fsdecode reads it
+    bad = hdr.format(DUAL) + "int f() { return rand(); }\n"
+    r = repo({}, {odd: bad})
+    expect("a new file whose name is not UTF-8 is checked", has(r, "FAIL", "rule 5"))
+    r = repo({odd: hdr.format(DUAL)}, {odd: bad})
+    expect("…and a changed one", has(r, "FAIL", "rule 5"))
     r = repo({}, {"core/a.cc": good_core.replace("\n", "\r\n"), "core/tests/t.cc": test})
     expect("a Windows line end does not", not has(r, "FAIL", "carriage return"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
@@ -1076,6 +1085,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.self_test:
         return self_test()
+    sys.stdout.reconfigure(errors="backslashreplace")  # a file name need not be UTF-8
     repo = git(a.repo, "rev-parse", "--show-toplevel").strip()
     rep = check(repo, a.base, a.pr_body)
     if a.json:
