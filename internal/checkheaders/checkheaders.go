@@ -3,8 +3,8 @@
 
 // Package checkheaders is the licence-header gate for swarm-routing repos
 // (AntHocNet's rules, ADR-0028), the Go port of the former tools/checks/check-headers.py
-// (#531). It started byte for byte the same; #121 then closed holes of the
-// include rule. The rules are in help.txt, which --help prints.
+// (#531). It started byte for byte the same; #121 then closed the holes the
+// port had kept. The rules are in help.txt, which --help prints.
 package checkheaders
 
 import (
@@ -136,24 +136,23 @@ func copyrightFindings(rel, text, expr string) []string {
 		out = append(out, rel+":1: a contributor's copyright line goes beneath the org line '"+
 			OrgCopyright+"', which must come first")
 	}
-	exact := false
-	for _, line := range lines {
-		if !strings.Contains(line, SPDX) {
-			continue
-		}
-		after := line
-		if i := strings.Index(line, SPDX+":"); i >= 0 {
-			after = line[i+len(SPDX)+1:]
-		}
-		if pyStrip(after) == expr {
-			exact = true
-		}
-	}
-	if !exact {
+	if !exactSPDX(lines, expr) {
 		out = append(out, rel+":1: with more than one copyright line the header must say exactly '"+
 			SPDX+": "+expr+"'")
 	}
 	return out
+}
+
+// exactSPDX reports whether a line's SPDX expression is expr, nothing more (a
+// one-line block comment's end aside).
+func exactSPDX(lines []string, expr string) bool {
+	for _, line := range lines {
+		if _, after, ok := strings.Cut(line, SPDX+":"); ok &&
+			pyStrip(strings.TrimSuffix(pyStrip(after), "*/")) == expr {
+			return true
+		}
+	}
+	return false
 }
 
 // Rules are a scan's roots: the dual-licensed roots, the core roots and the
@@ -189,7 +188,12 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 		out = append(out, rel+":1: this root is dual-licensed — the header must say exactly '"+
 			DualSPDX+"' (or list the file with --gpl-only)")
 	}
-	out = append(out, copyrightFindings(rel, text, expr)...)
+	holders := copyrightFindings(rel, text, expr)
+	if !dual && len(holders) == 0 && !exactSPDX(Head(text), expr) {
+		out = append(out, rel+":1: outside the dual roots the header must say exactly '"+
+			SPDX+": "+expr+"' (or name its directory with --dual)")
+	}
+	out = append(out, holders...)
 	for _, c := range r.Core {
 		if strings.HasPrefix(rel, c) {
 			// the first core root that matches; an empty one checks nothing

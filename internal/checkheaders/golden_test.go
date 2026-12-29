@@ -9,7 +9,7 @@ package checkheaders
 // 864d9b1, the byte-identical proof of #531. Both are deleted (#578): the
 // generator only meant something against the Python reference, so the
 // goldens stay as the Python wrote them (`git show 328d5d4:<path>` recovers
-// both), but for #121's include rule. A deliberate change rewrites them with
+// both), but for #121's stricter rules. A deliberate change rewrites them with
 //
 //	go test ./internal/checkheaders/ -run Golden -update
 //

@@ -71,6 +71,10 @@ var SelfTestCases = func() []Case {
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include NS3_NODE_H\n", true, "include by macro"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include/**/<ns3/node.h>\n", true, "include behind a comment"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#included <ns3/node.h>\n", false, "not an include directive"},
+		{"ns3/model/a.cc", h + "// SPDX-License-Identifier: MIT\n", true, "MIT outside the dual roots"},
+		{"ns3/model/a.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n", true, "dual outside the dual roots"},
+		{"ns3/model/a.cc", h + "// SPDX-License-Identifier: GPL-2.0-or-later\n", true, "or-later outside the dual roots"},
+		{"ns3/model/a.h", "/* SPDX-License-Identifier: GPL-2.0-only */\n", false, "GPL in a block comment"},
 	}
 }()
 

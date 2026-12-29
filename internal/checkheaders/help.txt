@@ -20,7 +20,8 @@ The MIT option is only real while three things hold, so this gate checks them:
    line, so it is not the package's doc comment);
 2. every covered file under a dual root carries exactly
    ``MIT OR GPL-2.0-only`` (``--gpl-only`` lists files that stay GPL on
-   purpose, with the reason in the caller);
+   purpose, with the reason in the caller), and every other covered file
+   exactly ``GPL-2.0-only``;
 3. a file whose header names more than one copyright holder (an outside
    contributor adds their own ``Copyright (c) <year> <Name>`` line beneath
    the org line, CONTRIBUTING "Outside contributions") keeps the org line

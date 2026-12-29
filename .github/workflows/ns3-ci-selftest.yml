@@ -47,7 +47,7 @@ jobs:
       profiles: '["debug"]'
       format: false
       # this repository is tooling (ci.yml: all dual), the fixture an ns-3 module
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
@@ -68,7 +68,7 @@ jobs:
       protocol-image: true
       strict-warnings: true
       format: false
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
@@ -89,7 +89,7 @@ jobs:
       protocol-image: true
       profiles: '["debug"]'
       format: false
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
