@@ -20,15 +20,15 @@ WORKFLOW = ROOT / ".github/workflows/reusable-pr-title.yml"
 # gh api --paginate PATH --jq FILTER: the fixture's commits through the real jq
 GH = """#!/bin/bash
 [ "$1 $2 $3 $4" = "api --paginate repos/o/r/pulls/7/commits?per_page=100 --jq" ] || exit 9
-[ -s "$COMMITS" ] || { echo "HTTP 403" >&2; exit 1; }
-jq -r "$5" "$COMMITS"
+[ -s "$FIXTURE" ] || { echo "HTTP 403" >&2; exit 1; }
+jq -r "$5" "$FIXTURE"
 """
 
 
-def run(title, *messages, readable=True):
+def run(title, *messages, readable=True, count=1, types=""):
     """(exit code, stdout) of the job's steps on a PR with these commit messages."""
     doc = yaml.safe_load(WORKFLOW.read_text())
-    types = doc[True]["workflow_call"]["inputs"]["types"]["default"]
+    default = doc[True]["workflow_call"]["inputs"]["types"]["default"]
     steps = [s["run"] for s in doc["jobs"]["title"]["steps"] if "run" in s]
     with tempfile.TemporaryDirectory() as tmp:
         d = pathlib.Path(tmp)
@@ -38,11 +38,12 @@ def run(title, *messages, readable=True):
         (d / "commits").write_text(json.dumps(commits) if readable else "")
         env = {
             "PATH": f"{tmp}:{os.environ['PATH']}",
-            "COMMITS": str(d / "commits"),
+            "FIXTURE": str(d / "commits"),
             "TITLE": title,
-            "TYPES": types,
+            "TYPES": types or default,
             "REPO": "o/r",
             "NUMBER": "7",
+            "COMMITS": str(count),
         }
         out = ""
         for body in steps:
@@ -70,6 +71,9 @@ def main():
         ("the hyphen form", run("fix: x", "x\n\nBREAKING-CHANGE: gone\r\n"), 1, "(0000000)"),
         ("prose is no footer", run("fix: x", "x\n\nno BREAKING CHANGE: here"), 0, "ok: "),
         ("commits not readable", run("fix: x", readable=False), 0, "::warning::"),
+        ("a type with a hyphen", run("bug-fix!: x", footer, types="bug-fix"), 0, "ok: "),
+        ("more commits than listed", run("fix: x", "x", count=251), 0, "::warning::"),
+        ("as many as listed", run("fix: x", "x", count=250), 0, "ok: "),
         ("not readable, not needed", run("fix!: x", readable=False), 0, "ok: "),
     ):
         ok = (
