@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: org-file
+description: >-
+  Put org-file.sh on the job's PATH: the org's one download of a file of
+  swarm-routing/.github, with its retries (#1391). A reusable workflow, whose
+  jobs run in a caller's checkout, runs this first, then
+  `org-file.sh PATH OUT [REF]` in its own step.
+runs:
+  using: composite
+  steps:
+    - name: Put org-file.sh on the PATH
+      shell: bash
+      run: echo "$GITHUB_ACTION_PATH" >> "$GITHUB_PATH"
