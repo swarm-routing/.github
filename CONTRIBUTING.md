@@ -158,7 +158,7 @@ is the long form.
    and scheduled CI build against `ghcr.io/swarm-routing/ns3-dev:latest-<profile>`
    (`reusable-ns3-ci.yml`'s default). Older ns-3 releases run only on demand:
    a manual `workflow_dispatch` that passes `ns3-versions` (a JSON list such as
-   `["3.48"]`), on images
+   `["3.48"]`; empty or `[]` means latest), on images
    `sim-containers` publishes once (history) or builds on request. A
    published number pins a versioned, immutable image tag instead, never
    `latest`: `-<sha7>`, or `-<sha7>-r<run id>-<attempt>` for a rebuild of the
@@ -1099,9 +1099,10 @@ protocol repository that has `benchmark-cell.yml` and
    `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
    gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
    240), and an estimate over that, or a job of unknown cost, refuses the run;
-3. runs it in the repository with sim-tools at the lock's
-   `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
-   `collect`, `verdicts`;
+3. runs it in the repository with the bot's token and sim-tools'
+   `ns3-campaign`: `dispatch --wait`, `collect`, `verdicts`. The tool has its
+   own pin, `CAMPAIGN_COMMIT` in the workflow, so a fix of it moves neither the
+   lock nor the harness the cells build;
 4. reads `new` against `old` for every cell and protocol. A dPDR or d_NRL 95 %
    interval that excludes zero is a move.
 
