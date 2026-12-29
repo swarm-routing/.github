@@ -42,11 +42,14 @@ func includes(text string) []include {
 	src, pos := splice(text)
 	var out []include
 	var line strings.Builder // the logical line, comments as spaces, strings empty
-	word := ""               // the identifier or number the scan is in
+	word := ""               // the identifier or number just read
 	first := -1              // the line's first `#` or `%`, in src
+	lines, counted := 1, 0   // the line of text[counted]
 	flush := func() {
 		if m := includeRE.FindStringSubmatch(line.String()); m != nil {
-			out = append(out, include{1 + strings.Count(text[:pos[first]], "\n"), m[1], pyStrip(m[2])})
+			lines += strings.Count(text[counted:pos[first]], "\n")
+			counted = pos[first]
+			out = append(out, include{lines, m[1], pyStrip(m[2])})
 		}
 		line.Reset()
 		word, first = "", -1
@@ -95,22 +98,25 @@ func includes(text string) []include {
 				continue
 			}
 		}
-		if c == '"' || c == '\'' && (word == "" || word[0] < '0' || word[0] > '9') {
+		if c == '"' || c == '\'' {
 			line.WriteString(`""`)
 			k += quoted(rest)
 			word = literal
+			continue
+		}
+		if n := token(rest); n > 0 {
+			line.WriteString(rest[:n])
+			if word != literal { // else its suffix
+				word = rest[:n]
+			}
+			k += n
 			continue
 		}
 		if first < 0 && (c == '#' || c == '%') {
 			first = k
 		}
 		line.WriteByte(c)
-		switch {
-		case c == '_' || c >= 0x80 || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
-			word += string([]byte{c})
-		case c != '\'':
-			word = ""
-		}
+		word = ""
 		k++
 	}
 	flush()
@@ -134,6 +140,35 @@ func splice(text string) (src string, pos []int) {
 	}
 	add(len(text))
 	return b.String(), append(pos, len(text))
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func isWord(c byte) bool {
+	return c == '_' || c >= 0x80 || isDigit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// token is the length of the identifier or number s opens with, or 0. A number
+// is the preprocessor's: 0x1.F'Fp-3 is one, its quote and sign included.
+func token(s string) int {
+	number := isDigit(s[0]) || s[0] == '.' && len(s) > 1 && isDigit(s[1])
+	if !number && !isWord(s[0]) {
+		return 0
+	}
+	i := 1
+	for i < len(s) {
+		switch c := s[i]; {
+		case isWord(c) || number && c == '.':
+			i++
+		case number && c == '\'' && i+1 < len(s) && isWord(s[i+1]):
+			i += 2
+		case number && (c == '+' || c == '-') && strings.IndexByte("eEpP", s[i-1]) >= 0:
+			i++
+		default:
+			return i
+		}
+	}
+	return i
 }
 
 // fileName is the length of the <...> or "..." s opens with, or of its line.
