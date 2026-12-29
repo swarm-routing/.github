@@ -19,11 +19,15 @@ thread under it:
     Minor · Add the missing failing fixtures. · tools/x.py:58 · 4518902668
 
 - `ci` is the verdict over the head commit's check runs and commit statuses
-  (fail > pending > pass; `none` when nothing reported), then the count of
-  each conclusion and the names of the failed checks. A workflow run on the
+  (fail > pending > pass; `none` when nothing reported; of each check name the
+  latest run), then the count of each conclusion and the names of the failed checks. Where the base branch's
+  rules require checks, only those and `dco` (red only on an outside
+  contributor's commit) make the verdict: a failed one of the others is
+  printed as `advisory=<names>` and holds nothing (#196). A workflow run on the
   head whose latest attempt ended in `startup_failure` (`actions/runs?head_sha=`)
   creates no check run, so it is read from the runs and counted as failed,
-  `failed=<workflow> (startup_failure)`. A check the base branch's rules
+  `failed=<workflow> (startup_failure)` (`advisory=` once every required check
+  has reported). A check the base branch's rules
   require (`rules/branches/{base}`) that has not reported on the head is
   printed as `missing=<names>` and keeps the verdict `pending`, never `pass`;
 - `merge` is GitHub's mergeable_state (`unknown` until GitHub has computed it),
@@ -36,7 +40,7 @@ thread under it:
   comment, for a reply (`pulls/comments/{id}/replies`).
 
 `threads REPO#N` prints the thread lines of one PR (`--all` adds the resolved
-ones, marked). `wait` polls the PRs until no check is pending, then prints
+ones, marked). `wait` polls the PRs until no check that counts in `ci` is pending, then prints
 their `list` lines; it exits 2 if `--timeout` passes first. At the timeout a
 PR missing a required check is reported `ci=fail` only when nothing else is
 pending on its head; while other checks still run it stays `ci=pending`
@@ -93,9 +97,9 @@ repositories run independently of each other. For each PR it polls every
 `--interval` seconds, for up to `--timeout` seconds per PR:
 
 - a merged or closed PR is skipped, and the next one in its repository starts;
-- a draft, a conflict (`dirty`), a failing check (the latest run of each
-  check name, the commit statuses, and a workflow run whose latest attempt
-  ended in `startup_failure`) or an unresolved review thread stops
+- a draft, a conflict (`dirty`), a failing check that counts in `ci` above (the
+  latest run of each check name, the commit statuses, and a workflow run whose
+  latest attempt ended in `startup_failure`) or an unresolved review thread stops
   that PR, and the PRs after it in the same repository are not run;
 - a PR GitHub reports `behind` merges as it is when the base branch's rules
   do not require an up-to-date branch (`strict_required_status_checks_policy`
@@ -109,14 +113,15 @@ repositories run independently of each other. For each PR it polls every
   rules endpoint does not show) is updated on the next poll. A behind
   `bot/release` PR is never updated: it stops, since the release `bump` is
   dispatched again instead;
-- it waits while a check is pending, or while a check the base branch's rules
+- it waits while such a check is pending, or while a check the base branch's rules
   require (`rules/branches/{base}`) has not reported on the head, so it never
   merges while a required check is missing (at the timeout it gives up);
   CodeRabbit's own check run is not counted there, unless a rule requires it;
 - it then waits for CodeRabbit's review (above), so the threads the review
   opens are read before the merge; past `--review-timeout` it prints
   `warning: ...; going on without it` once and goes on;
-- once every check on the head passed and no thread is open, it merges with
+- once those checks passed and no thread is open, it names the others that are
+  red or pending (`not required: codecov/patch failing`) and merges with
   `merge_method=squash`, `sha=<head>` and the org's squash title
   `"<PR title> (#n)"`, and only then goes on to that repository's next PR,
   which the merge has just put behind. That direct merge is the path in a
@@ -368,34 +373,60 @@ def startup_failures(gh, repo, sha):
     )
 
 
+def latest_runs(gh, repo, sha):
+    """The latest check run of each name on the head: a run that a newer one
+    replaced (cancelled by its concurrency group, say) says nothing any more."""
+    latest = {}
+    for run in gh.paged(f"repos/{repo}/commits/{sha}/check-runs"):
+        name = run.get("name") or f"#{run.get('id')}"
+        key = (run.get("started_at") or "", run.get("id") or 0)
+        if name not in latest or key >= latest[name][0]:
+            latest[name] = (key, run)
+    return {name: run for name, (_, run) in latest.items()}
+
+
+def gates(name, required):
+    """Whether check `name` holds a merge: one the rules require, and `dco`, which
+    no rule requires but which is red only on an outside contributor's commit
+    (CONTRIBUTING "Outside contributions"). Without required checks, every one."""
+    return not required or name in required or (name or "").split(" / ")[0] == "dco"
+
+
 def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
-    """The verdict, the count of each conclusion, the failed checks' names and
-    the required checks that have not reported on the head. With
+    """The verdict over the checks that hold a merge (gates()), the count of each
+    conclusion, the names of the failed ones (`advisory`: those that hold none)
+    and the required checks that have not reported on the head. With
     `skip_coderabbit`, CodeRabbit's own check run is left out unless required
     (`wait --review` waits for the review separately)."""
-    counts, failed, seen = Counter(), [], set()
-    for run in gh.paged(f"repos/{repo}/commits/{sha}/check-runs"):
-        if skip_coderabbit and is_coderabbit(run) and run.get("name") not in required:
+    counts, failed, advisory, seen, pending = Counter(), [], [], set(), False
+    for name, run in latest_runs(gh, repo, sha).items():
+        if skip_coderabbit and is_coderabbit(run) and name not in required:
             continue
         done = run.get("status") == "completed"
         state = (run.get("conclusion") or "pending") if done else "pending"
         counts[state] += 1
-        seen.add(run.get("name"))
+        seen.add(name)
+        held = gates(name, required)
+        pending = pending or (held and state == "pending")
         if state in FAILED:
-            failed.append(run.get("name") or "?")
+            (failed if held else advisory).append(name)
     status = gh.get(f"repos/{repo}/commits/{sha}/status") or {}
     for s in status.get("statuses", []):
-        counts[s.get("state") or "pending"] += 1
+        state = s.get("state") or "pending"
+        counts[state] += 1
         seen.add(s.get("context"))
-        if s.get("state") in FAILED:
-            failed.append(s.get("context") or "?")
+        held = gates(s.get("context"), required)
+        pending = pending or (held and state == "pending")
+        if state in FAILED:
+            (failed if held else advisory).append(s.get("context") or "?")
+    missing = sorted(set(required) - seen)
     for name in startup_failures(gh, repo, sha):
         counts["startup_failure"] += 1
-        failed.append(name)
-    missing = sorted(set(required) - seen)
-    if FAILED & set(counts):
+        # it may be the workflow that owes a missing required check
+        (failed if missing or not required else advisory).append(name)
+    if failed:
         verdict = "fail"
-    elif "pending" in counts or missing:
+    elif pending or missing:
         verdict = "pending"
     elif not counts:
         verdict = "none"
@@ -405,6 +436,7 @@ def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
         "verdict": verdict,
         "counts": dict(sorted(counts.items())),
         "failed": sorted(failed),
+        "advisory": sorted(advisory),
         "missing": missing,
     }
 
@@ -538,6 +570,7 @@ def pr_lines(p):
     counts = ",".join(f"{k}={v}" for k, v in c["counts"].items())
     ci = f"ci={c['verdict']}" + (f"({counts})" if counts else "")
     ci += f" failed={','.join(c['failed'])}" if c["failed"] else ""
+    ci += f" advisory={','.join(c['advisory'])}" if c.get("advisory") else ""
     ci += f" missing={','.join(c['missing'])}" if c.get("missing") else ""
     th = "?" if p["unresolved"] is None else p["unresolved"]
     draft = " draft" if p["draft"] else ""
@@ -780,18 +813,13 @@ def required_checks(gh, repo, base, cache):
 
 
 def head_checks(gh, repo, sha, required):
-    """{failed, pending} names on the head: the latest run per check name, the
-    commit statuses, and a required check that has not reported counts as pending."""
-    latest = {}
-    for run in gh.paged(f"repos/{repo}/commits/{sha}/check-runs"):
-        name = run.get("name") or f"#{run.get('id')}"
+    """{failed, pending, advisory} names on the head: the latest run per check
+    name, the commit statuses, and a required check that has not reported counts
+    as pending. `advisory`: a red or pending check that holds no merge (gates())."""
+    seen, failed, pending = set(), [], []
+    for name, run in latest_runs(gh, repo, sha).items():
         if is_coderabbit(run) and name not in required:
             continue  # the review, not CI: coderabbit_review() waits for it, with its own time-out
-        key = (run.get("started_at") or "", run.get("id") or 0)
-        if name not in latest or key >= latest[name][0]:
-            latest[name] = (key, run)
-    seen, failed, pending = set(), [], []
-    for name, (_, run) in latest.items():
         seen.add(name)
         if run.get("status") != "completed":
             pending.append(name)
@@ -804,9 +832,18 @@ def head_checks(gh, repo, sha, required):
             failed.append(name)
         elif st.get("state") == "pending":
             pending.append(name)
-    pending += [f"{name} (not reported)" for name in sorted(required - seen)]
-    failed += startup_failures(gh, repo, sha)
-    return {"failed": sorted(failed), "pending": sorted(pending)}
+    advisory = [f"{n} failing" for n in sorted(failed) if not gates(n, required)]
+    advisory += [f"{n} pending" for n in sorted(pending) if not gates(n, required)]
+    failed = [n for n in failed if gates(n, required)]
+    pending = [n for n in pending if gates(n, required)]
+    missing = sorted(required - seen)
+    pending += [f"{name} (not reported)" for name in missing]
+    startup = startup_failures(gh, repo, sha)
+    if missing or not required:  # it may owe the missing check
+        failed += startup
+    else:
+        advisory += startup
+    return {"failed": sorted(failed), "pending": sorted(pending), "advisory": advisory}
 
 
 def is_coderabbit(run):
@@ -1185,8 +1222,11 @@ def merge_step(gh, job, dry_run, cache, out, review_wait=0, age=lambda pr: 0, up
     if queue:
         # a direct merge is refused there (HTTP 405): the queue merges it (#1011)
         return ("stopped", f"merge queue on {base}: {QUEUE_HINT}")
+    note = f"not required: {', '.join(ci['advisory'])}" if ci["advisory"] else ""
     if dry_run:
-        return ("dry", "would merge")
+        return ("dry", "would merge" + (f" ({note})" if note else ""))
+    if note:
+        job.say("advisory", note, out)
     fields = {"merge_method": "squash", "sha": job.sha, "commit_title": f"{job.title} (#{n})"}
     ok, got = gh.put(f"repos/{repo}/pulls/{n}/merge", fields)
     if ok:
@@ -1534,9 +1574,9 @@ def fixture():
         ),
         f"repos/swarm-routing/alpha/commits/{'a' * 40}/check-runs?per_page=100&page=1": {
             "check_runs": [
-                {"status": "completed", "conclusion": "success"},
-                {"status": "completed", "conclusion": "success"},
-                {"status": "completed", "conclusion": "skipped"},
+                {"name": "build", "status": "completed", "conclusion": "success"},
+                {"name": "test", "status": "completed", "conclusion": "success"},
+                {"name": "docs", "status": "completed", "conclusion": "skipped"},
                 {"name": "lint", "status": "completed", "conclusion": "failure"},
             ]
         },
@@ -1963,6 +2003,7 @@ def self_test():
             "verdict": "fail",
             "counts": {"failure": 1, "skipped": 1, "success": 3},
             "failed": ["lint"],
+            "advisory": [],
             "missing": [],
         }
         and js[0]["unresolved"] == 3
@@ -2043,6 +2084,33 @@ def self_test():
         "a missing required check keeps the verdict pending",
         out.splitlines()[0].startswith(
             "alpha#5 aaaaaaa ci=pending(success=1) missing=python / python,title / title "
+        ),
+    )
+    # a check no rule requires is `advisory`, and `wait` does not wait for it (#196)
+    optional = json.loads(json.dumps({k: v for k, v in data.items() if not callable(v)}))
+    optional[f"repos/swarm-routing/alpha/commits/{sha}/check-runs?per_page=100&page=1"] = {
+        "check_runs": [
+            {"name": n, "status": "completed", "conclusion": "success"} for n in required
+        ]
+        + [
+            {"name": "Sonar", "status": "in_progress", "conclusion": None},
+            # an older run of a check, cancelled when a newer one replaced it
+            {"name": "lint", "id": -1, "status": "completed", "conclusion": "cancelled"},
+        ]
+    }
+    optional[f"repos/swarm-routing/alpha/commits/{sha}/status"] = {
+        "statuses": [{"context": "codecov/patch", "state": "failure"}]
+    }
+    optional[f"repos/swarm-routing/alpha/actions/runs?head_sha={sha}&per_page=100&page=1"] = {
+        "workflow_runs": [dict(sf, id=3, workflow_id=30, name="Docs")]
+    }
+    rc, out, _ = run(["wait", "alpha#5"], data=optional, sleep=None, clock=lambda: 0.0, timeout=9)
+    check(
+        "list, wait: a check that is not required is advisory, not a red CI",
+        rc == 0
+        and out.splitlines()[0].startswith(
+            "alpha#5 aaaaaaa ci=pass(failure=1,pending=1,startup_failure=1,success=3) "
+            "advisory=Docs (startup_failure),codecov/patch merge="
         ),
     )
     now = [0.0]
@@ -2273,6 +2341,46 @@ def self_test():
     check(
         "merge: a startup failure stops the PR",
         rc == 1 and not gh.puts and out == "alpha#17 1111111 failing: CI (startup_failure)\n",
+    )
+
+    # a check no rule requires holds nothing (#196); a required one, and `dco`, do
+    def head(*runs):
+        return [
+            {"name": n, "status": "completed" if c else "in_progress", "conclusion": c}
+            for n, c in (("ci", "success"), *runs)
+        ]
+
+    def one(checks, **kw):
+        gh = SimGitHub({("alpha", 13): {}}, required={"alpha": ["ci"]}, **kw)
+        gh.checks = {"d" * 40: checks}
+        rc, out, _ = merge(["alpha#13"], gh, timeout=180)
+        return rc, out.replace("alpha#13 ddddddd ", "").splitlines(), gh
+
+    rc, got, gh = one(head(("codecov/patch", "failure"), ("Sonar", None)))
+    check(
+        "merge: a red or pending check that is not required is named and holds nothing",
+        rc == 0 and got == ["not required: codecov/patch failing, Sonar pending", "merged eeeeeee"],
+    )
+    rc, got, gh = one([dict(OK_RUN, status="in_progress", conclusion=None)])
+    check(
+        "merge: a pending required check waits",
+        rc == 2 and not gh.puts and got[0] == "waiting: 1 pending (ci)",
+    )
+    rc, got, gh = one(head(("dco / dco", "failure")))
+    check(
+        "merge: a red dco stops, though no rule requires it",
+        rc == 1 and not gh.puts and got == ["failing: dco / dco"],
+    )
+    started = {"id": 1, "workflow_id": 1, "name": "Docs", "conclusion": "startup_failure"}
+    rc, got, gh = one(head(), runs={"d" * 40: [started]})
+    check(
+        "merge: a startup failure holds nothing once every required check reported",
+        rc == 0 and got[0] == "not required: Docs (startup_failure)",
+    )
+    rc, got, gh = one([], runs={"d" * 40: [started]})
+    check(
+        "merge: a startup failure stops while a required check is missing",
+        rc == 1 and not gh.puts and got == ["failing: Docs (startup_failure)"],
     )
 
     # a failed read (a 502) is polled again, not the end of the run
