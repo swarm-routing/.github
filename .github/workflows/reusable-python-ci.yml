@@ -77,6 +77,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
+      - uses: swarm-routing/.github/.github/actions/org-file@2d1ee074c052b86e1edeb5ab7a89af3aa56b95f1 # main@2026-12-29
+        timeout-minutes: 1
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
         timeout-minutes: 10  # above two fetches' four minutes of retries
         run: |
@@ -92,11 +94,8 @@ jobs:
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve swarm-routing/.github main"; exit 1; }
             src="$RUNNER_TEMP/versions.env"
             req="$RUNNER_TEMP/python-ci.txt"
-            raw="https://raw.githubusercontent.com/swarm-routing/.github/$sha"
-            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
-            retry=(--retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30)
-            curl --proto =https --tlsv1.2 -fsSL "${retry[@]}" -o "$src" "$raw/tools/versions.env"
-            curl --proto =https --tlsv1.2 -fsSL "${retry[@]}" -o "$req" "$raw/tools/requirements/python-ci.txt"
+            org-file.sh tools/versions.env "$src" "$sha"
+            org-file.sh tools/requirements/python-ci.txt "$req" "$sha"
           fi
           echo "PYTHON_CI_LOCK=$req" >> "$GITHUB_ENV"
           # only KEY=VALUE lines reach the environment; anything else fails the job
@@ -124,9 +123,7 @@ jobs:
           if [ -f ruff.toml ] || [ -f .ruff.toml ] || grep -qs '^\[tool\.ruff' pyproject.toml; then
             echo "using the repo's own ruff config"
           else
-            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
-            curl --proto =https --tlsv1.2 -fsSL --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
-              -o ruff.toml https://raw.githubusercontent.com/swarm-routing/.github/main/ruff.toml
+            org-file.sh ruff.toml ruff.toml
           fi
       - name: ruff check
         env:
