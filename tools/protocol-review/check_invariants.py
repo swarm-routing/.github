@@ -67,6 +67,7 @@ import tomllib
 
 SOURCE = (".h", ".hpp", ".cc", ".cpp", ".go", ".py", ".sh")
 CXX = (".h", ".hpp", ".cc", ".cpp")
+BARE_CR = re.compile(rb"\r(?!\n)")
 COPYRIGHT = "Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)"
 DUAL, GPL = "MIT OR GPL-2.0-only", "GPL-2.0-only"
 SHA_PIN = re.compile(r"^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})\s*#\s*v\d")
@@ -386,6 +387,17 @@ def check(repo, base="origin/main", pr_body=None):
     # .claude/ ships nothing (rule 9), so the licence gate skips it, as
     # check-headers does with the repo's exclusions
     src = [f for f in changed if f.endswith(SOURCE) and not f.startswith(".claude/")]
+
+    # git numbers such a file as one line, so the rules below could miss a line of it
+    bare = []
+    for f in changed:
+        path = os.path.join(repo, f)
+        if f.endswith((*SOURCE, ".yml", ".yaml", ".txt", ".cmake")) and os.path.isfile(path):
+            with open(path, "rb") as fh:
+                if BARE_CR.search(fh.read()):
+                    bare.append(f)
+    if bare:
+        r.add("FAIL", "a carriage return with no newline after it: use \\n line ends", bare)
 
     # rule 1: every original source file states its licence, matching its directory
     bad = []
@@ -816,6 +828,12 @@ def self_test():
             files = {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test}
             r = repo(base, files)
             expect(f"rule 5: still a call: {call!r} {len(base)}", has(r, "FAIL", "rule 5"))
+    old_mac = (hdr.format(DUAL) + "#include <ns3/node.h>\n").replace("\n", "\r")
+    for f in ("core/a.cc", ".github/workflows/x.yml"):
+        r = repo({}, {f: old_mac, "core/tests/t.cc": test})
+        expect(f"a bare carriage return fails: {f}", has(r, "FAIL", "carriage return"))
+    r = repo({}, {"core/a.cc": good_core.replace("\n", "\r\n"), "core/tests/t.cc": test})
+    expect("a Windows line end does not", not has(r, "FAIL", "carriage return"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
     expect("rule 5: a wall clock in ns3/ warns", has(r, "WARN", "rule 5") and not r.fail)
     r = repo(
