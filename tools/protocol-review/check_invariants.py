@@ -91,7 +91,7 @@ NOT_CODE = re.compile(
     r"(?P<number>(?<![\w.])\.?\d(?:[eEpP][+-]|'?\w|\.)*)"
     r'|(?<!\w)(?:u8|[uUL])?R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"' + SUFFIX + "|"
     r'"(?:\\.|[^"\\\r\n])*"' + SUFFIX + r"|'(?:\\.|[^'\\\r\n])*'" + SUFFIX + "|"
-    r"/(?:\\\n)*/(?:\\\n|[^\r\n])*|/(?:\\\n)*\*.*?(?:\*(?:\\\n)*/|\Z)",
+    r"/(?:\\\n)*/(?:\\[\r\n]|[^\r\n])*|/(?:\\\n)*\*.*?(?:\*(?:\\\n)*/|\Z)",
     re.S,
 )
 UNORDERED = re.compile(r"std::unordered_(?:map|set|multimap|multiset)\b")
@@ -782,7 +782,7 @@ def self_test():
     )
     expect("an added line starting with ++ (shown as +++) is still read", has(r, "FAIL", "rule 5"))
     talk = (
-        "// never libc rand()\n/// not std::rand() here\n/* nor\n * rand(), nor a\n"
+        "// never libc rand()\n/// not std::rand() here\n// nor \\\r rand()\n/* nor\n * rand(), nor a\n"
         ' * std::unordered_map<int, int> */\nconst char* s = "rand()";\n'
     )
     r = repo({}, {"core/a.cc": good_core + talk, "core/tests/t.cc": test})
