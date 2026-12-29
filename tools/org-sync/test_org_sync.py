@@ -673,7 +673,8 @@ check(
 )
 edit(db, "README.md", f" [![none]({B}none?a=1)]({B}rel)", "")
 edit(db, "README.md", f"({B}gone)", f"({B}rel)")
-edit(db, "README.md", "nofile.md", "LICENSING.md")
+edit(db, "README.md", "nofile.md", "a%20file.md?plain=1#x")
+write(os.path.join(db, "a file.md"), "x")
 org_sync.badge_fault = badge_net({B + "shy": (0, "", "")})
 rc, out = run("badge-links", db)
 check(

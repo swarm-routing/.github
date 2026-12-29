@@ -138,18 +138,18 @@ SENTENCE = re.compile(r"(?<!vs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(\"])
 def lines_as_git(data):
     """Bytes as text whose lines are git's: only `\\n` ends one, a lone `\\r` or `\\f` does not.
 
-    A byte that is not UTF-8 is kept (surrogateescape): git's file names come through here
-    too, and a changed name is a file the checks would silently leave out."""
+    A byte that is not UTF-8 is kept (surrogateescape). File names go through `os.fsdecode`
+    instead: a changed name is a file the checks would silently leave out."""
     return data.decode("utf-8", errors="surrogateescape").replace("\r\n", "\n")
 
 
-def git(repo, *args, check=True):
+def git(repo, *args, check=True, text=lines_as_git):
     r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     if check and r.returncode:
         raise SystemExit(
             f"check_invariants: git {' '.join(args)}: {lines_as_git(r.stderr).strip()}"
         )
-    return lines_as_git(r.stdout)
+    return text(r.stdout)
 
 
 def org_pin(repo):
@@ -188,7 +188,7 @@ def diff(repo, base):
 
     def names(*args):
         # NUL-separated: a path with spaces or non-ASCII characters stays whole
-        return {n for n in git(repo, *args, "-z").split("\0") if n}
+        return {n for n in git(repo, *args, "-z", text=os.fsdecode).split("\0") if n}
 
     changed = names("diff", "--name-only", mb)
     new = names("diff", "--name-only", "--diff-filter=A", mb)
@@ -199,8 +199,9 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        path = f":(literal){f}"  # a name with `*` is that file, not a pattern
-        diff_text = git(repo, "diff", "-U0", "--inter-hunk-context=0", mb, "--", path)
+        # literal: a name with `*` is that file, not a pattern
+        opts = ("--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0")
+        diff_text = git(repo, *opts, mb, "--", f)
         for line in diff_text.split("\n"):
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
@@ -842,6 +843,8 @@ def self_test():
     expect("a new file whose name is not UTF-8 is checked", has(r, "FAIL", "rule 5"))
     r = repo({odd: hdr.format(DUAL)}, {odd: bad})
     expect("…and a changed one", has(r, "FAIL", "rule 5"))
+    r = repo({}, {"core/a\r\n.cc": bad})
+    expect("…and one with a line end in its name", has(r, "FAIL", "rule 5"))
     star, other = "core/a*.cc", "core/ab.cc"
     r = repo({star: good_core, other: bad}, {star: good_core + "int g();\n", other: "\n" * 9 + bad})
     expect("a changed file whose name is a pattern is read alone", not has(r, "FAIL", "rule 5"))
