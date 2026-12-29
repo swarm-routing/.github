@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 8
     env:
       # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); sha-bd03540
-      IMG: ghcr.io/swarm-routing/ci-tools@sha256:7b9294e302dd6c6eab3b62e9398cad175e5d20a7f150ac484986b0636459260e
+      IMG: ghcr.io/swarm-routing/ci-tools@sha256:b6f6c8bb616f04abe20ce18a2fdd1f345f39dab7999547fad4ec07a66171de91
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
