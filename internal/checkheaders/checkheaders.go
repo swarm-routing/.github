@@ -41,9 +41,6 @@ var (
 	copyrightRE    = regexp.MustCompile(`^` + sp + `*(?://|#)` + sp + `*Copyright \(c\) ` + dig + `{4}(?:-` + dig + `{4})? ` + nsp)
 	orgCopyrightRE = regexp.MustCompile(`^` + sp + `*(?://|#)` + sp + `*Copyright \(c\) ` + dig + `{4}(?:-` + dig + `{4})? ` +
 		`Daniel Joppi \(https://github\.com/swarm-routing\)` + sp + `*$`)
-	// an include directive in any spelling the preprocessor takes on one line:
-	// spaces around the `#`, its digraph `%:`, GNU's include_next (#121)
-	includeRE = regexp.MustCompile(`^` + sp + `*(?:#|%:)` + sp + `*include(?:_next)?\b(.*)$`)
 )
 
 // StdHeaders are the C++ standard-library headers a core may include with
@@ -209,20 +206,19 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 func includeFindings(rel, text, root string, exists, depOK func(string) bool) []string {
 	var out []string
 	here := pyParent(rel)
-	for n, line := range strings.Split(text, "\n") {
-		m := includeRE.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		target := pyStrip(m[1])
+	for _, inc := range includes(text) {
+		n, target := inc.line, inc.target
 		switch {
+		case inc.name != "include":
+			out = append(out, rel+":"+itoa(n)+": "+root+" may not use #"+inc.name+
+				": what it finds depends on the include path")
 		case strings.HasPrefix(target, "<"):
 			name := target[1:]
 			if i := strings.IndexByte(target, '>'); i >= 0 {
 				name = pySlice(target, 1, i)
 			}
 			if !StdHeaders[name] {
-				out = append(out, rel+":"+itoa(n+1)+": "+root+
+				out = append(out, rel+":"+itoa(n)+": "+root+
 					" may include only the C++ standard library with <...>, not <"+name+">")
 			}
 		case strings.HasPrefix(target, `"`):
@@ -244,11 +240,11 @@ func includeFindings(rel, text, root string, exists, depOK func(string) bool) []
 				}
 			}
 			if !found && !depOK(name) {
-				out = append(out, rel+":"+itoa(n+1)+`: "`+name+`" does not resolve to a file under `+root+
+				out = append(out, rel+":"+itoa(n)+`: "`+name+`" does not resolve to a file under `+root+
 					" or to a dual-licensed file of a --core-dep — "+root+" includes nothing from outside it")
 			}
 		default:
-			out = append(out, rel+":"+itoa(n+1)+": "+root+
+			out = append(out, rel+":"+itoa(n)+": "+root+
 				" must name what it includes as <...> or \"...\", not '"+target+"'")
 		}
 	}
