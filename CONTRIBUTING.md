@@ -1091,9 +1091,10 @@ protocol repository that has `benchmark-cell.yml` and
    `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
    gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
    240), and an estimate over that, or a job of unknown cost, refuses the run;
-3. runs it in the repository with sim-tools at the lock's
-   `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
-   `collect`, `verdicts`;
+3. runs it in the repository with the bot's token and sim-tools'
+   `ns3-campaign`: `dispatch --wait`, `collect`, `verdicts`. The tool has its
+   own pin, `CAMPAIGN_COMMIT` in the workflow, so a fix of it moves neither the
+   lock nor the harness the cells build;
 4. reads `new` against `old` for every cell and protocol. A dPDR or d_NRL 95 %
    interval that excludes zero is a move.
 
