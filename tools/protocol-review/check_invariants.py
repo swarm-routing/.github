@@ -81,13 +81,17 @@ NONDET = re.compile(
     r"\b(?:std::)?(?:s?rand)\s*\(|std::random_device|\btime\s*\(\s*(?:nullptr|NULL|0)\s*\)"
     r"|system_clock::now|steady_clock::now|high_resolution_clock::now"
 )
-# what is not code: strings, characters and comments. A number is matched first,
-# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a character
+# what is not code: strings and characters, each with its suffix, and comments, a
+# backslash-newline allowed inside `//`, `/*` and `*/`. A number is matched first,
+# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a
+# character. A lone carriage return ends a `//` comment, as in GCC, though it
+# ends no line of git's. Compared with `g++ -E` on random programs (#1513)
+SUFFIX = r"(?:[^\W\d]\w*)?"
 NOT_CODE = re.compile(
-    r"(?P<number>(?<![\w.])\.?\d(?:'?\w|\.)*)"
-    r'|R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"|"(?:\\.|[^"\\\n])*"'
-    r"|'(?:\\.|[^'\\\n])+'"
-    r"|//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)",
+    r"(?P<number>(?<![\w.])\.?\d(?:[eEpP][+-]|'?\w|\.)*)"
+    r'|(?<!\w)(?:u8|[uUL])?R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"' + SUFFIX + "|"
+    r'"(?:\\.|[^"\\\r\n])*"' + SUFFIX + r"|'(?:\\.|[^'\\\r\n])*'" + SUFFIX + "|"
+    r"/(?:\\\n)*/(?:\\\n|[^\r\n])*|/(?:\\\n)*\*.*?(?:\*(?:\\\n)*/|\Z)",
     re.S,
 )
 UNORDERED = re.compile(r"std::unordered_(?:map|set|multimap|multiset)\b")
@@ -130,11 +134,18 @@ OWN_UNIT = re.compile(r"\s*(?:\||[-*+]\s|\d+[.)]\s|#|---|===)")
 SENTENCE = re.compile(r"(?<!vs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(\"])")
 
 
+def lines_as_git(data):
+    """Bytes as text whose lines are git's: only `\\n` ends one, a lone `\\r` or `\\f` does not."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
 def git(repo, *args, check=True):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     if check and r.returncode:
-        raise SystemExit(f"check_invariants: git {' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout
+        raise SystemExit(
+            f"check_invariants: git {' '.join(args)}: {lines_as_git(r.stderr).strip()}"
+        )
+    return lines_as_git(r.stdout)
 
 
 def org_pin(repo):
@@ -182,7 +193,8 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        for line in git(repo, "diff", "-U0", mb, "--", f).split("\n"):  # as git: no \f
+        diff_text = git(repo, "diff", "-U0", "--inter-hunk-context=0", mb, "--", f)
+        for line in diff_text.split("\n"):
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
                 n, in_hunk = int(hunk.group(1)), True
@@ -194,17 +206,18 @@ def diff(repo, base):
     for f in untracked:
         p = os.path.join(repo, f)
         if os.path.isfile(p):
-            with open(p, encoding="utf-8", errors="replace") as fh:
-                added[f] = list(enumerate(fh.read().removesuffix("\n").split("\n"), 1))
+            with open(p, "rb") as fh:
+                added[f] = list(
+                    enumerate(lines_as_git(fh.read()).removesuffix("\n").split("\n"), 1)
+                )
     changed = {f for f in changed if os.path.exists(os.path.join(repo, f))}
     return sorted(changed), added, sorted(new & set(changed)), mb
 
 
 def code_lines(repo, f):
     """The lines of file `f` with its comments and strings blanked."""
-    with open(os.path.join(repo, f), encoding="utf-8", errors="replace") as fh:
-        text = fh.read()
-    # split("\n"), as git counts lines
+    with open(os.path.join(repo, f), "rb") as fh:
+        text = lines_as_git(fh.read())
     return NOT_CODE.sub(lambda m: m["number"] or " " + "\n" * m.group().count("\n"), text).split(
         "\n"
     )
@@ -783,6 +796,11 @@ def self_test():
         "auto c = u8'/'; int n = rand(); auto d = u8'/';",
         "case'/': return rand(); case'*': return 0;",
         "int f() { int a;\f int b;\f\n return rand(); }",
+        "int a; \r int g() { return rand(); }",
+        "// a comment\r int n = rand();",
+        'auto s = LOGGER"(hello"; int n = rand(); auto t = ")";',
+        "/* comment *\\\n/ int n = rand(); /* comment */",
+        "/\\\n* c */ int n = rand(); /* comment */",
     ):
         for base in ({}, {"core/a.cc": good_core}):  # a new file, and a line added to one
             files = {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test}

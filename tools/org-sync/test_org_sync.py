@@ -1390,6 +1390,20 @@ check(
     and read(os.path.join(dr, "README.md")) == cited,
     "a bibliography outside the repository is a conflict for the README's citations",
 )
+cff = read(os.path.join(dr, "CITATION.cff"))
+write(os.path.join(dr, "CITATION.cff"), cff + "# mine\n")
+for argv, code in ((("reseed", "CITATION.cff", dr), 2), (("citation-refs", dr, "--check"), None)):
+    try:
+        rc, out = run(*argv)
+    except SystemExit as e:
+        rc, out = None, str(e)
+    check(
+        rc == code
+        and "docs/references.bib resolves outside the repository" in out
+        and read(os.path.join(dr, "CITATION.cff")) == cff + "# mine\n",
+        f"{argv[0]} leaves CITATION.cff alone when the bibliography is outside the repository",
+    )
+write(os.path.join(dr, "CITATION.cff"), cff)
 os.remove(os.path.join(dr, "docs/references.bib"))
 rc, out, err = run_err("plan", dr)
 check(

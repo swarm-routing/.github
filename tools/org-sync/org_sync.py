@@ -781,7 +781,7 @@ def swarm_core_mode(repo_dir):
         except (ValueError, AttributeError):
             deps = []
         names = [d.get("name") if isinstance(d, dict) else d for d in deps]
-        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
+        root = read_inside(repo_dir, "CMakeLists.txt") or ""
         if "swarm-core" in names:
             adapter_lock = os.path.join(repo_dir, "swarm-adapter-ns3.lock")
             if os.path.exists(adapter_lock):
@@ -796,7 +796,7 @@ def swarm_core_mode(repo_dir):
         ):
             return "adapter"  # the ns-3 adapter: no core/, the root CMakeLists.txt reads the lock
         return "lock"
-    cmake = read(os.path.join(repo_dir, "core", "CMakeLists.txt")) or ""
+    cmake = read_inside(repo_dir, "core/CMakeLists.txt") or ""
     return "pin" if re.search(r"^\s*set\(\s*SWARM_CORE_REF\b", cmake, re.M) else None
 
 
@@ -1964,7 +1964,7 @@ def render_citation(cfg, repo_dir):
     `citation_type`'s type and message (or `citation_message`), and `[[references]]`."""
     settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
     abstract = re.sub(r"\s+", " ", settings.get("description") or cfg["description"]).strip()
-    cz = read(os.path.join(repo_dir, ".cz.toml"))
+    cz = read_inside(repo_dir, ".cz.toml")
     try:
         version = tomllib.loads(cz)["tool"]["commitizen"]["version"] if cz else "0.0.0"
     except (tomllib.TOMLDecodeError, KeyError, TypeError):
@@ -2704,12 +2704,13 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
         # the render's inputs, as base_drift reads them; never the rest of the tree
         for rel in (CONFIG, LOCK, *paths, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
             src = os.path.join(repo_dir, rel)
-            if os.path.isfile(src) and not os.path.islink(src):
+            if os.path.isfile(src) and not os.path.islink(src) and not outside(repo_dir, rel):
                 write(repo, rel, read(src))
         wf = os.path.join(repo_dir, ".github", "workflows")
         for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
-            if os.path.isfile(os.path.join(wf, name)):
-                write(repo, f".github/workflows/{name}", read(os.path.join(wf, name)))
+            rel = f".github/workflows/{name}"
+            if os.path.isfile(os.path.join(wf, name)) and not outside(repo_dir, rel):
+                write(repo, rel, read(os.path.join(wf, name)))
         for rel, text in paths.items():
             if text is not None:
                 write(repo, rel, text)
@@ -2832,7 +2833,8 @@ def untouched_seeds(cfg, repo_dir):
         if item[0] != "seed":
             continue
         path = item[1]
-        if outside(repo_dir, path):
+        # CITATION.cff rendered without its bibliography would lose its references
+        if outside(repo_dir, path) or (path == CITATION and outside(repo_dir, BIB)):
             continue
         cur = read(os.path.join(repo_dir, path))
         if cur is None or os.path.islink(os.path.join(repo_dir, path)):
@@ -3205,7 +3207,7 @@ def touched(repo_dir, item, changes):
     ranges = changes[path]
     if ranges is None or kind not in ("section", "orphan"):
         return True
-    cur = read(os.path.join(repo_dir, path)) or ""
+    cur = read_inside(repo_dir, path) or ""
     span = find_section(cur, name, path)
     if not span:
         return True
@@ -3408,6 +3410,10 @@ def cmd_reseed(a):
     if target:
         print(f"org-sync: {path} resolves outside the repository ({target}); not reseeded")
         return 2
+    target = outside(a.repo, BIB)
+    if path == CITATION and target:  # rendered without it, the file would lose its references
+        print(f"org-sync: {BIB} resolves outside the repository ({target}); {path} not reseeded")
+        return 2
     item = next(i for i in items(cfg) if i[0] == "seed" and i[1] == path)
     cur = read(os.path.join(a.repo, path))
     new = fresh_seed(cfg, a.repo, item, cur)
@@ -3458,6 +3464,8 @@ def citation_refs(repo_dir):
     cur = read(path)
     if cur is None:
         return None, f"no {CITATION}: nothing to render"
+    if outside(repo_dir, BIB):
+        sys.exit(f"org-sync: {BIB} resolves outside the repository; {CITATION} not touched")
     refs = bib_references(repo_dir)
     if refs is None:
         return None, f"{BIB} is absent or has no entry: {CITATION} left as it is"
