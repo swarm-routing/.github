@@ -20,7 +20,8 @@ The MIT option is only real while three things hold, so this gate checks them:
    line, so it is not the package's doc comment);
 2. every covered file under a dual root carries exactly
    ``MIT OR GPL-2.0-only`` (``--gpl-only`` lists files that stay GPL on
-   purpose, with the reason in the caller);
+   purpose, with the reason in the caller), and every other covered file
+   exactly ``GPL-2.0-only``;
 3. a file whose header names more than one copyright holder (an outside
    contributor adds their own ``Copyright (c) <year> <Name>`` line beneath
    the org line, CONTRIBUTING "Outside contributions") keeps the org line
@@ -28,12 +29,13 @@ The MIT option is only real while three things hold, so this gate checks them:
    do not count against the five-line window;
 4. a C++ file under a core root includes nothing from outside it: angle
    includes are C++ standard-library headers, quote includes resolve to a
-   file under the same core root. A ``core/`` file that pulled in an ns-3
-   header would bind the whole core to GPL. A core built on another
-   repository's dual-licensed core (a protocol's ``core/`` on swarm-core's)
-   names that checkout with ``--core-dep DIR``: a quote include may then also
-   resolve to a file inside DIR, and only when that file itself carries
-   ``MIT OR GPL-2.0-only``.
+   file under the same core root, and an include by macro, ``#include_next``
+   and ``#import`` are refused (an include in a comment or a string is none).
+   A ``core/`` file that pulled in an ns-3 header would bind the whole core to
+   GPL. A core built on another repository's dual-licensed core (a protocol's
+   ``core/`` on swarm-core's) names that checkout with ``--core-dep DIR``: a
+   quote include may then also resolve to a file inside DIR, and only when that
+   file itself carries ``MIT OR GPL-2.0-only``.
 
 Usage (repo root as cwd):
     check-headers.py --dual core/ --dual tools/ --core core/ [.]
