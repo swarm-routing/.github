@@ -67,6 +67,7 @@ import tomllib
 
 SOURCE = (".h", ".hpp", ".cc", ".cpp", ".go", ".py", ".sh")
 CXX = (".h", ".hpp", ".cc", ".cpp")
+BARE_CR = re.compile(rb"\r(?!\n)")
 COPYRIGHT = "Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)"
 DUAL, GPL = "MIT OR GPL-2.0-only", "GPL-2.0-only"
 SHA_PIN = re.compile(r"^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})\s*#\s*v\d")
@@ -81,13 +82,17 @@ NONDET = re.compile(
     r"\b(?:std::)?(?:s?rand)\s*\(|std::random_device|\btime\s*\(\s*(?:nullptr|NULL|0)\s*\)"
     r"|system_clock::now|steady_clock::now|high_resolution_clock::now"
 )
-# what is not code: strings, characters and comments. A number is matched first,
-# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a character
+# what is not code: strings and characters, each with its suffix, and comments, a
+# backslash-newline allowed inside `//`, `/*` and `*/`. A number is matched first,
+# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a
+# character. A lone carriage return ends a `//` comment, as in GCC, though it
+# ends no line of git's. Compared with `g++ -E` on random programs (#1513)
+SUFFIX = r"(?:[^\W\d]\w*)?"
 NOT_CODE = re.compile(
-    r"(?P<number>(?<![\w.])\.?\d(?:'?\w|\.)*)"
-    r'|R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"|"(?:\\.|[^"\\\n])*"'
-    r"|'(?:\\.|[^'\\\n])+'"
-    r"|//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)",
+    r"(?P<number>(?<![\w.])\.?\d(?:[eEpP][+-]|'?\w|\.)*)"
+    r'|(?<!\w)(?:u8|[uUL])?R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"' + SUFFIX + "|"
+    r'"(?:\\.|[^"\\\r\n])*"' + SUFFIX + r"|'(?:\\.|[^'\\\r\n])*'" + SUFFIX + "|"
+    r"/(?:\\\n)*/(?:\\[\r\n]|[^\r\n])*|/(?:\\\n)*\*.*?(?:\*(?:\\\n)*/|\Z)",
     re.S,
 )
 UNORDERED = re.compile(r"std::unordered_(?:map|set|multimap|multiset)\b")
@@ -130,11 +135,18 @@ OWN_UNIT = re.compile(r"\s*(?:\||[-*+]\s|\d+[.)]\s|#|---|===)")
 SENTENCE = re.compile(r"(?<!vs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+(?=[A-Z(\"])")
 
 
+def lines_as_git(data):
+    """Bytes as text whose lines are git's: only `\\n` ends one, a lone `\\r` or `\\f` does not."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
 def git(repo, *args, check=True):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
     if check and r.returncode:
-        raise SystemExit(f"check_invariants: git {' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout
+        raise SystemExit(
+            f"check_invariants: git {' '.join(args)}: {lines_as_git(r.stderr).strip()}"
+        )
+    return lines_as_git(r.stdout)
 
 
 def org_pin(repo):
@@ -167,6 +179,8 @@ def config(repo):
 
 def diff(repo, base):
     """(changed files, {file: [(line number, added line)]}, new files, merge base)."""
+    # a commit, never an option: `--base=--output=F` wrote F and passed
+    base = git(repo, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
     mb = git(repo, "merge-base", base, "HEAD", check=False).strip() or base
 
     def names(*args):
@@ -182,7 +196,8 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        for line in git(repo, "diff", "-U0", mb, "--", f).split("\n"):  # as git: no \f
+        diff_text = git(repo, "diff", "-U0", "--inter-hunk-context=0", mb, "--", f)
+        for line in diff_text.split("\n"):
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
                 n, in_hunk = int(hunk.group(1)), True
@@ -194,17 +209,18 @@ def diff(repo, base):
     for f in untracked:
         p = os.path.join(repo, f)
         if os.path.isfile(p):
-            with open(p, encoding="utf-8", errors="replace") as fh:
-                added[f] = list(enumerate(fh.read().removesuffix("\n").split("\n"), 1))
+            with open(p, "rb") as fh:
+                added[f] = list(
+                    enumerate(lines_as_git(fh.read()).removesuffix("\n").split("\n"), 1)
+                )
     changed = {f for f in changed if os.path.exists(os.path.join(repo, f))}
     return sorted(changed), added, sorted(new & set(changed)), mb
 
 
 def code_lines(repo, f):
     """The lines of file `f` with its comments and strings blanked."""
-    with open(os.path.join(repo, f), encoding="utf-8", errors="replace") as fh:
-        text = fh.read()
-    # split("\n"), as git counts lines
+    with open(os.path.join(repo, f), "rb") as fh:
+        text = lines_as_git(fh.read())
     return NOT_CODE.sub(lambda m: m["number"] or " " + "\n" * m.group().count("\n"), text).split(
         "\n"
     )
@@ -371,6 +387,17 @@ def check(repo, base="origin/main", pr_body=None):
     # .claude/ ships nothing (rule 9), so the licence gate skips it, as
     # check-headers does with the repo's exclusions
     src = [f for f in changed if f.endswith(SOURCE) and not f.startswith(".claude/")]
+
+    # git numbers such a file as one line, so the rules below could miss a line of it
+    bare = []
+    for f in changed:
+        path = os.path.join(repo, f)
+        if f.endswith((*SOURCE, ".yml", ".yaml", ".txt", ".cmake")) and os.path.isfile(path):
+            with open(path, "rb") as fh:
+                if BARE_CR.search(fh.read()):
+                    bare.append(f)
+    if bare:
+        r.add("FAIL", "a carriage return with no newline after it: use \\n line ends", bare)
 
     # rule 1: every original source file states its licence, matching its directory
     bad = []
@@ -648,6 +675,7 @@ def check(repo, base="origin/main", pr_body=None):
 
 def self_test():
     failures = []
+    outside = os.path.join(tempfile.mkdtemp(), "written")
 
     def expect(name, cond):
         if not cond:
@@ -655,7 +683,7 @@ def self_test():
 
     hdr = f"// {COPYRIGHT}\n// SPDX-License-Identifier: {{}}\n"
 
-    def repo(files_base, files_change, cfg='dual = ["core/"]\n'):
+    def repo(files_base, files_change, cfg='dual = ["core/"]\n', base="main"):
         d = tempfile.mkdtemp()
         git(d, "init", "-q", "-b", "main")
         git(d, "config", "user.email", "t@t")
@@ -675,10 +703,17 @@ def self_test():
             os.makedirs(os.path.dirname(os.path.join(d, p)) or d, exist_ok=True)
             with open(os.path.join(d, p), "w") as fh:
                 fh.write(t)
-        return check(d, base="main")
+        return check(d, base=base)
 
     def has(rep, level, needle):
         return any(ln.startswith(level) and needle in ln for ln in rep.lines)
+
+    try:
+        repo({}, {"core/a.cc": "int f();\n"}, base=f"--output={outside}")
+        refused = False
+    except SystemExit:
+        refused = True
+    expect("a base that is an option is refused", refused and not os.path.exists(outside))
 
     good_core = hdr.format(DUAL) + '#include <vector>\n#include "core/x.h"\nint f();\n'
     test = hdr.format(DUAL) + "int t();\n"
@@ -769,7 +804,7 @@ def self_test():
     )
     expect("an added line starting with ++ (shown as +++) is still read", has(r, "FAIL", "rule 5"))
     talk = (
-        "// never libc rand()\n/// not std::rand() here\n/* nor\n * rand(), nor a\n"
+        "// never libc rand()\n/// not std::rand() here\n// nor \\\r rand()\n/* nor\n * rand(), nor a\n"
         ' * std::unordered_map<int, int> */\nconst char* s = "rand()";\n'
     )
     r = repo({}, {"core/a.cc": good_core + talk, "core/tests/t.cc": test})
@@ -783,11 +818,22 @@ def self_test():
         "auto c = u8'/'; int n = rand(); auto d = u8'/';",
         "case'/': return rand(); case'*': return 0;",
         "int f() { int a;\f int b;\f\n return rand(); }",
+        "int a; \r int g() { return rand(); }",
+        "// a comment\r int n = rand();",
+        'auto s = LOGGER"(hello"; int n = rand(); auto t = ")";',
+        "/* comment *\\\n/ int n = rand(); /* comment */",
+        "/\\\n* c */ int n = rand(); /* comment */",
     ):
         for base in ({}, {"core/a.cc": good_core}):  # a new file, and a line added to one
             files = {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test}
             r = repo(base, files)
             expect(f"rule 5: still a call: {call!r} {len(base)}", has(r, "FAIL", "rule 5"))
+    old_mac = (hdr.format(DUAL) + "#include <ns3/node.h>\n").replace("\n", "\r")
+    for f in ("core/a.cc", ".github/workflows/x.yml"):
+        r = repo({}, {f: old_mac, "core/tests/t.cc": test})
+        expect(f"a bare carriage return fails: {f}", has(r, "FAIL", "carriage return"))
+    r = repo({}, {"core/a.cc": good_core.replace("\n", "\r\n"), "core/tests/t.cc": test})
+    expect("a Windows line end does not", not has(r, "FAIL", "carriage return"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
     expect("rule 5: a wall clock in ns3/ warns", has(r, "WARN", "rule 5") and not r.fail)
     r = repo(
