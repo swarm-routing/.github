@@ -55,7 +55,7 @@ env:
   # the sim-tools commit whose ns3-campaign runs the check. Not the lock's harness
   # (ROUTING_BENCH_BUILD_COMMIT), which the cells build: a fix of the campaign tool
   # needs no new harness. Before moving it, compare `plan` and the cell keys
-  CAMPAIGN_COMMIT: c0b32385ade735dc4a8cb1bf802e104c4e385713
+  CAMPAIGN_COMMIT: fd369273c4c409d18072045fe11d91834acb0013  # swarm-routing/sim-tools#620
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
   # a repository's own budget where its smoke costs more, by the maintainer's
