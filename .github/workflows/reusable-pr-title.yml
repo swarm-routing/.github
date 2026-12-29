@@ -6,7 +6,8 @@ name: Reusable PR title check
 # is what Commitizen reads for the next version (#20). The title must be a
 # lowercase Conventional Commit: `type(scope)!: subject`, the types listed in
 # CONTRIBUTING.md. Ported from AntHocNet's pr-title.yml (#29), in plain bash:
-# no third-party action and no token.
+# no third-party action and no permission. A commit with a `BREAKING CHANGE:`
+# footer needs the title's `!` (#1482). Self-test: tools/checks/test_pr_title.py.
 #
 # Caller:
 #
@@ -57,5 +58,28 @@ jobs:
             echo "::error::PR title is not a lowercase Conventional Commit: '$TITLE'"
             echo "Expected 'type(scope)!: subject' with type one of: $TYPES;"
             echo "the subject starts lowercase, e.g. 'feat(ci): add the determinism gate'."
+            exit 1
+          fi
+      - name: A breaking commit is marked in the title
+        # The commit messages become the squash commit's body. Commitizen reads a
+        # breaking footer there as a major release, and a reader of the subject
+        # does not see it (#1482). The commits of a public repository need no
+        # permission; where they cannot be read this only warns.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          marked='^[a-z]+(\([^)]*\))?!: '
+          if [[ "$TITLE" =~ $marked ]]; then exit 0; fi
+          # shellcheck disable=SC2016  # $c is jq's
+          footers='.[] | . as $c | select(any($c.commit.message | split("\n")[]; test("^BREAKING[- ]CHANGE(\\(.+\\))?!?:"))) | $c.sha[0:7]'
+          if ! shas=$(gh api --paginate "repos/${REPO}/pulls/${NUMBER}/commits?per_page=100" --jq "$footers"); then
+            echo "::warning::the PR's commits could not be read, so a breaking footer without a '!' in the title is not checked (#1482)"
+          elif [ -n "$shas" ]; then
+            echo "::error::a commit has a BREAKING CHANGE footer (${shas//$'\n'/ }), but the PR title has no '!'"
+            echo "A breaking change is marked in the title, e.g. 'feat(core)!: drop the old header'."
+            echo "Not breaking? Take the footer out of the commit message."
             exit 1
           fi

@@ -538,6 +538,8 @@ defaults in `templates/agents/agent-defaults.md`).
   Commit: `type(scope)!: subject`, scope and `!` optional, subject starting
   lowercase. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert` (the list `reusable-pr-title.yml` enforces).
+  The `!` is the one mark of a breaking change; the check refuses a commit with
+  a `BREAKING CHANGE:` footer under a title without it (#1482).
 - **The session link reaches `main` through the commit messages** (#1090).
   Agent commits end with a `Claude-Session: <session URL>` trailer, and an
   agent PR body ends with "🤖 Generated with [Claude Code](…)" and the same
@@ -955,8 +957,11 @@ first; the site's WebAssembly build follows
   `x64-linux` and `wasm32-emscripten` and builds a `find_package` consumer.
 - **Using it.** The registry in the consumer's `vcpkg-configuration.json`
   (next to a default registry with its baseline), the port in `vcpkg.json`,
-  then `find_package(<name>-core CONFIG REQUIRED)` with vcpkg's toolchain
-  file. Its `vcpkg-configuration.json` (each baseline a commit the consumer
+  then the package with vcpkg's toolchain file: `find_package(<name>-core
+  CONFIG REQUIRED)` for a core, `find_package(swarm-adapter-ns3 CONFIG
+  REQUIRED)` (target `ns3::swarm-core`) or `find_package(sim-tools-ns3 CONFIG
+  REQUIRED)` (target `ns3::routing-bench`) for a module. Its
+  `vcpkg-configuration.json` (each baseline a commit the consumer
   chooses and moves on purpose):
 
   ```json
@@ -976,6 +981,10 @@ first; the site's WebAssembly build follows
     ]
   }
   ```
+
+  `packages` names every port that this registry supplies, dependencies
+  included: a protocol core also needs `swarm-core`, `sim-tools-ns3` needs
+  `ns3`, and `swarm-adapter-ns3` needs `ns3` and `swarm-core`.
 
   Before a library's 1.0 any minor may break its API, so the consumer pins
   the version with `overrides` in `vcpkg.json`
