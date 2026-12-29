@@ -162,7 +162,9 @@ run by `reusable-release.yml` from here.
 ## Troubleshooting
 
 - **After a template change merges, every repository's `check / org-sync`
-  warns.** Expected: org-bot opens a `bot/org-sync` refresh PR in each. A PR
+  warns.** Expected: org-bot opens an `org-bot/org-sync-*` refresh PR in each in its
+  next daily window (04:17 UTC; a dispatch of `org-bot` with task `org-sync`
+  does it at once, CONTRIBUTING "Automation"). A PR
   that edits a managed section by hand stays red; change the template here.
 - **A tool works locally but not in CI.** CI runs it with `python3 -I`, which
   ignores your environment and the current directory's modules; run it the

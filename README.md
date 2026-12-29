@@ -19,7 +19,7 @@ to see or run a protocol, start at the
 | `ISSUE_TEMPLATE/`, `pull_request_template.md` | Default forms for repos without their own |
 | `labels.json` + `.github/workflows/labels.yml`, `sync-labels.yml` | The label taxonomy; `labels.yml` applies it to every org repository (private ones included) when it changes, `sync-labels.yml` is the reusable workflow a repo calls monthly |
 | `ROADMAP.md`, `tools/epics/epics.py` | The org plan, and every repository's epics generated into it, into each README and into the profile |
-| `tools/org-bot/org_bot.py` + `.github/workflows/org-bot.yml` | Daily and on every template change: opens the PRs that refresh each repository's epic list and org-managed files (needs the org GitHub App's secrets, else the `ORG_BOT_TOKEN` secret; CONTRIBUTING, Automation) |
+| `tools/org-bot/org_bot.py` + `.github/workflows/org-bot.yml` | Daily: opens the PRs that refresh each repository's epic list and org-managed files (the templates in one window a day, #464) (needs the org GitHub App's secrets, else the `ORG_BOT_TOKEN` secret; CONTRIBUTING, Automation) |
 | `tools/zenodo/zenodo.py` + `.github/workflows/zenodo.yml` | Daily: every release of every repository whose `CITATION.cff` names a Zenodo DOI is on Zenodo; one the GitHub integration missed is archived (CONTRIBUTING, Releases and DOIs) |
 | `.clang-format` | LLVM-based C++20 style |
 | `.github/workflows/reusable-ns3-ci.yml` | Build + test.py + smoke of a contrib module in `ghcr.io/swarm-routing/ns3-dev`, plus format and SPDX checks |

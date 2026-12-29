@@ -2899,6 +2899,31 @@ check(
     and "kept      .github/org-sync.lock: the templates are on branch topic" in out,
     "a feature-branch or dirty checkout keeps the lock and says why",
 )
+# a template that changes after the pin (#464, #586): the check, which runs the pinned
+# commit's checkout, stays green until the refresh; the new templates see the drift
+with tempfile.TemporaryDirectory() as td:
+    ran = {}
+    for name in ("pinned", "main"):
+        shutil.copytree(ORG, os.path.join(td, name), ignore=shutil.ignore_patterns(".git"))
+    with open(os.path.join(td, "main", "templates", "workflows", "dco.yml"), "a") as fh:
+        fh.write("# merged after the pin\n")
+    repo = os.path.join(td, "repo")
+    os.makedirs(repo)
+    for name, *cmd in (
+        ("pinned", "init", repo, "--kind", "data"),
+        ("pinned", "check", repo),
+        ("main", "check", repo),
+    ):
+        tool = os.path.join(td, name, "tools", "org-sync", "org_sync.py")
+        ran[name, cmd[0]] = subprocess.run(
+            [sys.executable, "-I", tool, *cmd], capture_output=True, text=True
+        )
+    check(
+        ran["pinned", "check"].returncode == 0
+        and ran["main", "check"].returncode == 1
+        and "dco.yml" in ran["main", "check"].stdout + ran["main", "check"].stderr,
+        "a template merge turns no other repository's check red: it runs at the pin (#464)",
+    )
 # org_commit on a real git checkout: main and clean is a commit, a branch or a
 # dirty template is not
 with tempfile.TemporaryDirectory() as og:
