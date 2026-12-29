@@ -5,6 +5,8 @@
 the first failure; no pytest dependency."""
 
 import contextlib
+import email.message
+import http.client
 import io
 import json
 import os
@@ -614,6 +616,112 @@ check(
     "vcpkg_ports and pypi_project render their badges in the Release row, before the licence; check is clean",
 )
 
+# badge-links: each badge's image and link, from a fake network (#8)
+SVG, PAGE = "image/svg+xml", "text/html"
+OK_SVG = (200, SVG, "<svg><title>release: v1.0.0</title></svg>")
+asked = []
+
+
+def badge_net(answers):
+    def get(url):
+        asked.append(url)
+        base = url.split("?again=")[0].split("&again=")[0]
+        got = answers.get(base, OK_SVG)
+        return got.pop(0) if isinstance(got, list) else got
+
+    return lambda url, image: org_sync.badge_fault_real(url, image, get, 0)
+
+
+org_sync.badge_fault_real = org_sync.badge_fault
+B = "https://b.example/"
+db = fresh()
+write(os.path.join(db, "LICENSING.md"), "x")
+write(
+    os.path.join(db, "README.md"),
+    "[![outside](https://b.example/outside)](https://b.example/outside)\n"
+    "<!-- org-sync:begin badges -->\n"
+    f"| Release | [![ok]({B}ok?a=1)](LICENSING.md#x) [![none]({B}none?a=1)]({B}rel) "
+    f"[![stale]({B}stale)]({B}gone) [![file]({B}ok?a=1)](nofile.md) [![shy]({B}ok?a=1)]({B}shy) |\n"
+    "<!-- org-sync:end badges -->\n",
+)
+none = (200, SVG, "<title>release: no releases found</title>")
+org_sync.badge_fault = badge_net(
+    {
+        B + "none?a=1": none,
+        B + "stale": [(200, SVG, "<title>release: invalid</title>"), OK_SVG],
+        B + "gone": (404, "", ""),
+        B + "shy": (403, "", ""),
+        # a page's own title is not a badge's
+        B + "rel": (200, PAGE, "<title>Page not found, the band</title>"),
+    }
+)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()
+    == [
+        f"dead    README.md: none: image {B}none?a=1: it reads 'release: no releases found'",
+        f"dead    README.md: stale: link {B}gone: HTTP 404",
+        "dead    README.md: file: link nofile.md: no such file",
+        f"unread  README.md: shy: link {B}shy: HTTP 403",
+        "org-sync badge-links: 8 targets, 3 dead, 1 unread",
+    ]
+    and not any("outside" in u for u in asked)
+    and any(u.startswith(B + "none?a=1&again=") for u in asked)
+    and any(u.startswith(B + "stale?again=") for u in asked),
+    "badge-links names a dead image, link and file, asks twice, and only reports a refusal",
+)
+edit(db, "README.md", f" [![none]({B}none?a=1)]({B}rel)", "")
+edit(db, "README.md", f"({B}gone)", f"({B}rel)")
+edit(db, "README.md", "nofile.md", "LICENSING.md")
+org_sync.badge_fault = badge_net({B + "shy": (0, "", "")})
+rc, out = run("badge-links", db)
+check(
+    rc == 0 and "shy: no answer" in out,
+    "badge-links: a host that does not answer is not a dead badge",
+)
+edit(
+    db,
+    "README.md",
+    f" [![shy]({B}ok?a=1)]({B}shy)",
+    f" [![label]({B}label)]({B}both) [![login]({B}login)]({B}rel) [![both]({B}both)]({B}rel)",
+)
+org_sync.badge_fault = badge_net(
+    {
+        B + "label": (200, SVG, "<title>invalid-input tests: passing</title>"),
+        B + "login": (200, PAGE, "<title>Sign in</title>"),
+        B + "both": none,
+    }
+)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()[:-1]
+    == [
+        f"dead    README.md: login: image {B}login: not an image but text/html",
+        f"dead    README.md: both: image {B}both: it reads 'release: no releases found'",
+    ],
+    "badge-links: a badge's label is not its status, a page is no image, one URL is judged per use",
+)
+org_sync.badge_fault = org_sync.badge_fault_real
+
+
+class CutShort:  # a host that closes the connection inside the body
+    status, headers = 200, email.message.Message()
+    __enter__ = lambda self: self  # noqa: E731
+    __exit__ = lambda self, *a: None  # noqa: E731
+
+    def read(self, n):
+        raise http.client.IncompleteRead(b"")
+
+
+urlopen, org_sync.urllib.request.urlopen = (
+    org_sync.urllib.request.urlopen,
+    lambda *a, **k: CutShort(),
+)
+check(org_sync.fetch(B)[0] == 0, "badge-links: an answer cut short is no answer")
+org_sync.urllib.request.urlopen = urlopen
+
 # release, doi and cite: each only when its target exists
 GH_DESC = (
     "The GitHub description: ant-colony routing over routing zones, a simulator-agnostic"
@@ -638,6 +746,12 @@ write(
     os.path.join(dr, ".cz.toml"),
     '[tool.commitizen]\nversion = "0.1.0"\nversion_files = ["CITATION.cff:^version:"]\n',
 )
+run("apply", dr)
+check(
+    "github/v/release" not in read(os.path.join(dr, "README.md")),
+    "no release badge before the first release: a release workflow, but no CHANGELOG.md (#8)",
+)
+write(os.path.join(dr, "CHANGELOG.md"), "## v0.1.0 (2026-01-01)\n")
 # top-level keys, so before the [docs] table init wrote
 edit(
     dr,
