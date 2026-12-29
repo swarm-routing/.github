@@ -178,6 +178,8 @@ def config(repo):
 
 def diff(repo, base):
     """(changed files, {file: [(line number, added line)]}, new files, merge base)."""
+    # a commit, never an option: `--base=--output=F` wrote F and passed
+    base = git(repo, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
     mb = git(repo, "merge-base", base, "HEAD", check=False).strip() or base
 
     def names(*args):
@@ -661,6 +663,7 @@ def check(repo, base="origin/main", pr_body=None):
 
 def self_test():
     failures = []
+    outside = os.path.join(tempfile.mkdtemp(), "written")
 
     def expect(name, cond):
         if not cond:
@@ -668,7 +671,7 @@ def self_test():
 
     hdr = f"// {COPYRIGHT}\n// SPDX-License-Identifier: {{}}\n"
 
-    def repo(files_base, files_change, cfg='dual = ["core/"]\n'):
+    def repo(files_base, files_change, cfg='dual = ["core/"]\n', base="main"):
         d = tempfile.mkdtemp()
         git(d, "init", "-q", "-b", "main")
         git(d, "config", "user.email", "t@t")
@@ -688,10 +691,17 @@ def self_test():
             os.makedirs(os.path.dirname(os.path.join(d, p)) or d, exist_ok=True)
             with open(os.path.join(d, p), "w") as fh:
                 fh.write(t)
-        return check(d, base="main")
+        return check(d, base=base)
 
     def has(rep, level, needle):
         return any(ln.startswith(level) and needle in ln for ln in rep.lines)
+
+    try:
+        repo({}, {"core/a.cc": "int f();\n"}, base=f"--output={outside}")
+        refused = False
+    except SystemExit:
+        refused = True
+    expect("a base that is an option is refused", refused and not os.path.exists(outside))
 
     good_core = hdr.format(DUAL) + '#include <vector>\n#include "core/x.h"\nint f();\n'
     test = hdr.format(DUAL) + "int t();\n"
