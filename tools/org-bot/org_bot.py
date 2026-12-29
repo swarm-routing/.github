@@ -75,8 +75,8 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             that repository, for a person. An entry of a job's
             `dependencies: |` in benchmark-cell.yml that names a moved
             lock's repository moves to its commit (#1379); one at a commit
-            the lock did not have fails that repository. Only a job that calls
-            reusable-benchmark-cell.yml is read (#1388). Its PR lives on
+            the lock did not have fails that repository. A job that calls
+            another reusable workflow is not read (#1388). Its PR lives on
             org-bot/release-lock, updated in place, and runs the consumer's
             CI like any PR: the merge queue lands it only when that CI is
             green, so a release that changes the consumer's outputs waits for
@@ -645,10 +645,11 @@ def lock_files(clone):
 
 
 def cell_entries(lines):
-    """The lines of a workflow that are an entry of the `with: dependencies: |` of a job
-    calling reusable-benchmark-cell.yml (another's input of that name is not a cell's,
-    #1388), as {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}."""
-    keys, entries, inside, uses, called = [], {}, None, None, {}
+    """The lines of a workflow that are an entry of a job's `with: dependencies: |`, as
+    {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}. A job whose
+    `uses:` line names another workflow than reusable-benchmark-cell.yml is left out
+    (#1388); one this line does not settle (an alias, a folded value) is read."""
+    keys, entries, inside, others = [], {}, None, set()
     for n, line in enumerate(lines):
         if not line.strip():
             continue
@@ -657,10 +658,6 @@ def cell_entries(lines):
             if m := re.match(r"(\s*[^\s=]+=)([\w.-]+/[\w.-]+)@([^\s:]+)(.*)", line, re.S):
                 entries[n] = (keys[1][1], m)
             continue
-        if uses is not None and indent > uses:  # the value on the lines after `uses:`
-            called[keys[1][1]] += " " + re.split(r"(?:^|\s)#", line)[0].strip()
-            continue
-        uses = None
         inside = None
         m = re.match(r"""\s*(["']?)([\w-]+)\1\s*:(.*)""", line)
         if not m:
@@ -670,10 +667,10 @@ def cell_entries(lines):
         if len(path) == 4 and path[0] == "jobs" and path[2:] == ["with", "dependencies"]:
             inside = indent if m[3].lstrip().startswith("|") else None
         elif len(path) == 3 and path[0] == "jobs" and path[2] == "uses":
-            uses, called[path[1]] = indent, re.split(r"\s#", m[3])[0]
-    # a local path (`./.github/workflows/...`) has no `@<ref>`
-    cell = re.compile(r"""/reusable-benchmark-cell\.yml(?:@|["'\s]|$)""")
-    return {n: m for n, (job, m) in entries.items() if cell.search(called.get(job, ""))}
+            called = re.match(r"""\s*["']?[\w./-]+/([\w.-]+\.ya?ml)\b""", m[3])
+            if called and called[1] != "reusable-benchmark-cell.yml":
+                others.add(path[1])
+    return {n: m for n, (job, m) in entries.items() if job not in others}
 
 
 def move_cell_deps(clone, before):
@@ -3433,7 +3430,8 @@ def self_test():
         "./.github/workflows/reusable-benchmark-cell.yml",
         f'"{ref[:-4]}" # x',
         f">-\n      {ref[:-4]}",
-        f"\n      # a comment\n      {ref}",
+        f"\n# a comment\n      {ref}",
+        "*cell",
     ):
         text = cell.replace(ref, form)
         check(
@@ -3707,6 +3705,9 @@ def self_test():
     def failing(*args, **kw):
         raise Failure("the step's own error")
 
+    def refused_call(*args, **kw):
+        raise Failure("GitHub's refusal")
+
     def failed_run(bot_files, dry=False, step="generate", refuse=None):
         """The writes, the error and the output of a run whose `step` fails while the hand
         PR holds the lock; GitHub refuses the method `refuse`."""
@@ -3719,7 +3720,7 @@ def self_test():
             open_prs=[hand, xbot],
         )
         api = gh.api
-        gh.api = lambda method, *a, **kw: (failing if method == refuse else api)(method, *a, **kw)
+        gh.api = lambda method, *a: (refused_call if method == refuse else api)(method, *a)
         real, globals()[step] = globals()[step], failing
         error = said = ""
         try:
@@ -3743,8 +3744,9 @@ def self_test():
     check(
         "release-lock: a refused close is said beside the run's own error",
         closed not in calls
-        and "the bot's older PR is not closed" in said
-        and "xi: FAILED: the step's own error" in said,
+        and "the bot's older PR is not closed: GitHub's refusal" in said
+        and "xi: FAILED: the step's own error" in said
+        and "1 repositories failed: xi" in error,
     )
     check(
         "release-lock: a failed run leaves a bot PR without the held lock, and writes nothing dry",
