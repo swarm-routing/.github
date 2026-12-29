@@ -70,9 +70,13 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
+          COMMITS: ${{ github.event.pull_request.commits }}
         run: |
-          marked='^[a-z]+(\([^)]*\))?!: '
-          if [[ "$TITLE" =~ $marked ]]; then exit 0; fi
+          # the step above checked the form: a `!` before the first colon is the mark
+          if [[ "$TITLE" =~ ^[^:]+!: ]]; then exit 0; fi
+          if [ "$COMMITS" -gt 250 ]; then
+            echo "::warning::GitHub lists 250 of the PR's $COMMITS commits, so a breaking footer in the others is not seen (#1482)"
+          fi
           # shellcheck disable=SC2016  # $c is jq's
           footers='.[] | . as $c | select(any($c.commit.message | split("\n")[]; test("^BREAKING[- ]CHANGE(\\(.+\\))?!?:"))) | $c.sha[0:7]'
           if ! shas=$(gh api --paginate "repos/${REPO}/pulls/${NUMBER}/commits?per_page=100" --jq "$footers"); then

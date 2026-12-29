@@ -307,6 +307,12 @@ func TestClosedByHand(t *testing.T) {
 	if f.issues[1]["state"] != "open" {
 		t.Fatal("a new failure in a closed ticket")
 	}
+	// one canary recovers: what is left was on the ticket when it was closed
+	f.add(15, "push", "success", "success")
+	want(t, f, "updated #8", 1)
+	if f.issues[1]["state"] != "closed" {
+		t.Fatal("a recovery opened the ticket again")
+	}
 
 	// found behind a page of others, and without its labels
 	f = ara()
