@@ -167,7 +167,7 @@ is the long form.
    and scheduled CI build against `ghcr.io/swarm-routing/ns3-dev:latest-<profile>`
    (`reusable-ns3-ci.yml`'s default). Older ns-3 releases run only on demand:
    a manual `workflow_dispatch` that passes `ns3-versions` (a JSON list such as
-   `["3.48"]`), on images
+   `["3.48"]`; empty or `[]` means latest), on images
    `sim-containers` publishes once (history) or builds on request. A
    published number pins a versioned, immutable image tag instead, never
    `latest`: `-<sha7>`, or `-<sha7>-r<run id>-<attempt>` for a rebuild of the

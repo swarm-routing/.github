@@ -27,7 +27,8 @@ fetch() {  # PATH OUT [REF]
 check_workflows() {  # [ROOT]
   local bad
   [ -d "${1:-.}/.github" ] || { echo "org-file: no .github directory in ${1:-.}" >&2; return 2; }
-  bad=$(cd "${1:-.}"; grep -rn "raw\.githubusercontent\.com" .github --include='*.yml' --include='*.yaml' --include='*.sh' \
+  # every file there: an action may keep its download in a helper of any language
+  bad=$(cd "${1:-.}"; grep -rnIs "raw\.githubusercontent\.com" .github/workflows .github/actions \
     | grep -v '^\.github/actions/org-file/') || true
   [ -n "$bad" ] || return 0
   echo "$bad"
@@ -94,6 +95,11 @@ PY
   echo 'run: curl https://raw.githubusercontent.com/o/r/main/f' > "$tmp/root/.github/workflows/b.yml"
   if check_workflows "$tmp/root" > "$tmp/out" || ! grep -q '^\.github/workflows/b.yml:1:' "$tmp/out"; then
     echo "self-test: FAIL a plain download is not refused"; exit 1
+  fi
+  rm "$tmp/root/.github/workflows/b.yml"; mkdir "$tmp/root/.github/actions/x"
+  echo 'urlretrieve("https://raw.githubusercontent.com/o/r/main/f", "f")' > "$tmp/root/.github/actions/x/fetch.py"
+  if check_workflows "$tmp/root" > "$tmp/out" || ! grep -q '^\.github/actions/x/fetch.py:1:' "$tmp/out"; then
+    echo "self-test: FAIL a download in an action's Python helper is not refused"; exit 1
   fi
   echo "self-test: PASS"
 }
