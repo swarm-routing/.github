@@ -436,7 +436,8 @@ def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False, extra
     for name in startup_failures(gh, repo, sha):
         counts["startup_failure"] += 1
         # it may be the workflow that owes a missing required check
-        (failed if missing or gates(name, required) else advisory).append(name)
+        held = set(required) - seen or gates(name, required)
+        (failed if held else advisory).append(name)
     if failed:
         verdict = "fail"
     elif pending or missing:
@@ -852,8 +853,9 @@ def head_checks(gh, repo, sha, required, extra=frozenset()):
     pending = [n for n in pending if gates(n, required)]
     missing = sorted((required | extra) - seen)
     pending += [f"{name} (not reported)" for name in missing]
-    for name in startup_failures(gh, repo, sha):  # it may owe the missing check
-        (failed if missing or gates(name, required) else advisory).append(name)
+    for name in startup_failures(gh, repo, sha):  # it may owe a missing required check
+        held = required - seen or gates(name, required)
+        (failed if held else advisory).append(name)
     return {"failed": sorted(failed), "pending": sorted(pending), "advisory": advisory}
 
 
@@ -2423,6 +2425,18 @@ def self_test():
             if waits
             else rc == 0,
         )
+    outsider = {"author_association": "NONE", "user": {"login": "x", "type": "User"}}
+    gh = SimGitHub({("alpha", 13): outsider}, required={"alpha": ["ci"]})
+    gh.runs = {"d" * 40: [started]}
+    rc, out, _ = merge(["alpha#13"], gh, timeout=180)
+    ci = pr_state(gh, "swarm-routing/alpha", 13)["ci"]
+    check(
+        "merge, list: a missing dco does not make another workflow's failed start its own",
+        rc == 2
+        and "waiting: 1 pending (dco / dco" in out
+        and "failing" not in out
+        and (ci["verdict"], ci["failed"]) == ("pending", []),
+    )
     rc, got, gh = one([], runs={"d" * 40: [started]})
     check(
         "merge: a startup failure stops while a required check is missing",
