@@ -204,7 +204,10 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import time
 import tomllib
+import urllib.error
+import urllib.request
 from urllib.parse import quote
 
 ORG = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -265,7 +268,8 @@ def markers(path):
 
 
 # Badges per kind (swarm-routing/.github#8). Each appears only when its target
-# exists (see badge_lines): `release` when a workflow calls reusable-release.yml,
+# exists (see badge_lines): `release` when a workflow calls reusable-release.yml
+# and CHANGELOG.md, which the first release's bump commit writes, exists,
 # `doi` when the config names its `zenodo_concept` (read from Zenodo, never
 # typed: the concept exists only after the first release is archived; never
 # with `zenodo = false`, a repository Zenodo does not archive, #811), `cite`
@@ -1665,11 +1669,15 @@ def badges_by_kind(cfg, repo_dir):
             if os.path.exists(os.path.join(repo_dir, ".github/workflows", wf)):
                 url = f"https://github.com/{repo}/actions/workflows/{wf}"
                 out[b] = f"[![CI]({url}/badge.svg)]({url})"
-        elif b == "release" and (
-            # the org's reusable release, or a release.yml of the repository's own
-            # (AntHocNet's, which names reusable-release.yml only in a comment)
-            calls_workflow(repo_dir, "reusable-release.yml")
-            or os.path.exists(os.path.join(repo_dir, ".github/workflows/release.yml"))
+        elif (
+            b == "release"
+            and os.path.exists(os.path.join(repo_dir, "CHANGELOG.md"))
+            and (
+                # the org's reusable release, or a release.yml of the repository's own
+                # (AntHocNet's, which names reusable-release.yml only in a comment)
+                calls_workflow(repo_dir, "reusable-release.yml")
+                or os.path.exists(os.path.join(repo_dir, ".github/workflows/release.yml"))
+            )
         ):
             out[b] = (
                 f"[![Release](https://img.shields.io/github/v/release/{repo}?sort=semver&cacheSeconds=1800)]"
@@ -3518,6 +3526,74 @@ def cmd_profile(a):
     return 0
 
 
+BADGE = re.compile(r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)")
+# what a badge image says in its <title> when its target does not exist
+DEAD_BADGE = re.compile(r"not found|no releases|no status|invalid|inaccessible", re.I)
+
+
+def fetch(url):
+    """(status, body) of a GET, redirects followed; status 0 when no answer came."""
+    req = urllib.request.Request(url, headers={"User-Agent": "org-sync-badge-links"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.read(1 << 20).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except (OSError, ValueError):  # URLError, a timeout, a bad URL
+        return 0, ""
+
+
+def badge_fault(url, image, get=fetch, wait=5):
+    """('', ''), or ('dead' | 'unread', why) for a badge's image or link. A dead
+    one is asked for twice, an image past its cache: shields.io keeps a passing
+    failure for as long as the badge's cacheSeconds."""
+    for again in (False, True):
+        if again:
+            time.sleep(wait)
+        ask = (
+            f"{url}{'&' if '?' in url else '?'}again={int(time.time())}" if again and image else url
+        )
+        status, body = get(ask)
+        title = re.search(r"<title>([^<]*)", body) if image else None
+        if status in (404, 410):
+            fault = ("dead", f"HTTP {status}")
+        elif status != 200:
+            return "unread", f"HTTP {status}" if status else "no answer"
+        elif title and DEAD_BADGE.search(title.group(1)):
+            fault = ("dead", f"it reads {title.group(1).strip()!r}")
+        else:
+            return "", ""
+    return fault
+
+
+def cmd_badge_links(a):
+    """Does every badge of the README's (and the org profile's) table render and
+    link to a live target? Reads the network, so no pull request check runs it."""
+    dead = unread = 0
+    seen = {}
+    for name in ("README.md", PROFILE):
+        table = re.search(
+            r"<!-- org-sync:begin badges -->\n(.*?)<!-- org-sync:end badges -->",
+            read(os.path.join(a.repo, name)) or "",
+            re.S,
+        )
+        for alt, img, link in BADGE.findall(table.group(1) if table else ""):
+            for part, url in (("image", img), ("link", link)):
+                if url not in seen:
+                    if re.match(r"https?://", url):
+                        seen[url] = badge_fault(url, part == "image")
+                    else:
+                        path = os.path.join(a.repo, os.path.dirname(name), url.split("#")[0])
+                        seen[url] = ("", "") if os.path.exists(path) else ("dead", "no such file")
+                state, why = seen[url]
+                if state:
+                    print(f"{state:<7} {name}: {alt}: {part} {url}: {why}")
+                dead += state == "dead"
+                unread += state == "unread"
+    print(f"org-sync badge-links: {len(seen)} targets, {dead} dead, {unread} unread")
+    return 1 if dead else 0
+
+
 def repo_configs(names, configs_dir=None):
     """{name: .github/org-sync.toml text or None}: from `configs_dir/<name>.toml`
     when given (the self-test), else each public repository's main through `gh api`."""
@@ -3673,6 +3749,7 @@ def main(argv=None):
         "settings",
         "citation-refs",
         "profile",
+        "badge-links",
         "hosts",
         "refs",
     ):
