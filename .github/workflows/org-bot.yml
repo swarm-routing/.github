@@ -19,7 +19,8 @@ run-name: >-
 # - zenodo: `zenodo.py record --write` then `org_sync.py apply` in each
 #   repository with a CITATION.cff whose concept Zenodo holds but the
 #   repository does not name yet (a first release), so CITATION.cff's doi,
-#   zenodo_concept and the README DOI badge are never typed by hand (#232);
+#   zenodo_concept and the README DOI badge are never typed by hand (#232).
+#   Hourly too, for a release younger than 14 days (#1407);
 # - swarm-core-pin: `check-swarm-core-pin.py --bump` in each protocol
 #   repository whose pin is stale after a swarm-core core/ change, on one PR
 #   per repository (org-bot/swarm-core-pin) updated in place (#208). Every
@@ -132,7 +133,10 @@ run-name: >-
 # concept record, so a first release's DOI PR does not wait for the daily run) and
 # `release-lock` (plus `swarm-core-pin` for a swarm-core release) in every
 # repository, so the consumers' locks move at once. The hourly run is the
-# backstop: Zenodo may mint the DOI after the event, and the next hour records it. One PR per repository and task; the same change is never
+# backstop: it runs the same tasks for every release younger than 14 days, so
+# it makes up for a release run that a newer refresh replaced while it waited
+# (one pending run per concurrency group, #1407), and for a DOI that Zenodo
+# minted after the event. One PR per repository and task; the same change is never
 # proposed twice, and an older bot PR is closed as superseded. Where the
 # repository's main has a merge queue, the bot enables auto-merge on its own
 # PR, which then lands through the queue once green (#178); elsewhere a person
@@ -338,7 +342,7 @@ jobs:
         if: env.TASK == 'all' || env.TASK == 'bestpractices' || env.TASK == 'ns3-bugs' || env.TASK == 'ns3-image-pin'
         timeout-minutes: 3
         env:
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -euo pipefail
           .github/actions/pull-ci-tools/docker-retry.sh pull "$IMG"  # with retries (#645)
@@ -490,7 +494,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=()
@@ -563,7 +567,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=()
@@ -587,7 +591,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=()
@@ -620,7 +624,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           SOURCE: ${{ steps.bot.outputs.source }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           hour="$(date -u +%-H)"
@@ -713,7 +717,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=(sweep)
@@ -891,7 +895,7 @@ jobs:
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=()
@@ -970,7 +974,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           # at most 25 new tickets a run, the highest priority and the oldest first;
@@ -1040,7 +1044,7 @@ jobs:
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:fdaa7ab5e18642306f2d6f2a9793c077caf89a023715c72855f947bdf584b804  # promoted from b60efd8
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910  # promoted from d7e58e4
         run: |
           set -o pipefail
           args=()

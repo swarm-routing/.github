@@ -140,8 +140,9 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             increment (a PR whose body records none is left to a person).
   `release` runs both release tasks, release-lock and zenodo (org-bot.yml, for
   one repository on its `org-release` repository_dispatch, #479: a first
-  release's concept DOI is recorded then, the daily run staying the backstop); `hourly`
-  runs those and org-sync (the hourly schedule, so a deferred refresh lands, #505); `all`
+  release's concept DOI is recorded then); `hourly` runs those and org-sync (the hourly
+  schedule, so a deferred refresh lands, #505), zenodo only for the releases
+  release-aftercare takes: the backstop of an `org-release` run (#1407); `all`
   runs epics, org-sync, zenodo, swarm-core-pin, ns3-image-pin, release-lock, bestpractices,
   ns3-bugs and hosts.
 
@@ -1568,9 +1569,11 @@ def run(args, gh=None, clone_url=None):
         # zenodo too: a first release's concept DOI is recorded on its own
         # dispatch, not a day later by the daily run (2026-11-23, swarm-core v2.0.0)
         "release": ["release-rebuild", "release-aftercare", "release-lock", "zenodo"],
-        # the hourly run: the release tasks, and org-sync, so a refresh the
-        # throttle deferred lands within the hour (#505)
-        "hourly": ["release-rebuild", "release-aftercare", "release-lock", "org-sync"],
+        # the hourly run: the release tasks (zenodo for a recent release only, in case
+        # its org-release run was replaced, #1407), and org-sync, so a refresh the
+        # throttle deferred lands within the hour (#505); zenodo last: a failed
+        # task ends its repository's turn, and must not cost it the refresh
+        "hourly": ["release-rebuild", "release-aftercare", "release-lock", "org-sync", "zenodo"],
     }
     tasks = groups.get(args.task, [args.task])
     days = float(os.environ.get("ORG_BOT_AFTERCARE_DAYS") or 14)
@@ -1618,7 +1621,7 @@ def run(args, gh=None, clone_url=None):
         repos = oldest_first(gh, repos)
     env = git_env(None if dry_run else token)
     results, failed = [], []
-    released = {}  # repo -> its recent release's tag, for release-aftercare
+    released = {}  # repo -> its recent release's tag, for release-aftercare and hourly's zenodo
     if "release-aftercare" in tasks:
         for repo in repos:
             try:
@@ -1644,6 +1647,7 @@ def run(args, gh=None, clone_url=None):
                 for t in tasks
                 if t != "release-rebuild"
                 and (t != "release-aftercare" or repo in released)
+                and (t != "zenodo" or args.task != "hourly" or released.get(repo))
                 and (t != "release-lock" or may_lock(gh, f"{ORG}/{repo}"))
             ]
             if not mine:
@@ -3545,6 +3549,56 @@ def self_test():
     check(
         "zenodo: the release group records a new concept on the release's dispatch",
         len(records) == 1 and any(r[0] == "gamma" and r[1] == "zenodo" for r in res),
+    )
+
+    refreshed = []
+
+    def hourly_records(age_days, answer=""):
+        """(the `zenodo.py record` calls, the zenodo results) of an hourly run for gamma,
+        whose newest release is `age_days` old; `answer` makes the record call fail."""
+        import datetime
+
+        when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=age_days)
+        release = {"tag_name": "v1.0.0", "published_at": when.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        fake = zenodo_sh(answer)
+
+        def no_aftercare(cmd, **kw):
+            if "apply" in cmd and not records:
+                refreshed.append(cmd)
+            if len(cmd) > 3 and (cmd[2] == RELEASE_CHECK or cmd[2:4] == [ZENODO, "shipped"]):
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return fake(cmd, **kw)
+
+        records.clear()
+        globals()["sh"] = no_aftercare
+        try:
+            issues = f"repos/{ORG}/{SITE}/issues?state=all&sort=created&direction=desc"
+            routes = {f"{issues}&per_page=100&page=1": []}
+            routes[f"repos/{ORG}/gamma/releases?per_page=20"] = [release]
+            gh = RouteGitHub(routes)
+            res, _ = go(gh, task="hourly", repos="gamma", data=zdata)
+        finally:
+            globals()["sh"] = real_sh
+        return len(records), [r[2] for r in res if r[1] == "zenodo"]
+
+    count, prs = hourly_records(1)
+    check(
+        "zenodo: the hourly run records a recent first release's concept (#1407)",
+        count == 1 and len(prs) == 1 and prs[0]["branch"].startswith("org-bot/zenodo-"),
+    )
+    check(
+        "zenodo: the hourly run leaves a repository without a recent release alone (#1407)",
+        hourly_records(30) == (0, []),
+    )
+    refreshed.clear()
+    try:
+        hourly_records(1, answer="zenodo is down")
+        red = False
+    except Failure:
+        red = True
+    check(
+        "zenodo: a failed record turns the hourly run red, after org-sync's refresh (#1407)",
+        red and len(records) == 1 and len(refreshed) == 1,
     )
     gh = RouteGitHub({f"repos/{ORG}/nu/releases?per_page=20": []}, merge_queue=True)
     res, out = go(gh, task="release", data=ndata)  # the hourly group carries release-lock
