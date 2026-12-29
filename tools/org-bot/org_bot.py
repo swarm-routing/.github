@@ -75,12 +75,14 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
             that repository, for a person. An entry of a job's
             `dependencies: |` in benchmark-cell.yml that names a moved
             lock's repository moves to its commit (#1379); one at a commit
-            the lock did not have fails that repository. Its PR lives on
+            the lock did not have fails that repository. Only a job that calls
+            reusable-benchmark-cell.yml is read (#1388). Its PR lives on
             org-bot/release-lock, updated in place, and runs the consumer's
             CI like any PR: the merge queue lands it only when that CI is
             green, so a release that changes the consumer's outputs waits for
             a person. A lock that an open PR not from org-bot already changes
-            (a hand bump) is left alone. A PR whose branch is behind its base
+            (a hand bump) is left alone, and an older bot PR that carries it is
+            closed, also when the run fails. A PR whose branch is behind its base
             and red is rebuilt on the base at the next run. Hourly (with
             `release`), daily (`all`) and on each org-release event.
             ORG_BOT_RELEASES overrides where releases are read from.
@@ -643,16 +645,17 @@ def lock_files(clone):
 
 
 def cell_entries(lines):
-    """The lines of a workflow that are an entry of a job's `with: dependencies: |`,
-    as {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}."""
-    keys, entries, inside = [], {}, None
+    """The lines of a workflow that are an entry of the `with: dependencies: |` of a job
+    calling reusable-benchmark-cell.yml (another's input of that name is not a cell's,
+    #1388), as {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}."""
+    keys, entries, inside, cells = [], {}, None, set()
     for n, line in enumerate(lines):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip(" "))
         if inside is not None and indent > inside:
             if m := re.match(r"(\s*[^\s=]+=)([\w.-]+/[\w.-]+)@([^\s:]+)(.*)", line, re.S):
-                entries[n] = m
+                entries[n] = (keys[1][1], m)
             continue
         inside = None
         m = re.match(r"""\s*(["']?)([\w-]+)\1\s*:(.*)""", line)
@@ -662,7 +665,10 @@ def cell_entries(lines):
         path = [k for _, k in keys]
         if len(path) == 4 and path[0] == "jobs" and path[2:] == ["with", "dependencies"]:
             inside = indent if m[3].lstrip().startswith("|") else None
-    return entries
+        elif len(path) == 3 and path[0] == "jobs" and path[2] == "uses":
+            if "/reusable-benchmark-cell.yml@" in m[3].split(" #")[0]:
+                cells.add(path[1])
+    return {n: m for n, (job, m) in entries.items() if job in cells}
 
 
 def move_cell_deps(clone, before):
@@ -1092,6 +1098,40 @@ def delete_branch(gh, full, branch):
             raise
 
 
+def own_prs(gh, full, branch):
+    """The open PRs from the repository's own `branch`."""
+    return [
+        p
+        for p in pages(gh, f"repos/{full}/pulls?state=open&per_page=100")
+        if p["head"]["ref"] == branch and p["head"].get("repo", {}).get("full_name", full) == full
+    ]
+
+
+def close_pr(gh, full, pr, why):
+    gh.api(
+        "POST",
+        f"repos/{full}/issues/{pr['number']}/comments",
+        {"body": f"Closed by org-bot: {why}."},
+    )
+    gh.api("PATCH", f"repos/{full}/pulls/{pr['number']}", {"state": "closed"})
+    delete_branch(gh, full, pr["head"]["ref"])
+
+
+def close_held(gh, repo, held, dry_run):
+    """The release-lock run failed, so nothing rebuilds the bot's older PR: closed when it
+    carries a lock that a hand PR holds, or it could merge beside that PR (#1388)."""
+    full = f"{ORG}/{repo}"
+    for p in own_prs(gh, full, branch_for("release-lock", "")):
+        files = pages(gh, f"repos/{full}/pulls/{p['number']}/files?per_page=100", 30)
+        both = sorted(held.keys() & {f.get("filename") for f in files if isinstance(f, dict)})
+        if both and dry_run:
+            print(f"{repo} release-lock: would close #{p['number']}")
+        elif both:
+            why = "; ".join(f"{lock}: {held[lock]}" for lock in both)
+            close_pr(gh, full, p, f"a hand PR holds a lock it carries ({why})")
+            print(f"{repo} release-lock: closed #{p['number']}, a hand PR holds {', '.join(both)}")
+
+
 def close_stale(gh, repo, task, notes, dry_run):
     """Nothing to bump (every lock current, or held by a hand PR): an open bot PR on the
     task's fixed branch carries a bump that must not merge beside the hand PR, so it is
@@ -1102,20 +1142,10 @@ def close_stale(gh, repo, task, notes, dry_run):
     if dry_run:
         print(f"{repo} {task}: up to date")
         return None
-    mine = [
-        p
-        for p in pages(gh, f"repos/{full}/pulls?state=open&per_page=100")
-        if p["head"]["ref"] == branch and p["head"].get("repo", {}).get("full_name", full) == full
-    ]
+    mine = own_prs(gh, full, branch)
     for p in mine:
         why = "; ".join(held) or "every lock is already on its newest release"
-        gh.api(
-            "POST",
-            f"repos/{full}/issues/{p['number']}/comments",
-            {"body": f"Closed by org-bot: nothing left for it to bump ({why})."},
-        )
-        gh.api("PATCH", f"repos/{full}/pulls/{p['number']}", {"state": "closed"})
-        delete_branch(gh, full, branch)
+        close_pr(gh, full, p, f"nothing left for it to bump ({why})")
     print(f"{repo} {task}: up to date{closed_note(mine).replace('superseded', 'stale')}")
     return {"number": None, "closed": [p["number"] for p in mine]} if mine else None
 
@@ -1631,7 +1661,12 @@ def run(args, gh=None, clone_url=None):
                 sh(["git", "-C", clone, "checkout", "-q", "--detach", base_sha], env=env)
                 if task == "release-lock" and lock_files(clone):
                     held = held_locks(gh, f"{ORG}/{repo}", lock_files(clone))
-                    notes = generate(task, repo, clone, data, [], skip=held)
+                    try:
+                        notes = generate(task, repo, clone, data, [], skip=held)
+                    except (Failure, OSError, UnicodeError):
+                        if held:
+                            close_held(gh, repo, held, dry_run)
+                        raise
                 else:
                     notes = generate(task, repo, clone, data, [])
                 if notes is None:
@@ -3295,6 +3330,7 @@ def self_test():
     cell = (
         "jobs:\n"
         "  cell:\n"
+        "    uses: swarm-routing/.github/.github/workflows/reusable-benchmark-cell.yml@main # x\n"
         "    with:\n"
         f"      dependencies: | # was {nt_repo}@{'b' * 40}\n"
         f"        swarm-core=swarm-routing/swarm-adapter-ns3@{'a' * 40}\n"
@@ -3368,6 +3404,16 @@ def self_test():
     check(
         "release-lock: a `dependencies` literal under env is not the cell's",
         moved_cell(env_text, nt) == ([], env_text),
+    )
+    ci_job = (
+        "  ci:\n    with:\n      dependencies: |\n"
+        f"        routing-bench={nt_repo}@v1.0.0\n"
+        "    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@main # not reusable-benchmark-cell.yml@x\n"
+    )
+    check(
+        "release-lock: another reusable workflow's `dependencies` is not the cell's (#1388)",
+        moved_cell(cell + ci_job, nt)[1] == cell.replace(f"@{B}:", f"@{D}:") + ci_job
+        and moved_cell("jobs:\n" + ci_job, nt) == ([], "jobs:\n" + ci_job),
     )
     twice = cell.replace("        other=", f"        more={nt_repo}@{B}\n        other=")
     check(
@@ -3631,6 +3677,40 @@ def self_test():
         "release-lock: the bot's open bump closes once a hand PR holds the lock (#481)",
         ("PATCH", f"repos/{ORG}/xi/pulls/42", {"state": "closed"}) in gh.calls
         and "closed #42 as stale" in out,
+    )
+
+    def failing_generate(task, repo, clone, data_, out, skip=None):
+        raise Failure("another lock's cell cannot be updated")
+
+    def failed_run(bot_files, dry=False):
+        """The writes and the error of a run that fails while the hand PR holds the lock."""
+        files = f"repos/{ORG}/xi/pulls/{{}}/files?per_page=100&page=1"
+        gh = RouteGitHub(
+            {
+                files.format(7): [{"filename": "ns3-tools.lock"}],
+                files.format(42): [{"filename": f} for f in bot_files],
+            },
+            open_prs=[hand, xbot],
+        )
+        globals()["generate"] = failing_generate
+        error = ""
+        try:
+            go(gh, dry=dry, task="release-lock", data=xdata)
+        except Failure as e:
+            error = str(e)
+        finally:
+            globals()["generate"] = real_generate
+        return [c for c in gh.calls if c[0] not in ("GET", "GRAPHQL")], error
+
+    closed = ("PATCH", f"repos/{ORG}/xi/pulls/42", {"state": "closed"})
+    calls, error = failed_run(["ns3-tools.lock", "other.lock"])
+    check(
+        "release-lock: a failed run closes the bot's PR that carries a held lock (#1388)",
+        closed in calls and "1 repositories failed: xi" in error,
+    )
+    check(
+        "release-lock: a failed run leaves a bot PR without the held lock, and writes nothing dry",
+        failed_run(["other.lock"])[0] == [] and failed_run(["ns3-tools.lock"], True)[0] == [],
     )
     # #429-style carry: drifted templates ride along, the org-sync PR stays open
     sync_pr = {
