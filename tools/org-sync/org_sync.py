@@ -2272,7 +2272,7 @@ def orphans(cfg, repo_dir):
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
     for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
-        text = read(os.path.join(repo_dir, path))
+        text = None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
         if text is None:
             continue
         for name in block_names(text, path):
@@ -2449,10 +2449,21 @@ def pinned_json_template(repo_dir, name):
     return doc if isinstance(doc, dict) else None
 
 
+def outside(repo_dir, path):
+    """Where `path` really is when a symlink (the file or a parent directory)
+    takes it out of the repository, else None (#102)."""
+    root = os.path.realpath(repo_dir)
+    target = os.path.realpath(os.path.join(repo_dir, path))
+    return None if os.path.commonpath([root, target]) == root else target
+
+
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
     unchanged, adopt, conflict, missing."""
     kind, path, src, name = item
+    away = outside(repo_dir, path)
+    if away:
+        return "conflict", None, f"resolves outside the repository ({away}); left alone"
     full = os.path.join(repo_dir, path)
     cur = read(full)
     if kind == "refs":
@@ -2806,6 +2817,8 @@ def untouched_seeds(cfg, repo_dir):
         if item[0] != "seed":
             continue
         path = item[1]
+        if outside(repo_dir, path):
+            continue
         cur = read(os.path.join(repo_dir, path))
         if cur is None or os.path.islink(os.path.join(repo_dir, path)):
             continue
@@ -2833,6 +2846,10 @@ def label(item):
 
 
 def write(repo_dir, path, text):
+    # the last guard for every command; apply skips such an item as a conflict first
+    away = outside(repo_dir, path)
+    if away:
+        sys.exit(f"org-sync: {path} resolves outside the repository ({away}); not written")
     full = os.path.join(repo_dir, path)
     os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
     with open(full, "w", encoding="utf-8") as f:
@@ -3369,9 +3386,8 @@ def cmd_reseed(a):
         return 2
     # the seed path is the org's, but a symlink in the repo (the file or a parent
     # directory) could still point it outside: never read or write through one
-    root = os.path.realpath(a.repo)
-    target = os.path.realpath(os.path.join(a.repo, path))
-    if os.path.commonpath([root, target]) != root:
+    target = outside(a.repo, path)
+    if target:
         print(f"org-sync: {path} resolves outside the repository ({target}); not reseeded")
         return 2
     item = next(i for i in items(cfg) if i[0] == "seed" and i[1] == path)
@@ -3419,8 +3435,7 @@ def citation_refs(repo_dir):
     """(new CITATION.cff text or None when nothing applies, why): CITATION.cff with
     only its `references:` block rendered from docs/references.bib."""
     path = os.path.join(repo_dir, CITATION)
-    root = os.path.realpath(repo_dir)
-    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+    if outside(repo_dir, CITATION):
         sys.exit(f"org-sync: {CITATION} resolves outside the repository; not touched")
     cur = read(path)
     if cur is None:
