@@ -28,7 +28,7 @@ The MIT option is only real while three things hold, so this gate checks them:
    do not count against the five-line window;
 4. a C++ file under a core root includes nothing from outside it: angle
    includes are C++ standard-library headers, quote includes resolve to a
-   file under the same core root. A ``core/`` file that pulled in an ns-3
+   file under the same core root, and an include by macro is refused. A ``core/`` file that pulled in an ns-3
    header would bind the whole core to GPL. A core built on another
    repository's dual-licensed core (a protocol's ``core/`` on swarm-core's)
    names that checkout with ``--core-dep DIR``: a quote include may then also

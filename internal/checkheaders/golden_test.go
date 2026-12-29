@@ -8,8 +8,8 @@ package checkheaders
 // written by testdata/gen_golden.py from tools/checks/check-headers.py at
 // 864d9b1, the byte-identical proof of #531. Both are deleted (#578): the
 // generator only meant something against the Python reference, so the
-// goldens stay frozen as the Python wrote them (`git show 328d5d4:<path>`
-// recovers both). A deliberate change of output rewrites them with
+// goldens stay as the Python wrote them (`git show 328d5d4:<path>` recovers
+// both), but for #121's include rule. A deliberate change rewrites them with
 //
 //	go test ./internal/checkheaders/ -run Golden -update
 //
@@ -196,19 +196,22 @@ func TestGolden(t *testing.T) {
 		}()
 	}
 
+	if *update {
+		g.SelfTest = make([]selfTestGolden, len(SelfTestCases))
+	}
 	if len(g.SelfTest) != len(SelfTestCases) {
-		t.Fatalf("%d self-test cases, the Python tool had %d", len(SelfTestCases), len(g.SelfTest))
+		t.Fatalf("%d self-test cases, golden.json has %d", len(SelfTestCases), len(g.SelfTest))
 	}
 	known := func(p string) bool { return SelfTestKnown[p] }
 	for i, c := range SelfTestCases {
 		got := CheckFile(c.Rel, c.Text, SelfTestRules, known, nil)
 		if *update {
-			g.SelfTest[i].Findings = append([]string{}, got...)
+			g.SelfTest[i] = selfTestGolden{c.Label, c.Fire, append([]string{}, got...)}
 			continue
 		}
 		want := g.SelfTest[i]
 		if want.Label != c.Label || want.Fire != c.Fire {
-			t.Errorf("case %d is %q (fire %v), the Python's %q (fire %v)", i, c.Label, c.Fire, want.Label, want.Fire)
+			t.Errorf("case %d is %q (fire %v), golden.json's %q (fire %v)", i, c.Label, c.Fire, want.Label, want.Fire)
 		}
 		if len(got) != 0 || len(want.Findings) != 0 {
 			if !reflect.DeepEqual(got, want.Findings) {

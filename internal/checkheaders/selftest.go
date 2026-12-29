@@ -28,7 +28,7 @@ var SelfTestRules = Rules{
 // SelfTestKnown are the files that exist for the self-test's include cases.
 var SelfTestKnown = map[string]bool{"core/include/x/a.h": true, "core/src/b.h": true}
 
-// SelfTestCases are the Python tool's self-test cases, in its order.
+// SelfTestCases are the Python tool's self-test cases, in its order, then #121's.
 var SelfTestCases = func() []Case {
 	const h = "// Copyright (c) 2026 X\n"
 	org := OrgCopyright
@@ -62,6 +62,15 @@ var SelfTestCases = func() []Case {
 			"// SPDX-License-Identifier: GPL-2.0-or-later\n", true, "contributor with an inexact SPDX"},
 		{"ns3/model/a.cc", strings.Repeat("\n", 4) +
 			"// Copyright (c) 2027 Ada Lovelace\n// SPDX-License-Identifier: GPL-2.0-only\n", true, "one copyright line keeps the five-line window"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include <filesystem>\n#include <cuchar>\n", false, "C++20 headers"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#  include <span>\n#\tinclude \"x/a.h\"\n", false, "clean spaced includes"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#  include <ns3/node.h>\n", true, "ns-3 include with spaces after the #"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n #\tinclude \"ns3/node.h\"\n", true, "ns-3 include with a tab after the #"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n%: include <ns3/node.h>\n", true, "ns-3 include by digraph"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include_next <ns3/node.h>\n", true, "ns-3 include_next"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include NS3_NODE_H\n", true, "include by macro"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include/**/<ns3/node.h>\n", true, "include behind a comment"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#included <ns3/node.h>\n", false, "not an include directive"},
 	}
 }()
 

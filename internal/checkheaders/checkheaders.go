@@ -3,9 +3,8 @@
 
 // Package checkheaders is the licence-header gate for swarm-routing repos
 // (AntHocNet's rules, ADR-0028), the Go port of the former tools/checks/check-headers.py
-// (#531), byte for byte: the same findings, output and exit codes for the
-// same arguments and tree. The rules are in help.txt (the Python tool's
-// docstring, which its --help prints).
+// (#531). It started byte for byte the same; #121 then closed holes of the
+// include rule. The rules are in help.txt, which --help prints.
 package checkheaders
 
 import (
@@ -42,19 +41,27 @@ var (
 	copyrightRE    = regexp.MustCompile(`^` + sp + `*(?://|#)` + sp + `*Copyright \(c\) ` + dig + `{4}(?:-` + dig + `{4})? ` + nsp)
 	orgCopyrightRE = regexp.MustCompile(`^` + sp + `*(?://|#)` + sp + `*Copyright \(c\) ` + dig + `{4}(?:-` + dig + `{4})? ` +
 		`Daniel Joppi \(https://github\.com/swarm-routing\)` + sp + `*$`)
+	// an include directive in any spelling the preprocessor takes on one line:
+	// spaces around the `#`, its digraph `%:`, GNU's include_next (#121)
+	includeRE = regexp.MustCompile(`^` + sp + `*(?:#|%:)` + sp + `*include(?:_next)?\b(.*)$`)
 )
 
-// StdHeaders are the C++ standard-library headers a core may include with <...>.
+// StdHeaders are the C++ standard-library headers a core may include with
+// <...>: C++20's, <codecvt> (deprecated, still shipped) and the C++23 ones in
+// use (<expected>).
 var StdHeaders = func() map[string]bool {
 	m := map[string]bool{}
 	for _, h := range strings.Fields(`
-algorithm any array atomic bit bitset cassert cctype cerrno cfloat charconv chrono
-cinttypes climits clocale cmath compare complex concepts condition_variable csignal
-cstdarg cstddef cstdint cstdio cstdlib cstring ctime cwchar deque exception expected
-format forward_list fstream functional initializer_list iomanip ios iosfwd iostream
-istream iterator limits list locale map memory mutex new numbers numeric optional
-ostream queue random ranges ratio regex set shared_mutex source_location span sstream
-stack stdexcept streambuf string string_view system_error thread tuple type_traits
+algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat
+charconv chrono cinttypes climits clocale cmath codecvt compare complex concepts
+condition_variable coroutine csetjmp csignal cstdarg cstddef cstdint cstdio cstdlib
+cstring ctime cuchar cwchar cwctype deque exception execution expected filesystem
+format forward_list fstream functional future initializer_list iomanip ios iosfwd
+iostream istream iterator latch limits list locale map memory memory_resource mutex
+new numbers numeric optional ostream queue random ranges ratio regex
+scoped_allocator semaphore set shared_mutex source_location span sstream stack
+stdexcept stop_token streambuf string string_view syncstream system_error thread
+tuple type_traits
 typeindex typeinfo unordered_map unordered_set utility valarray variant vector version
 `) {
 		m[h] = true
@@ -199,11 +206,11 @@ func includeFindings(rel, text, root string, exists, depOK func(string) bool) []
 	var out []string
 	here := pyParent(rel)
 	for n, line := range strings.Split(text, "\n") {
-		s := pyStrip(line)
-		if !strings.HasPrefix(s, "#include") {
+		m := includeRE.FindStringSubmatch(line)
+		if m == nil {
 			continue
 		}
-		target := pyStrip(s[len("#include"):])
+		target := pyStrip(m[1])
 		switch {
 		case strings.HasPrefix(target, "<"):
 			name := target[1:]
@@ -236,6 +243,9 @@ func includeFindings(rel, text, root string, exists, depOK func(string) bool) []
 				out = append(out, rel+":"+itoa(n+1)+`: "`+name+`" does not resolve to a file under `+root+
 					" or to a dual-licensed file of a --core-dep — "+root+" includes nothing from outside it")
 			}
+		default:
+			out = append(out, rel+":"+itoa(n+1)+": "+root+
+				" must name what it includes as <...> or \"...\", not '"+target+"'")
 		}
 	}
 	return out
