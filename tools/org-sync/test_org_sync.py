@@ -2041,6 +2041,23 @@ for argv in (("apply", d), ("apply", d, "--force", "all")):
         f"{name} writes and creates nothing outside the repository",
     )
 check(run("check", d)[0] == 1, "check is red on a path symlinked outside the repository")
+# what the config, the badges and the references read first is not read there either
+for name in ("release.yml", "bad.yml", "references.bib"):
+    with open(os.path.join(away, name), "wb") as f:
+        f.write(b"\xff\xfe")
+os.makedirs(os.path.join(d, "docs"), exist_ok=True)
+refs_bib = os.path.join(d, "docs/references.bib")
+if os.path.exists(refs_bib):
+    os.remove(refs_bib)
+os.symlink(os.path.join(away, "references.bib"), refs_bib)
+rc, out = run("plan", d)
+check(
+    rc == 0 and "conflict  docs/references.bib: resolves outside the repository" in out,
+    "a file outside the repository that is no text is a conflict, never read",
+)
+os.remove(refs_bib)
+for name in ("release.yml", "bad.yml", "references.bib"):
+    os.remove(os.path.join(away, name))
 os.remove(rabbit)
 write(rabbit, kept_rabbit)
 os.remove(flows)
