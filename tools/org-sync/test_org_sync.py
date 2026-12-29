@@ -2676,6 +2676,13 @@ check(
     "a newer commit that renders nothing new leaves the lock alone (no refresh PR)",
 )
 check(run("check", dk)[0] == 0, "the lock is not drift")
+title = os.path.join(dk, ".github/workflows/pr-title.yml")
+check(
+    "  title:\n    uses: swarm-routing/.github/.github/workflows/reusable-pr-title.yml@" + SHA_A
+    in read(title)
+    and "  merge_group:" in read(title),
+    "the PR-title caller keeps the required check's name, `title / title`, in the queue too (#131)",
+)
 write(os.path.join(dk, ".github/workflows/dco.yml"), "hand edit\n")
 err = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):

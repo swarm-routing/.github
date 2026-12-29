@@ -2115,6 +2115,8 @@ def items(cfg):
         ("targets", "Makefile", None, "targets"),
         ("file", ".github/workflows/org-sync.yml", "workflows/org-sync.yml", None),
         ("file", ".github/workflows/dco.yml", "workflows/dco.yml", None),
+        # the PR-title check `title / title` (#131); AntHocNet skips it for its own job
+        ("file", ".github/workflows/pr-title.yml", "workflows/pr-title.yml", None),
         ("file", ".github/workflows/review-gate.yml", "workflows/review-gate.yml", None),
         ("file", ".github/workflows/scorecard.yml", "workflows/scorecard.yml", None),
         # a push that changes the Best Practices evidence asks org-bot to

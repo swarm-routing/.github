@@ -31,6 +31,7 @@ skip = [
   "Makefile#targets",
   ".github/workflows/org-sync.yml",
   ".github/workflows/dco.yml",
+  ".github/workflows/pr-title.yml",
   ".github/workflows/review-gate.yml",
   ".github/workflows/scorecard.yml",
   ".github/workflows/bestpractices-evidence.yml",
