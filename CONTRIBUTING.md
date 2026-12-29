@@ -609,7 +609,7 @@ defaults in `templates/agents/agent-defaults.md`).
   and for CodeRabbit's review (below), squash-merges with the title `<PR title> (#n)`, and only then moves on to
   that repository's next PR. It never merges while a required check is
   missing on the head, and stops and reports on a failing one (or a workflow
-  that ended in `startup_failure`, while one is missing), on a red `dco`, an unresolved review thread, a conflict, a draft or a refusal, and never
+  that ended in `startup_failure`, while one is missing), on a red `dco` (it waits for a missing one on an outside contributor's PR), an unresolved review thread, a conflict, a draft or a refusal, and never
   reruns a check or resolves a thread itself (`--dry-run` says what it would
   do). Never force-push a branch someone else pushed. A behind `bot/release` PR is the exception:
   dispatch `bump` again (Cutting a release). A red or

@@ -22,7 +22,8 @@ thread under it:
   (fail > pending > pass; `none` when nothing reported; of each check name the
   latest run), then the count of each conclusion and the names of the failed checks. Where the base branch's
   rules require checks, only those and `dco` (red only on an outside
-  contributor's commit) make the verdict: a failed one of the others is
+  contributor's commit, and `missing` on such a PR until it has run) make the
+  verdict: a failed one of the others is
   printed as `advisory=<names>` and holds nothing (#196). A workflow run on the
   head whose latest attempt ended in `startup_failure` (`actions/runs?head_sha=`)
   creates no check run, so it is read from the runs and counted as failed,
@@ -393,11 +394,22 @@ def gates(name, required):
     return not required or name in required or bool(re.match(r"dco(?: |$)", name or ""))
 
 
-def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
+OUTSIDE = {"CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN", "NONE"}
+
+
+def owed(pr):
+    """The check an outside contributor's PR owes though no rule requires it: its
+    `dco / dco` (dco.yml, in every templated repository) must have run."""
+    outside = pr.get("author_association") in OUTSIDE
+    return {"dco / dco"} if outside and (pr.get("user") or {}).get("type") != "Bot" else set()
+
+
+def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False, extra=frozenset()):
     """The verdict over the checks that hold a merge (gates()), the count of each
     conclusion, the names of the failed ones (`advisory`: those that hold none)
-    and the required checks that have not reported on the head. With
-    `skip_coderabbit`, CodeRabbit's own check run is left out unless required
+    and the required checks, and those of `extra` (owed()), that have not
+    reported on the head. With `skip_coderabbit`, CodeRabbit's own check run is
+    left out unless required
     (`wait --review` waits for the review separately)."""
     counts, failed, advisory, seen, pending = Counter(), [], [], set(), False
     for name, run in latest_runs(gh, repo, sha).items():
@@ -420,7 +432,7 @@ def ci_summary(gh, repo, sha, required=frozenset(), skip_coderabbit=False):
         pending = pending or (held and state == "pending")
         if state in FAILED:
             (failed if held else advisory).append(s.get("context") or "?")
-    missing = sorted(set(required) - seen)
+    missing = sorted((set(required) | set(extra)) - seen)
     for name in startup_failures(gh, repo, sha):
         counts["startup_failure"] += 1
         # it may be the workflow that owes a missing required check
@@ -535,7 +547,7 @@ def pr_state(gh, repo, number, cache=None, skip_coderabbit=False):
         "mergeable": pr.get("mergeable"),
         "mergeable_state": pr.get("mergeable_state") or "unknown",
         "created_at": pr.get("created_at"),
-        "ci": ci_summary(gh, repo, sha, required, skip_coderabbit),
+        "ci": ci_summary(gh, repo, sha, required, skip_coderabbit, owed(pr)),
         "unresolved": None if ts is None else len(ts),
         "threads": ts or [],
         "base": base,
@@ -813,10 +825,11 @@ def required_checks(gh, repo, base, cache):
     return branch_rules(gh, repo, base, cache)[0]
 
 
-def head_checks(gh, repo, sha, required):
+def head_checks(gh, repo, sha, required, extra=frozenset()):
     """{failed, pending, advisory} names on the head: the latest run per check
-    name, the commit statuses, and a required check that has not reported counts
-    as pending. `advisory`: a red or pending check that holds no merge (gates())."""
+    name, the commit statuses, and a required check, or one of `extra`, that has
+    not reported counts as pending. `advisory`: a red or pending check that holds
+    no merge (gates())."""
     seen, failed, pending = set(), [], []
     for name, run in latest_runs(gh, repo, sha).items():
         if is_coderabbit(run) and name not in required:
@@ -837,7 +850,7 @@ def head_checks(gh, repo, sha, required):
     advisory += [f"{n} pending" for n in sorted(pending) if not gates(n, required)]
     failed = [n for n in failed if gates(n, required)]
     pending = [n for n in pending if gates(n, required)]
-    missing = sorted(required - seen)
+    missing = sorted((required | extra) - seen)
     pending += [f"{name} (not reported)" for name in missing]
     for name in startup_failures(gh, repo, sha):  # it may owe the missing check
         (failed if missing or gates(name, required) else advisory).append(name)
@@ -1163,7 +1176,7 @@ def merge_step(gh, job, dry_run, cache, out, review_wait=0, age=lambda pr: 0, up
         return ("stopped", "conflict")
     base = (pr.get("base") or {}).get("ref") or "main"
     required, strict, queue = branch_rules(gh, repo, base, cache)
-    ci = head_checks(gh, repo, job.sha, required)
+    ci = head_checks(gh, repo, job.sha, required, owed(pr))
     if ci["failed"]:
         return ("stopped", "failing: " + ", ".join(ci["failed"]))
     release = (pr.get("head") or {}).get("ref") == "bot/release"
@@ -2389,6 +2402,27 @@ def self_test():
         "merge: a dco workflow that never started stops, whatever else passed",
         rc == 1 and not gh.puts and got == ["failing: dco (startup_failure)"],
     )
+    for who, kind, waits in (
+        ("NONE", "User", True),
+        ("CONTRIBUTOR", "User", True),
+        ("CONTRIBUTOR", "Bot", False),
+        ("MEMBER", "User", False),
+    ):
+        author = {"author_association": who, "user": {"login": "x", "type": kind}}
+        gh = SimGitHub({("alpha", 13): author}, required={"alpha": ["ci"]})
+        ci = pr_state(gh, "swarm-routing/alpha", 13)["ci"]
+        check(
+            f"list: without a dco run, a PR by {who} ({kind}): {ci['verdict']}",
+            (ci["verdict"], ci["missing"])
+            == (("pending", ["dco / dco"]) if waits else ("pass", [])),
+        )
+        rc, out, _ = merge(["alpha#13"], gh, timeout=180)
+        check(
+            f"merge: without a dco run, a PR by {who} ({kind}) {'waits' if waits else 'merges'}",
+            (rc == 2 and not gh.puts and "waiting: 1 pending (dco / dco (not reported))" in out)
+            if waits
+            else rc == 0,
+        )
     rc, got, gh = one([], runs={"d" * 40: [started]})
     check(
         "merge: a startup failure stops while a required check is missing",
