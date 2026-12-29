@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+#
+# A core and its tests in Release with -fPIC, as vcpkg's x64-linux toolchain
+# compiles the port (#922). Run by action.yml, from the repository's root:
+#
+#   core-release.sh SOURCE [TOOLCHAIN [INSTALLED_DIR]]
+#   core-release.sh --self-test     # needs cmake and a C++ compiler
+#
+# A composite step takes no timeout-minutes, so each command has its own cap.
+set -euo pipefail
+
+build() {  # SOURCE [TOOLCHAIN [INSTALLED_DIR]]
+  local out=build/core-release args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-fPIC)
+  if [ -n "${2:-}" ]; then
+    args+=("-DCMAKE_TOOLCHAIN_FILE=$2" "-DVCPKG_INSTALLED_DIR=$(realpath -m "${3:-build/vcpkg_installed}")")
+  fi
+  timeout 300 cmake -S "$1" -B "$out" "${args[@]}"
+  timeout 600 cmake --build "$out" -j "$(nproc)"
+  timeout 300 ctest --test-dir "$out" --output-on-failure --no-tests=error
+}
+
+self_test() {
+  local tmp
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064  # tmp is this call's
+  trap "rm -rf '$tmp'" EXIT
+  try() {  # name want(pass|fail) source-text cmake-line; the log is $tmp/log
+    local got=pass
+    rm -rf "$tmp/repo"; mkdir -p "$tmp/repo/core"
+    printf '%s\n' "$3" > "$tmp/repo/core/t.cc"
+    printf '%s\n' 'cmake_minimum_required(VERSION 3.20)' 'project(t LANGUAGES CXX)' 'enable_testing()' \
+      'add_executable(t t.cc)' 'target_compile_options(t PRIVATE -Wall -Werror)' "$4" > "$tmp/repo/core/CMakeLists.txt"
+    (cd "$tmp/repo"; "$self" core ${5:+"$5"}) > "$tmp/log" 2>&1 || got=fail
+    [ "$got" = "$2" ] || { echo "self-test: FAIL $1: $got"; tail -20 "$tmp/log"; exit 1; }
+  }
+  local self flags test='add_test(NAME t COMMAND t)'
+  self=$(realpath "$0")
+  flags='#if !defined(__PIC__) || defined(__PIE__) || !defined(NDEBUG) || !defined(__OPTIMIZE__)
+#error not the flags of the port
+#endif'
+  try "the port's flags" pass "$flags
+int main() {}" "$test"
+  try "a warning is an error" fail 'int main() { int unused; }' "$test"
+  try "a failing test" fail 'int main() { return 1; }' "$test"
+  try "no test" fail 'int main() {}' ''
+  grep -q 'No tests were found' "$tmp/log" || { echo "self-test: FAIL no test: another reason"; exit 1; }
+  # shellcheck disable=SC2016  # CMake expands it
+  echo 'message(STATUS "installed: ${VCPKG_INSTALLED_DIR}")' > "$tmp/chain.cmake"
+  try "vcpkg's toolchain" pass 'int main() {}' "$test" "$tmp/chain.cmake"
+  grep -q "installed: $(realpath "$tmp")/repo/build/vcpkg_installed" "$tmp/log" || { echo "self-test: FAIL the toolchain is not used"; exit 1; }
+  echo "self-test: PASS"
+}
+
+case ${1:-} in
+  --self-test) self_test ;;
+  '' | -*) echo "usage: core-release.sh SOURCE [TOOLCHAIN [INSTALLED_DIR]] | --self-test" >&2; exit 2 ;;
+  *) build "$@" ;;
+esac

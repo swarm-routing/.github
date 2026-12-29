@@ -125,6 +125,8 @@ jobs:
           bash .github/actions/org-file/org-file.sh --check
       - name: smoke-round self-test (.github/actions/smoke-round)
         run: bash .github/actions/smoke-round/round.sh --self-test
+      - name: core-release self-test (.github/actions/core-release)
+        run: bash .github/actions/core-release/core-release.sh --self-test
       - name: Forms, labels, style parse
         run: |
           python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('ISSUE_TEMPLATE/*.yml')]"
