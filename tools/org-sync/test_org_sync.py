@@ -1512,8 +1512,16 @@ check(
     rc == 1 and "AGENTS.md#org-rules" in out,
     "an edit inside a managed section fails check, naming it",
 )
+check(
+    "\n  -9. **Something shipped" in out and "\n  +9. **Nothing shipped" in out,
+    "... and showing the edited line and the template's (#9)",
+)
 run("apply", d)
 check(run("check", d)[0] == 0, "apply restores the managed section")
+
+long = org_sync.drift_diff("a\n" * 50, "b\n" * 50)
+check(len(long) == 41 and long[-1] == "... 63 more line(s)", "a long diff is cut, saying how much")
+check(org_sync.drift_diff(None, "x") == [], "a missing file prints no diff")
 
 # 3. Repo text outside the markers survives apply.
 edit(d, "AGENTS.md", "## What this repo is\n", "## What this repo is\n\nLOCAL NOTE\n")

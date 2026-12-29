@@ -3255,6 +3255,19 @@ def drift_key(item, status):
     return ("orphan " if status == "orphan" else "") + label(item)
 
 
+def drift_diff(old, new, cap=40):
+    """What `apply` would change, for a reader of the CI log: at most `cap`
+    lines. Nothing for a missing file: its whole text would be the diff."""
+    if old is None or new is None:
+        return []
+    d = list(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), "this repository", "org template", lineterm="", n=1
+        )
+    )
+    return d[:cap] + ([f"... {len(d) - cap} more line(s)"] if len(d) > cap else [])
+
+
 def cmd_check(a):
     cfg = load_config(a.repo)
     # each listed host's module directory, in the checked tree itself (#260); not in
@@ -3268,11 +3281,11 @@ def cmd_check(a):
             file=sys.stderr,
         )
         return 1
-    drift = [
-        (item, status, detail)
-        for item, status, _, detail in plan(cfg, a.repo)
-        if status != "unchanged"
-    ]
+    drift, news = [], {}
+    for item, status, new, detail in plan(cfg, a.repo):
+        if status != "unchanged":
+            drift.append((item, status, detail))
+            news[label(item)] = new
     warned = 0
     if a.changed_only and drift:
         changes = pr_changes(a.repo, a.changed_only)
@@ -3297,6 +3310,8 @@ def cmd_check(a):
         drift = own
     for item, status, detail in drift:
         print(f"drift     {label(item)}: {status}" + (f" ({detail})" if detail else ""))
+        for line in drift_diff(read(os.path.join(a.repo, item[1])), news[label(item)]):
+            print(f"  {line}")
     if drift:
         print(
             f"org-sync: {len(drift)} item(s) differ from swarm-routing/.github templates; "
