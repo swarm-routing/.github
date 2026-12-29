@@ -648,7 +648,7 @@ def cell_entries(lines):
     """The lines of a workflow that are an entry of the `with: dependencies: |` of a job
     calling reusable-benchmark-cell.yml (another's input of that name is not a cell's,
     #1388), as {line number: match of `<name>=`, `<owner/repo>`, `<ref>` and the rest}."""
-    keys, entries, inside, cells = [], {}, None, set()
+    keys, entries, inside, uses, called = [], {}, None, None, {}
     for n, line in enumerate(lines):
         if not line.strip():
             continue
@@ -657,6 +657,10 @@ def cell_entries(lines):
             if m := re.match(r"(\s*[^\s=]+=)([\w.-]+/[\w.-]+)@([^\s:]+)(.*)", line, re.S):
                 entries[n] = (keys[1][1], m)
             continue
+        if uses is not None and indent > uses:  # the value on the lines after `uses:`
+            called[keys[1][1]] += " " + re.split(r"(?:^|\s)#", line)[0].strip()
+            continue
+        uses = None
         inside = None
         m = re.match(r"""\s*(["']?)([\w-]+)\1\s*:(.*)""", line)
         if not m:
@@ -666,9 +670,10 @@ def cell_entries(lines):
         if len(path) == 4 and path[0] == "jobs" and path[2:] == ["with", "dependencies"]:
             inside = indent if m[3].lstrip().startswith("|") else None
         elif len(path) == 3 and path[0] == "jobs" and path[2] == "uses":
-            if "/reusable-benchmark-cell.yml@" in m[3].split(" #")[0]:
-                cells.add(path[1])
-    return {n: m for n, (job, m) in entries.items() if job in cells}
+            uses, called[path[1]] = indent, re.split(r"\s#", m[3])[0]
+    # a local path (`./.github/workflows/...`) has no `@<ref>`
+    cell = re.compile(r"""/reusable-benchmark-cell\.yml(?:@|["'\s]|$)""")
+    return {n: m for n, (job, m) in entries.items() if cell.search(called.get(job, ""))}
 
 
 def move_cell_deps(clone, before):
@@ -1659,20 +1664,25 @@ def run(args, gh=None, clone_url=None):
                 sh(["git", "-C", clone, "checkout", "-q", "--", "."], env=env)
                 sh(["git", "-C", clone, "clean", "-qfd"], env=env)
                 sh(["git", "-C", clone, "checkout", "-q", "--detach", base_sha], env=env)
+                held = {}
                 if task == "release-lock" and lock_files(clone):
                     held = held_locks(gh, f"{ORG}/{repo}", lock_files(clone))
-                    try:
+                try:
+                    if held:
                         notes = generate(task, repo, clone, data, [], skip=held)
-                    except (Failure, OSError, UnicodeError):
-                        if held:
+                    else:
+                        notes = generate(task, repo, clone, data, [])
+                    if notes is None:
+                        continue
+                    notes = carry(task, repo, clone, data, notes)
+                    pr = propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle)
+                except (Failure, OSError, UnicodeError):
+                    if held:
+                        try:
                             close_held(gh, repo, held, dry_run)
-                        raise
-                else:
-                    notes = generate(task, repo, clone, data, [])
-                if notes is None:
-                    continue
-                notes = carry(task, repo, clone, data, notes)
-                pr = propose(gh, repo, task, clone, notes, env, dry_run, run_url, throttle)
+                        except Failure as e:  # said beside the run's own error, not for it
+                            print(f"{repo} release-lock: the bot's older PR is not closed: {e}")
+                    raise
                 results.append((repo, task, pr))
                 if task == "release-aftercare" and released.get(repo):
                     results.append(
@@ -1840,6 +1850,9 @@ def self_test():
         try:
             with contextlib.redirect_stdout(out):
                 res = run(ns, gh=gh, clone_url=clone_url)
+        except Failure as e:
+            e.said = out.getvalue()
+            raise
         finally:
             if old is None:
                 os.environ.pop("ORG_BOT_TOKEN", None)
@@ -3415,6 +3428,18 @@ def self_test():
         moved_cell(cell + ci_job, nt)[1] == cell.replace(f"@{B}:", f"@{D}:") + ci_job
         and moved_cell("jobs:\n" + ci_job, nt) == ([], "jobs:\n" + ci_job),
     )
+    ref = "swarm-routing/.github/.github/workflows/reusable-benchmark-cell.yml@main # x"
+    for form in (
+        "./.github/workflows/reusable-benchmark-cell.yml",
+        f'"{ref[:-4]}" # x',
+        f">-\n      {ref[:-4]}",
+        f"\n      # a comment\n      {ref}",
+    ):
+        text = cell.replace(ref, form)
+        check(
+            f"release-lock: a cell called as `uses: {form}` is read (#1388)",
+            text != cell and moved_cell(text, nt)[1] == text.replace(f"@{B}:", f"@{D}:"),
+        )
     twice = cell.replace("        other=", f"        more={nt_repo}@{B}\n        other=")
     check(
         "release-lock: two locks of one repository move all its entries",
@@ -3679,11 +3704,12 @@ def self_test():
         and "closed #42 as stale" in out,
     )
 
-    def failing_generate(task, repo, clone, data_, out, skip=None):
-        raise Failure("another lock's cell cannot be updated")
+    def failing(*args, **kw):
+        raise Failure("the step's own error")
 
-    def failed_run(bot_files, dry=False):
-        """The writes and the error of a run that fails while the hand PR holds the lock."""
+    def failed_run(bot_files, dry=False, step="generate", refuse=None):
+        """The writes, the error and the output of a run whose `step` fails while the hand
+        PR holds the lock; GitHub refuses the method `refuse`."""
         files = f"repos/{ORG}/xi/pulls/{{}}/files?per_page=100&page=1"
         gh = RouteGitHub(
             {
@@ -3692,21 +3718,33 @@ def self_test():
             },
             open_prs=[hand, xbot],
         )
-        globals()["generate"] = failing_generate
-        error = ""
+        api = gh.api
+        gh.api = lambda method, *a, **kw: (failing if method == refuse else api)(method, *a, **kw)
+        real, globals()[step] = globals()[step], failing
+        error = said = ""
         try:
             go(gh, dry=dry, task="release-lock", data=xdata)
         except Failure as e:
-            error = str(e)
+            error, said = str(e), e.said
         finally:
-            globals()["generate"] = real_generate
-        return [c for c in gh.calls if c[0] not in ("GET", "GRAPHQL")], error
+            globals()[step] = real
+        return [c for c in gh.calls if c[0] not in ("GET", "GRAPHQL")], error, said
 
     closed = ("PATCH", f"repos/{ORG}/xi/pulls/42", {"state": "closed"})
-    calls, error = failed_run(["ns3-tools.lock", "other.lock"])
+    for step in ("generate", "carry", "propose"):
+        calls, error, said = failed_run(["ns3-tools.lock", "other.lock"], step=step)
+        check(
+            f"release-lock: a run failed in {step} closes the bot's PR with a held lock (#1388)",
+            closed in calls
+            and "1 repositories failed: xi" in error
+            and "xi: FAILED: the step's own error" in said,
+        )
+    calls, error, said = failed_run(["ns3-tools.lock"], refuse="PATCH")
     check(
-        "release-lock: a failed run closes the bot's PR that carries a held lock (#1388)",
-        closed in calls and "1 repositories failed: xi" in error,
+        "release-lock: a refused close is said beside the run's own error",
+        closed not in calls
+        and "the bot's older PR is not closed" in said
+        and "xi: FAILED: the step's own error" in said,
     )
     check(
         "release-lock: a failed run leaves a bot PR without the held lock, and writes nothing dry",
