@@ -511,6 +511,20 @@ def read(path):
         return None
 
 
+def outside(repo_dir, path):
+    """Where `path` really is when a symlink (the file or a parent directory)
+    takes it out of the repository, else None (#102)."""
+    root = os.path.realpath(repo_dir)
+    target = os.path.realpath(os.path.join(repo_dir, path))
+    return None if os.path.commonpath([root, target]) == root else target
+
+
+def read_inside(repo_dir, path):
+    """read(), but None for a file that is really outside the repository: what it
+    says decides nothing here, and `evaluate` reports its item as a conflict."""
+    return None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+
+
 # the ns-3 bullet of a `dependencies` section, up to the next bullet
 NS3_BULLET = re.compile(r"^- \*\*The ns-3 (?:build|canary)\*\*:.*?(?=^- \*\*)", re.M | re.S)
 
@@ -767,7 +781,7 @@ def swarm_core_mode(repo_dir):
         except (ValueError, AttributeError):
             deps = []
         names = [d.get("name") if isinstance(d, dict) else d for d in deps]
-        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
+        root = read_inside(repo_dir, "CMakeLists.txt") or ""
         if "swarm-core" in names:
             adapter_lock = os.path.join(repo_dir, "swarm-adapter-ns3.lock")
             if os.path.exists(adapter_lock):
@@ -782,7 +796,7 @@ def swarm_core_mode(repo_dir):
         ):
             return "adapter"  # the ns-3 adapter: no core/, the root CMakeLists.txt reads the lock
         return "lock"
-    cmake = read(os.path.join(repo_dir, "core", "CMakeLists.txt")) or ""
+    cmake = read_inside(repo_dir, "core/CMakeLists.txt") or ""
     return "pin" if re.search(r"^\s*set\(\s*SWARM_CORE_REF\b", cmake, re.M) else None
 
 
@@ -815,7 +829,9 @@ _dates = {}
 
 
 def ref_files(repo_dir):
-    """The workflow and composite-action files of `repo_dir` that call this repository."""
+    """The workflow and composite-action files of `repo_dir` that call this repository.
+    One that resolves outside the repository is never read: it is named too, so
+    evaluate() reports it as a conflict (#102)."""
     out = []
     wf = os.path.join(repo_dir, ".github", "workflows")
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
@@ -830,8 +846,11 @@ def ref_files(repo_dir):
     return [
         p
         for p in out
-        if not os.path.islink(os.path.join(repo_dir, p))
-        and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        if outside(repo_dir, p)
+        or (
+            not os.path.islink(os.path.join(repo_dir, p))
+            and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        )
     ]
 
 
@@ -1194,7 +1213,7 @@ def bib_references(repo_dir):
     """The reference tables from docs/references.bib; None without the file or
     without an entry (the seed). A malformed file exits with the line."""
     path = os.path.join(repo_dir, BIB)
-    if not os.path.exists(path):
+    if not os.path.exists(path) or outside(repo_dir, BIB):
         return None
     try:
         entries = bib.load(path)
@@ -1498,7 +1517,7 @@ def release_caller(repo_dir):
     """True when .github/workflows/release.yml calls reusable-release.yml (a
     comment naming it does not count): its push gate is then the org's (#1012).
     A release workflow of the repository's own (AntHocNet's) is left alone."""
-    text = read(os.path.join(repo_dir, RELEASE)) or ""
+    text = read_inside(repo_dir, RELEASE) or ""
     return bool(RELEASE_CALL.search(text))
 
 
@@ -1525,7 +1544,7 @@ def calls_workflow(repo_dir, reusable):
     return any(
         reusable in line.split("#", 1)[0]
         for n in names
-        for line in (read(os.path.join(wfdir, n)) or "").splitlines()
+        for line in (read_inside(repo_dir, f".github/workflows/{n}") or "").splitlines()
     )
 
 
@@ -1945,7 +1964,7 @@ def render_citation(cfg, repo_dir):
     `citation_type`'s type and message (or `citation_message`), and `[[references]]`."""
     settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
     abstract = re.sub(r"\s+", " ", settings.get("description") or cfg["description"]).strip()
-    cz = read(os.path.join(repo_dir, ".cz.toml"))
+    cz = read_inside(repo_dir, ".cz.toml")
     try:
         version = tomllib.loads(cz)["tool"]["commitizen"]["version"] if cz else "0.0.0"
     except (tomllib.TOMLDecodeError, KeyError, TypeError):
@@ -2274,7 +2293,7 @@ def orphans(cfg, repo_dir):
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
     for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
-        text = None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+        text = read_inside(repo_dir, path)
         if text is None:
             continue
         for name in block_names(text, path):
@@ -2451,14 +2470,6 @@ def pinned_json_template(repo_dir, name):
     return doc if isinstance(doc, dict) else None
 
 
-def outside(repo_dir, path):
-    """Where `path` really is when a symlink (the file or a parent directory)
-    takes it out of the repository, else None (#102)."""
-    root = os.path.realpath(repo_dir)
-    target = os.path.realpath(os.path.join(repo_dir, path))
-    return None if os.path.commonpath([root, target]) == root else target
-
-
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
     unchanged, adopt, conflict, missing."""
@@ -2468,6 +2479,10 @@ def evaluate(cfg, repo_dir, item):
         return "conflict", None, f"resolves outside the repository ({away}); left alone"
     full = os.path.join(repo_dir, path)
     cur = read(full)
+    if name == "citing" or (path == CITATION and cur is None):
+        away = outside(repo_dir, BIB)
+        if away:  # rendered without it, the text would lose its references
+            return "conflict", None, f"cites {BIB}, which resolves outside the repository ({away})"
     if kind == "refs":
         if cur is None:
             return "unchanged", None, ""
@@ -2691,12 +2706,13 @@ def pinned_run(repo_dir, slug, sha, paths, *cmd):
         # the render's inputs, as base_drift reads them; never the rest of the tree
         for rel in (CONFIG, LOCK, *paths, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
             src = os.path.join(repo_dir, rel)
-            if os.path.isfile(src) and not os.path.islink(src):
+            if os.path.isfile(src) and not os.path.islink(src) and not outside(repo_dir, rel):
                 write(repo, rel, read(src))
         wf = os.path.join(repo_dir, ".github", "workflows")
         for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
-            if os.path.isfile(os.path.join(wf, name)):
-                write(repo, f".github/workflows/{name}", read(os.path.join(wf, name)))
+            rel = f".github/workflows/{name}"
+            if os.path.isfile(os.path.join(wf, name)) and not outside(repo_dir, rel):
+                write(repo, rel, read(os.path.join(wf, name)))
         for rel, text in paths.items():
             if text is not None:
                 write(repo, rel, text)
@@ -2819,7 +2835,8 @@ def untouched_seeds(cfg, repo_dir):
         if item[0] != "seed":
             continue
         path = item[1]
-        if outside(repo_dir, path):
+        # CITATION.cff rendered without its bibliography would lose its references
+        if outside(repo_dir, path) or (path == CITATION and outside(repo_dir, BIB)):
             continue
         cur = read(os.path.join(repo_dir, path))
         if cur is None or os.path.islink(os.path.join(repo_dir, path)):
@@ -3091,6 +3108,8 @@ def cmd_refs(a):
     pin = self_pin(r.stdout.strip())
     drift = 0
     for path in ref_files(a.repo):
+        if outside(a.repo, path):
+            sys.exit(f"org-sync: refs: {path} resolves outside the repository; not touched")
         cur = read(os.path.join(a.repo, path))
         new = pin_refs(cur, pin)
         if ref_key(new) == ref_key(cur):
@@ -3190,7 +3209,7 @@ def touched(repo_dir, item, changes):
     ranges = changes[path]
     if ranges is None or kind not in ("section", "orphan"):
         return True
-    cur = read(os.path.join(repo_dir, path)) or ""
+    cur = read_inside(repo_dir, path) or ""
     span = find_section(cur, name, path)
     if not span:
         return True
@@ -3274,6 +3293,19 @@ def drift_key(item, status):
     return ("orphan " if status == "orphan" else "") + label(item)
 
 
+def drift_diff(old, new, cap=40):
+    """What `apply` would change, for a reader of the CI log: at most `cap`
+    lines. Nothing for a missing file: its whole text would be the diff."""
+    if old is None or new is None:
+        return []
+    d = list(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), "this repository", "org template", lineterm="", n=1
+        )
+    )
+    return d[:cap] + ([f"... {len(d) - cap} more line(s)"] if len(d) > cap else [])
+
+
 def cmd_check(a):
     cfg = load_config(a.repo)
     # each listed host's module directory, in the checked tree itself (#260); not in
@@ -3287,11 +3319,11 @@ def cmd_check(a):
             file=sys.stderr,
         )
         return 1
-    drift = [
-        (item, status, detail)
-        for item, status, _, detail in plan(cfg, a.repo)
-        if status != "unchanged"
-    ]
+    drift, news = [], {}
+    for item, status, new, detail in plan(cfg, a.repo):
+        if status != "unchanged":
+            drift.append((item, status, detail))
+            news[label(item)] = new
     warned = 0
     if a.changed_only and drift:
         changes = pr_changes(a.repo, a.changed_only)
@@ -3316,6 +3348,9 @@ def cmd_check(a):
         drift = own
     for item, status, detail in drift:
         print(f"drift     {label(item)}: {status}" + (f" ({detail})" if detail else ""))
+        new = news[label(item)]
+        for line in drift_diff(read_inside(a.repo, item[1]), new) if new is not None else ():
+            print(f"  {line}")
     if drift:
         print(
             f"org-sync: {len(drift)} item(s) differ from swarm-routing/.github templates; "
@@ -3377,6 +3412,10 @@ def cmd_reseed(a):
     if target:
         print(f"org-sync: {path} resolves outside the repository ({target}); not reseeded")
         return 2
+    target = outside(a.repo, BIB)
+    if path == CITATION and target:  # rendered without it, the file would lose its references
+        print(f"org-sync: {BIB} resolves outside the repository ({target}); {path} not reseeded")
+        return 2
     item = next(i for i in items(cfg) if i[0] == "seed" and i[1] == path)
     cur = read(os.path.join(a.repo, path))
     new = fresh_seed(cfg, a.repo, item, cur)
@@ -3427,6 +3466,8 @@ def citation_refs(repo_dir):
     cur = read(path)
     if cur is None:
         return None, f"no {CITATION}: nothing to render"
+    if outside(repo_dir, BIB):
+        sys.exit(f"org-sync: {BIB} resolves outside the repository; {CITATION} not touched")
     refs = bib_references(repo_dir)
     if refs is None:
         return None, f"{BIB} is absent or has no entry: {CITATION} left as it is"

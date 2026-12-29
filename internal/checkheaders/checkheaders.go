@@ -16,7 +16,9 @@ import (
 const SPDX = "SPDX-License-Identifier"
 
 // DualSPDX is the exact line a file under a dual root carries.
-const DualSPDX = SPDX + ": MIT OR GPL-2.0-only"
+const DualSPDX = SPDX + ": " + dualExpr
+
+const dualExpr = "MIT OR GPL-2.0-only"
 
 // HeadLines is the header window, not counting a contributor's extra
 // copyright lines.
@@ -173,7 +175,7 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 	dual := hasPrefix(rel, r.Dual) && !r.GPLOnly[rel]
 	expr := "GPL-2.0-only"
 	if dual {
-		expr = "MIT OR GPL-2.0-only"
+		expr = dualExpr
 	}
 	if !HeadHas(text, SPDX) {
 		return []string{rel + ":1: no " + SPDX + " in the first 5 lines — add\n" +
@@ -181,11 +183,11 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 			"    // " + SPDX + ": " + expr + "\n  ('#' comments for Python/shell, after any shebang)"}
 	}
 	var out []string
-	if dual && !HeadHas(text, DualSPDX) {
+	holders := copyrightFindings(rel, text, expr)
+	if dual && len(holders) == 0 && !exactSPDX(Head(text), expr) {
 		out = append(out, rel+":1: this root is dual-licensed — the header must say exactly '"+
 			DualSPDX+"' (or list the file with --gpl-only)")
 	}
-	holders := copyrightFindings(rel, text, expr)
 	if !dual && len(holders) == 0 && !exactSPDX(Head(text), expr) {
 		out = append(out, rel+":1: outside the dual roots the header must say exactly '"+
 			SPDX+": "+expr+"' (or name its directory with --dual)")
@@ -348,7 +350,7 @@ func DepResolver(deps []string) func(string) bool {
 			}
 			if isRelativeTo(p, d) && isFile(p) {
 				text, err := readText(p)
-				if err == nil && HeadHas(text, DualSPDX) {
+				if err == nil && exactSPDX(Head(text), dualExpr) {
 					return true
 				}
 			}
