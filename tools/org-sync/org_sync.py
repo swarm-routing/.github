@@ -511,6 +511,20 @@ def read(path):
         return None
 
 
+def outside(repo_dir, path):
+    """Where `path` really is when a symlink (the file or a parent directory)
+    takes it out of the repository, else None (#102)."""
+    root = os.path.realpath(repo_dir)
+    target = os.path.realpath(os.path.join(repo_dir, path))
+    return None if os.path.commonpath([root, target]) == root else target
+
+
+def read_inside(repo_dir, path):
+    """read(), but None for a file that is really outside the repository: what it
+    says decides nothing here, and `evaluate` reports its item as a conflict."""
+    return None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+
+
 # the ns-3 bullet of a `dependencies` section, up to the next bullet
 NS3_BULLET = re.compile(r"^- \*\*The ns-3 (?:build|canary)\*\*:.*?(?=^- \*\*)", re.M | re.S)
 
@@ -831,7 +845,7 @@ def ref_files(repo_dir):
         p
         for p in out
         if not os.path.islink(os.path.join(repo_dir, p))
-        and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        and REF_LINE.search(read_inside(repo_dir, p) or "")
     ]
 
 
@@ -1194,7 +1208,7 @@ def bib_references(repo_dir):
     """The reference tables from docs/references.bib; None without the file or
     without an entry (the seed). A malformed file exits with the line."""
     path = os.path.join(repo_dir, BIB)
-    if not os.path.exists(path):
+    if not os.path.exists(path) or outside(repo_dir, BIB):
         return None
     try:
         entries = bib.load(path)
@@ -1498,7 +1512,7 @@ def release_caller(repo_dir):
     """True when .github/workflows/release.yml calls reusable-release.yml (a
     comment naming it does not count): its push gate is then the org's (#1012).
     A release workflow of the repository's own (AntHocNet's) is left alone."""
-    text = read(os.path.join(repo_dir, RELEASE)) or ""
+    text = read_inside(repo_dir, RELEASE) or ""
     return bool(RELEASE_CALL.search(text))
 
 
@@ -1525,7 +1539,7 @@ def calls_workflow(repo_dir, reusable):
     return any(
         reusable in line.split("#", 1)[0]
         for n in names
-        for line in (read(os.path.join(wfdir, n)) or "").splitlines()
+        for line in (read_inside(repo_dir, f".github/workflows/{n}") or "").splitlines()
     )
 
 
@@ -2272,7 +2286,7 @@ def orphans(cfg, repo_dir):
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
     for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
-        text = None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+        text = read_inside(repo_dir, path)
         if text is None:
             continue
         for name in block_names(text, path):
@@ -2447,14 +2461,6 @@ def pinned_json_template(repo_dir, name):
     except json.JSONDecodeError:
         return None
     return doc if isinstance(doc, dict) else None
-
-
-def outside(repo_dir, path):
-    """Where `path` really is when a symlink (the file or a parent directory)
-    takes it out of the repository, else None (#102)."""
-    root = os.path.realpath(repo_dir)
-    target = os.path.realpath(os.path.join(repo_dir, path))
-    return None if os.path.commonpath([root, target]) == root else target
 
 
 def evaluate(cfg, repo_dir, item):
