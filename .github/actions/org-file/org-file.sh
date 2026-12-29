@@ -10,6 +10,7 @@
 #
 #   org-file.sh ruff.toml ruff.toml                  # PATH OUT, at main
 #   org-file.sh tools/versions.env "$src" "$sha"     # at a commit
+#   org-file.sh --check [ROOT]  # no workflow or action downloads one another way
 #   org-file.sh --self-test     # the same curl options against a local server
 set -euo pipefail
 
@@ -21,6 +22,17 @@ delay=15
 fetch() {  # PATH OUT [REF]
   curl --proto "$proto" --tlsv1.2 -fsSL --retry 20 --retry-delay "$delay" --retry-max-time 240 \
     --retry-connrefused --max-time 30 -o "$2" "$base/${3:-main}/$1"
+}
+
+check_workflows() {  # [ROOT]
+  local bad
+  [ -d "${1:-.}/.github" ] || { echo "org-file: no .github directory in ${1:-.}" >&2; return 2; }
+  bad=$(cd "${1:-.}"; grep -rn "raw\.githubusercontent\.com" .github --include='*.yml' --include='*.yaml' --include='*.sh' \
+    | grep -v '^\.github/actions/org-file/') || true
+  [ -n "$bad" ] || return 0
+  echo "$bad"
+  echo "::error::download a file of swarm-routing/.github with org-file.sh, it holds the retries (#1391)"
+  return 1
 }
 
 self_test() {
@@ -75,12 +87,23 @@ PY
   # the live options: https only
   proto='=https'
   if fetch file "$tmp/out" 2> /dev/null; then echo "self-test: FAIL http is not refused"; exit 1; fi
+  mkdir -p "$tmp/root/.github/workflows" "$tmp/root/.github/actions/org-file"
+  echo "$base raw.githubusercontent.com" > "$tmp/root/.github/actions/org-file/org-file.sh"
+  echo 'run: org-file.sh ruff.toml ruff.toml' > "$tmp/root/.github/workflows/a.yml"
+  check_workflows "$tmp/root" || { echo "self-test: FAIL a workflow with org-file.sh is refused"; exit 1; }
+  echo 'run: curl https://raw.githubusercontent.com/o/r/main/f' > "$tmp/root/.github/workflows/b.yml"
+  if check_workflows "$tmp/root" > "$tmp/out" || ! grep -q '^\.github/workflows/b.yml:1:' "$tmp/out"; then
+    echo "self-test: FAIL a plain download is not refused"; exit 1
+  fi
   echo "self-test: PASS"
 }
 
+case ${1:-} in
+  --self-test) self_test; exit ;;
+  --check) check_workflows "${2:-.}"; exit ;;
+esac
 case $# in
-  1) [ "$1" = --self-test ] && { self_test; exit; } ;;
   2 | 3) fetch "$@"; exit ;;
 esac
-echo "usage: org-file.sh PATH OUT [REF] | --self-test" >&2
+echo "usage: org-file.sh PATH OUT [REF] | --check [ROOT] | --self-test" >&2
 exit 2

@@ -123,6 +123,8 @@ jobs:
           cache-dependency-path: |
             ${{ inputs.working-directory }}/go.sum
             ${{ inputs.working-directory }}/go.mod
+      - uses: swarm-routing/.github/.github/actions/org-file@2d1ee074c052b86e1edeb5ab7a89af3aa56b95f1 # main@2026-12-29
+        timeout-minutes: 1
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
         timeout-minutes: 6  # above the fetch's four minutes of retries
         run: |
@@ -132,9 +134,7 @@ jobs:
           src="$GITHUB_WORKSPACE/tools/versions.env"
           if [ "$GITHUB_REPOSITORY" != swarm-routing/.github ] || [ ! -f "$src" ]; then
             src="$RUNNER_TEMP/versions.env"
-            # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
-            curl --proto =https --tlsv1.2 -fsSL --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
-              -o "$src" https://raw.githubusercontent.com/swarm-routing/.github/main/tools/versions.env
+            org-file.sh tools/versions.env "$src"
           fi
           # only KEY=VALUE lines reach the environment; anything else fails the job
           if grep -vE '^(#.*|[A-Z][A-Z0-9_]*=[A-Za-z0-9._-]+)?$' "$src"; then

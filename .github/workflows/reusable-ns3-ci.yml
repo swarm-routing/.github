@@ -658,13 +658,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: swarm-routing/.github/.github/actions/org-file@2d1ee074c052b86e1edeb5ab7a89af3aa56b95f1 # main@2026-12-29
+        timeout-minutes: 1
       - name: Org .clang-format unless the repo ships its own
         timeout-minutes: 6
-        run: |
-          # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
-          [ -f .clang-format ] || curl --proto =https --tlsv1.2 -fsSL \
-            --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
-            -o .clang-format https://raw.githubusercontent.com/swarm-routing/.github/main/.clang-format
+        run: '[ -f .clang-format ] || org-file.sh .clang-format .clang-format'
       - name: clang-format-18 --dry-run -Werror
         run: |
           files=$(git ls-files '*.h' '*.cc' '*.cpp' '*.hpp')
