@@ -596,17 +596,17 @@ defaults in `templates/agents/agent-defaults.md`).
   independently), it merges a PR GitHub reports `behind` as it is, and
   updates it first (`PUT pulls/<n>/update-branch`) only where the ruleset
   requires an up-to-date branch or with `--update` (you judged that `main`
-  changed what it touches); it waits for every check on the head
+  changed what it touches); it waits for the required checks on the head
   and for CodeRabbit's review (below), squash-merges with the title `<PR title> (#n)`, and only then moves on to
   that repository's next PR. It never merges while a required check is
-  missing on the head, and stops and reports on a failing check (a workflow
-  that ended in `startup_failure` counts as one), an unresolved review thread, a conflict, a draft or a refusal, and never
+  missing on the head, and stops and reports on a failing one (or a workflow
+  that ended in `startup_failure`, while one is missing), on a red `dco` (it waits for a missing one on an outside contributor's PR), an unresolved review thread, a conflict, a draft or a refusal, and never
   reruns a check or resolves a thread itself (`--dry-run` says what it would
   do). Never force-push a branch someone else pushed. A behind `bot/release` PR is the exception:
-  dispatch `bump` again (Cutting a release). `merge` does not enter a merge
-  queue yet, and it waits on (or stops at) checks no ruleset requires, such
-  as `codecov/patch` or `dco` (#196): in a merge-queue repository enable
-  auto-merge instead.
+  dispatch `bump` again (Cutting a release). A red or
+  pending check that no ruleset requires, such as `codecov/patch`, is named
+  and holds nothing (#196). `merge` does not enter a merge queue: in a
+  merge-queue repository enable auto-merge instead.
 - **CodeRabbit's review comes before the merge** (#238). CodeRabbit reviews
   each PR once, when it opens (#37), usually within 10 to 20 minutes; it is
   not a required check, so auto-merge and a merge queue do not wait for it,

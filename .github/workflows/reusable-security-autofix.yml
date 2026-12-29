@@ -55,7 +55,7 @@ on:
 permissions: {}
 
 env:
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:185d84ea78cc9b4c6cc88e8ef6777091fa201e24c7f2279eff8839941a0c6348  # promoted from a612464
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:b6f6c8bb616f04abe20ce18a2fdd1f345f39dab7999547fad4ec07a66171de91  # promoted from 95e23dc
 
 jobs:
   pick:
@@ -76,7 +76,7 @@ jobs:
         with:
           egress-policy: audit
       - name: The ci-tools image (pulled with retries, swarm-routing/.github#645)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@5c351f0b686bf4e7da26a26f4e5a6d7d74935a9f # main@2026-12-29
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@a3778eb80275f7d7f8c993ca0ec5833e9d3de305 # main@2026-12-29
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
@@ -166,7 +166,7 @@ jobs:
             --disallowedTools "WebFetch,WebSearch"
       - name: The ci-tools image (pulled with retries, swarm-routing/.github#645)
         if: steps.key.outputs.ok == 'true'
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@5c351f0b686bf4e7da26a26f4e5a6d7d74935a9f # main@2026-12-29
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@a3778eb80275f7d7f8c993ca0ec5833e9d3de305 # main@2026-12-29
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
@@ -238,7 +238,7 @@ jobs:
       - name: Bot token
         id: bot
         timeout-minutes: 2
-        uses: swarm-routing/.github/.github/actions/bot-token@5c351f0b686bf4e7da26a26f4e5a6d7d74935a9f # main@2026-12-29
+        uses: swarm-routing/.github/.github/actions/bot-token@a3778eb80275f7d7f8c993ca0ec5833e9d3de305 # main@2026-12-29
         with:
           app-id: ${{ secrets.bot-app-id }}
           private-key: ${{ secrets.bot-app-private-key }}
@@ -254,7 +254,7 @@ jobs:
           name: security-fix
           path: ${{ runner.temp }}/fix
       - name: The ci-tools image (pulled with retries, swarm-routing/.github#645)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@5c351f0b686bf4e7da26a26f4e5a6d7d74935a9f # main@2026-12-29
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@a3778eb80275f7d7f8c993ca0ec5833e9d3de305 # main@2026-12-29
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}
@@ -328,7 +328,7 @@ jobs:
           name: security-fix-refused
           path: ${{ runner.temp }}/why
       - name: The ci-tools image (pulled with retries, swarm-routing/.github#645)
-        uses: swarm-routing/.github/.github/actions/pull-ci-tools@5c351f0b686bf4e7da26a26f4e5a6d7d74935a9f # main@2026-12-29
+        uses: swarm-routing/.github/.github/actions/pull-ci-tools@a3778eb80275f7d7f8c993ca0ec5833e9d3de305 # main@2026-12-29
         timeout-minutes: 3  # about 15 MB, and up to 90 s of retries
         with:
           image: ${{ env.IMG }}

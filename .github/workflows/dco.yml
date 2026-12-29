@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: dco
+
+# Developer Certificate of Origin: every outside commit is signed off
+# (CONTRIBUTING "Outside contributions"). This repository's own caller: the
+# others get templates/workflows/dco.yml from org-sync, this one is not synced.
+on:
+  pull_request:
+  merge_group:  # reports `dco / dco` (skipped) to the queue: the PR's commits were checked (#179)
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dco:
+    uses: ./.github/workflows/reusable-dco.yml
