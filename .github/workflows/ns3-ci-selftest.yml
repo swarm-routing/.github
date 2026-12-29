@@ -52,6 +52,9 @@ jobs:
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
 
   protocol:
@@ -73,6 +76,9 @@ jobs:
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
 
   mismatch:
@@ -94,4 +100,7 @@ jobs:
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
