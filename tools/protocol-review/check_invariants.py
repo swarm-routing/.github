@@ -81,6 +81,15 @@ NONDET = re.compile(
     r"\b(?:std::)?(?:s?rand)\s*\(|std::random_device|\btime\s*\(\s*(?:nullptr|NULL|0)\s*\)"
     r"|system_clock::now|steady_clock::now|high_resolution_clock::now"
 )
+# what is not code: strings, characters and comments. A number is matched first,
+# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a character
+NOT_CODE = re.compile(
+    r"(?P<number>(?<![\w.])\.?\d(?:'?\w|\.)*)"
+    r'|R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"|"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])+'"
+    r"|//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)",
+    re.S,
+)
 UNORDERED = re.compile(r"std::unordered_(?:map|set|multimap|multiset)\b")
 # rule 7 hints: a growing container type, how it grows, how it is kept bounded
 CONTAINER = re.compile(
@@ -173,7 +182,7 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        for line in git(repo, "diff", "-U0", mb, "--", f).splitlines():
+        for line in git(repo, "diff", "-U0", mb, "--", f).split("\n"):  # as git: no \f
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
                 n, in_hunk = int(hunk.group(1)), True
@@ -186,9 +195,19 @@ def diff(repo, base):
         p = os.path.join(repo, f)
         if os.path.isfile(p):
             with open(p, encoding="utf-8", errors="replace") as fh:
-                added[f] = list(enumerate(fh.read().splitlines(), 1))
+                added[f] = list(enumerate(fh.read().removesuffix("\n").split("\n"), 1))
     changed = {f for f in changed if os.path.exists(os.path.join(repo, f))}
     return sorted(changed), added, sorted(new & set(changed)), mb
+
+
+def code_lines(repo, f):
+    """The lines of file `f` with its comments and strings blanked."""
+    with open(os.path.join(repo, f), encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    # split("\n"), as git counts lines
+    return NOT_CODE.sub(lambda m: m["number"] or " " + "\n" * m.group().count("\n"), text).split(
+        "\n"
+    )
 
 
 def under(path, roots):
@@ -439,12 +458,13 @@ def check(repo, base="origin/main", pr_body=None):
     # rule 5: determinism (randomness and time through injected ports)
     core_bad, sim_bad, order = [], [], []
     for f in changed:
-        if not f.endswith(CXX):
+        if not f.endswith(CXX) or f not in numbered:
             continue
-        for line in added.get(f, []):
-            if NONDET.search(line):
+        code = code_lines(repo, f)
+        for n, line in numbered[f]:
+            if NONDET.search(code[n - 1]):
                 (core_bad if under(f, cfg["core"]) else sim_bad).append(f"{f}: {line.strip()}")
-            if under(f, cfg["core"]) and UNORDERED.search(line):
+            if under(f, cfg["core"]) and UNORDERED.search(code[n - 1]):
                 order.append(f"{f}: {line.strip()}")
     if core_bad:
         r.add(
@@ -748,6 +768,26 @@ def self_test():
         {"core/a.cc": good_core + "int g(int i) {\n++i; return rand();\n}\n"},
     )
     expect("an added line starting with ++ (shown as +++) is still read", has(r, "FAIL", "rule 5"))
+    talk = (
+        "// never libc rand()\n/// not std::rand() here\n/* nor\n * rand(), nor a\n"
+        ' * std::unordered_map<int, int> */\nconst char* s = "rand()";\n'
+    )
+    r = repo({}, {"core/a.cc": good_core + talk, "core/tests/t.cc": test})
+    expect("rule 5: a comment or a string is no call", has(r, "PASS", "rule 5"))
+    expect("rule 5: nor an unordered container", not has(r, "WARN", "unordered"))
+    for call in (
+        "int g() { return /* seeded */ rand(); }  // fine",
+        'auto u = f("http://x", rand());',
+        "int n = 1'000 + rand() + 'a';",
+        "/* a */ int h = rand();",
+        "auto c = u8'/'; int n = rand(); auto d = u8'/';",
+        "case'/': return rand(); case'*': return 0;",
+        "int f() { int a;\f int b;\f\n return rand(); }",
+    ):
+        for base in ({}, {"core/a.cc": good_core}):  # a new file, and a line added to one
+            files = {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test}
+            r = repo(base, files)
+            expect(f"rule 5: still a call: {call!r} {len(base)}", has(r, "FAIL", "rule 5"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
     expect("rule 5: a wall clock in ns3/ warns", has(r, "WARN", "rule 5") and not r.fail)
     r = repo(

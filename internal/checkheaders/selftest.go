@@ -78,6 +78,8 @@ var SelfTestCases = func() []Case {
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n/* a\nb */#include <ns3/node.h>\n", true, "include after a comment"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#inc\\\nlude <ns3/node.h>\n", true, "include split over two lines"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\nauto s = R\"(\\)\";\n#include <ns3/node.h>\n", true, "include after a raw string"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\ndouble v = 0x1.F'Fp0; /*\nR\"(\n*/\n#include <ns3/node.h>\n// )\"\n", true, "include after a number with a quote"},
+		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only OR MIT\n", true, "longer expression in a dual root"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#pragma x don't /* a\n#include <ns3/node.h>\n", true, "include after a lone quote"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#include_next \"b.h\"\n", true, "include_next of a core file"},
 		{"core/src/b.cc", h + "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n#import \"b.h\"\n", true, "import of a core file"},

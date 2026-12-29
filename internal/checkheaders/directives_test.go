@@ -25,6 +25,8 @@ func TestIncludes(t *testing.T) {
 		{"x = u8R\"d(\\\n#include <a>\n)d\"; #include <b>\n#include <c>\n", []include{{4, "include", "<c>"}}},
 		{"c = '\"'; n = 0x1'F; /*\n#include <a>\n*/\n#include <b>\n", []include{{4, "include", "<b>"}}},
 		{"s = \"/*\"; FOOR\"(\"; // )\"\n#include <a>\n", []include{{2, "include", "<a>"}}},
+		{"double v = 0x1.F'Fp0; /*\nR\"(\n*/\n#include <a>\n// )\"\n", []include{{4, "include", "<a>"}}},
+		{"v = .5'0e-1'0 + '\"'; /*\n#include <a>\n*/\n#include <b>\n", []include{{4, "include", "<b>"}}},
 		{"#define S \"\\\"/*\"\n#include <a>\n/* open\n#include <b>\n", []include{{2, "include", "<a>"}}},
 	} {
 		if got := includes(c.text); !reflect.DeepEqual(got, c.want) {

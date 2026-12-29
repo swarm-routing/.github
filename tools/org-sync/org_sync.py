@@ -511,6 +511,20 @@ def read(path):
         return None
 
 
+def outside(repo_dir, path):
+    """Where `path` really is when a symlink (the file or a parent directory)
+    takes it out of the repository, else None (#102)."""
+    root = os.path.realpath(repo_dir)
+    target = os.path.realpath(os.path.join(repo_dir, path))
+    return None if os.path.commonpath([root, target]) == root else target
+
+
+def read_inside(repo_dir, path):
+    """read(), but None for a file that is really outside the repository: what it
+    says decides nothing here, and `evaluate` reports its item as a conflict."""
+    return None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+
+
 # the ns-3 bullet of a `dependencies` section, up to the next bullet
 NS3_BULLET = re.compile(r"^- \*\*The ns-3 (?:build|canary)\*\*:.*?(?=^- \*\*)", re.M | re.S)
 
@@ -815,7 +829,9 @@ _dates = {}
 
 
 def ref_files(repo_dir):
-    """The workflow and composite-action files of `repo_dir` that call this repository."""
+    """The workflow and composite-action files of `repo_dir` that call this repository.
+    One that resolves outside the repository is never read: it is named too, so
+    evaluate() reports it as a conflict (#102)."""
     out = []
     wf = os.path.join(repo_dir, ".github", "workflows")
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
@@ -830,8 +846,11 @@ def ref_files(repo_dir):
     return [
         p
         for p in out
-        if not os.path.islink(os.path.join(repo_dir, p))
-        and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        if outside(repo_dir, p)
+        or (
+            not os.path.islink(os.path.join(repo_dir, p))
+            and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        )
     ]
 
 
@@ -1194,7 +1213,7 @@ def bib_references(repo_dir):
     """The reference tables from docs/references.bib; None without the file or
     without an entry (the seed). A malformed file exits with the line."""
     path = os.path.join(repo_dir, BIB)
-    if not os.path.exists(path):
+    if not os.path.exists(path) or outside(repo_dir, BIB):
         return None
     try:
         entries = bib.load(path)
@@ -1498,7 +1517,7 @@ def release_caller(repo_dir):
     """True when .github/workflows/release.yml calls reusable-release.yml (a
     comment naming it does not count): its push gate is then the org's (#1012).
     A release workflow of the repository's own (AntHocNet's) is left alone."""
-    text = read(os.path.join(repo_dir, RELEASE)) or ""
+    text = read_inside(repo_dir, RELEASE) or ""
     return bool(RELEASE_CALL.search(text))
 
 
@@ -1525,7 +1544,7 @@ def calls_workflow(repo_dir, reusable):
     return any(
         reusable in line.split("#", 1)[0]
         for n in names
-        for line in (read(os.path.join(wfdir, n)) or "").splitlines()
+        for line in (read_inside(repo_dir, f".github/workflows/{n}") or "").splitlines()
     )
 
 
@@ -2272,7 +2291,7 @@ def orphans(cfg, repo_dir):
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
     for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
-        text = None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
+        text = read_inside(repo_dir, path)
         if text is None:
             continue
         for name in block_names(text, path):
@@ -2449,14 +2468,6 @@ def pinned_json_template(repo_dir, name):
     return doc if isinstance(doc, dict) else None
 
 
-def outside(repo_dir, path):
-    """Where `path` really is when a symlink (the file or a parent directory)
-    takes it out of the repository, else None (#102)."""
-    root = os.path.realpath(repo_dir)
-    target = os.path.realpath(os.path.join(repo_dir, path))
-    return None if os.path.commonpath([root, target]) == root else target
-
-
 def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
     unchanged, adopt, conflict, missing."""
@@ -2466,6 +2477,10 @@ def evaluate(cfg, repo_dir, item):
         return "conflict", None, f"resolves outside the repository ({away}); left alone"
     full = os.path.join(repo_dir, path)
     cur = read(full)
+    if name == "citing" or (path == CITATION and cur is None):
+        away = outside(repo_dir, BIB)
+        if away:  # rendered without it, the text would lose its references
+            return "conflict", None, f"cites {BIB}, which resolves outside the repository ({away})"
     if kind == "refs":
         if cur is None:
             return "unchanged", None, ""
@@ -3089,6 +3104,8 @@ def cmd_refs(a):
     pin = self_pin(r.stdout.strip())
     drift = 0
     for path in ref_files(a.repo):
+        if outside(a.repo, path):
+            sys.exit(f"org-sync: refs: {path} resolves outside the repository; not touched")
         cur = read(os.path.join(a.repo, path))
         new = pin_refs(cur, pin)
         if ref_key(new) == ref_key(cur):
@@ -3272,6 +3289,19 @@ def drift_key(item, status):
     return ("orphan " if status == "orphan" else "") + label(item)
 
 
+def drift_diff(old, new, cap=40):
+    """What `apply` would change, for a reader of the CI log: at most `cap`
+    lines. Nothing for a missing file: its whole text would be the diff."""
+    if old is None or new is None:
+        return []
+    d = list(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), "this repository", "org template", lineterm="", n=1
+        )
+    )
+    return d[:cap] + ([f"... {len(d) - cap} more line(s)"] if len(d) > cap else [])
+
+
 def cmd_check(a):
     cfg = load_config(a.repo)
     # each listed host's module directory, in the checked tree itself (#260); not in
@@ -3285,11 +3315,11 @@ def cmd_check(a):
             file=sys.stderr,
         )
         return 1
-    drift = [
-        (item, status, detail)
-        for item, status, _, detail in plan(cfg, a.repo)
-        if status != "unchanged"
-    ]
+    drift, news = [], {}
+    for item, status, new, detail in plan(cfg, a.repo):
+        if status != "unchanged":
+            drift.append((item, status, detail))
+            news[label(item)] = new
     warned = 0
     if a.changed_only and drift:
         changes = pr_changes(a.repo, a.changed_only)
@@ -3314,6 +3344,9 @@ def cmd_check(a):
         drift = own
     for item, status, detail in drift:
         print(f"drift     {label(item)}: {status}" + (f" ({detail})" if detail else ""))
+        new = news[label(item)]
+        for line in drift_diff(read_inside(a.repo, item[1]), new) if new is not None else ():
+            print(f"  {line}")
     if drift:
         print(
             f"org-sync: {len(drift)} item(s) differ from swarm-routing/.github templates; "
