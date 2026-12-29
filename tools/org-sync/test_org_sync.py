@@ -1378,6 +1378,19 @@ check(
     "toml only: with the seed (no entry), [[references]] renders byte-identically to before",
 )
 os.remove(os.path.join(dr, "docs/references.bib"))
+# a bibliography that resolves outside is not an absent one: the README keeps its
+# citations, and the conflict is reported (#102)
+cited, far = read(os.path.join(dr, "README.md")), os.path.join(tempfile.mkdtemp(), "r.bib")
+write(far, BIB)
+os.symlink(far, os.path.join(dr, "docs/references.bib"))
+rc, out = run("apply", dr)
+check(
+    rc == 1
+    and "conflict  README.md#citing: cites docs/references.bib, which resolves outside" in out
+    and read(os.path.join(dr, "README.md")) == cited,
+    "a bibliography outside the repository is a conflict for the README's citations",
+)
+os.remove(os.path.join(dr, "docs/references.bib"))
 rc, out, err = run_err("plan", dr)
 check(
     rc == 0 and "docs/references.bib" in out and "redundant" not in err,
@@ -2050,11 +2063,29 @@ refs_bib = os.path.join(d, "docs/references.bib")
 if os.path.exists(refs_bib):
     os.remove(refs_bib)
 os.symlink(os.path.join(away, "references.bib"), refs_bib)
-rc, out = run("plan", d)
-check(
-    rc == 0 and "conflict  docs/references.bib: resolves outside the repository" in out,
-    "a file outside the repository that is no text is a conflict, never read",
-)
+acts = os.path.join(d, ".github", "actions")
+os.makedirs(os.path.join(away, "acts", "x"))
+with open(os.path.join(away, "acts", "x", "action.yml"), "wb") as f:
+    f.write(b"\xff\xfe")
+os.symlink(os.path.join(away, "acts"), acts)
+for name, code in (("plan", 0), ("check", 1), ("apply", 1)):
+    rc, out = run(name, d)
+    lost = [
+        p
+        for p in (
+            "docs/references.bib",
+            ".github/workflows/release.yml",
+            ".github/workflows/bad.yml",
+            ".github/actions/x/action.yml",
+        )
+        if not re.search(re.escape(p) + r"\S*: .*resolves outside the repository", out)
+    ]
+    check(
+        rc == code and not lost,
+        f"{name}: a file outside the repository that is no text is a conflict, never read {lost}",
+    )
+os.remove(acts)
+shutil.rmtree(os.path.join(away, "acts"))
 os.remove(refs_bib)
 for name in ("release.yml", "bad.yml", "references.bib"):
     os.remove(os.path.join(away, name))

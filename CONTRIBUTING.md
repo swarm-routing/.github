@@ -38,13 +38,13 @@ is the long form.
    through `tools/checks/check-headers.sh`) enforces all
    of it. Where a protocol's `core/` builds on swarm-core, the `swarm-core / pin`
    check (`reusable-swarm-core-pin.yml`, `tools/checks/check-swarm-core-pin.py`)
-   fails when the places that name swarm-core disagree with the release in
-   `swarm-core.lock`: the `Makefile` and the ns-3 CI's dependency (its tag; a
+   fails when the places that name swarm-core disagree with each other or, in a
+   repository with a `swarm-core.lock`, with the release it names: the `Makefile` and the ns-3 CI's dependency (its tag; a
    `canary-dependencies:` block may name `main`, #411), `core-deps` and a
    benchmark cell's dependency (its commit), or when the lock does not verify
    against the release. A pin that agrees but is behind a newer release is
    only a warning on a PR; on `main` it is red while org-bot's bump PR is open
-   (#586). It checks nothing else about the pin; the details, and the vcpkg
+   (#586). The details, what it checks in the build files, and the vcpkg
    pins, are in § Dependencies. Contributions are accepted under the licence of the directory they
    land in (inbound = outbound, below). Write clean implementations against public ns-3 interfaces rather
    than copying from ns-3's `src/aodv`, `src/olsr` & co.; third-party code keeps
@@ -663,7 +663,7 @@ defaults in `templates/agents/agent-defaults.md`).
 
 ### AI review findings
 
-CodeRabbit reviews every PR. Its finding is a claim, not a verdict: a reviewer
+CodeRabbit reviews every PR but the bots' own (above). Its finding is a claim, not a verdict: a reviewer
 can be wrong, and one that withdraws a finding after evidence did its job.
 
 - **Verify first.** Check each finding against the code at the PR's head, and a

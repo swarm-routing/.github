@@ -81,10 +81,12 @@ NONDET = re.compile(
     r"\b(?:std::)?(?:s?rand)\s*\(|std::random_device|\btime\s*\(\s*(?:nullptr|NULL|0)\s*\)"
     r"|system_clock::now|steady_clock::now|high_resolution_clock::now"
 )
-# what is not code: strings, characters and comments (a digit separator is no character)
+# what is not code: strings, characters and comments. A number is matched first,
+# and kept: the quote in 1'000 separates digits, the one in u8'/' opens a character
 NOT_CODE = re.compile(
-    r'R"([^\s()\\]{0,16})\(.*?\)\1"|"(?:\\.|[^"\\\n])*"'
-    r"|(?<![0-9a-fA-F])'(?:\\.|[^'\\\n])+'"
+    r"(?P<number>(?<![\w.])\.?\d(?:'?\w|\.)*)"
+    r'|R"(?P<raw>[^\s()\\]{0,16})\(.*?\)(?P=raw)"|"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])+'"
     r"|//(?:\\\n|[^\n])*|/\*.*?(?:\*/|\Z)",
     re.S,
 )
@@ -180,7 +182,7 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        for line in git(repo, "diff", "-U0", mb, "--", f).splitlines():
+        for line in git(repo, "diff", "-U0", mb, "--", f).split("\n"):  # as git: no \f
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
                 n, in_hunk = int(hunk.group(1)), True
@@ -193,7 +195,7 @@ def diff(repo, base):
         p = os.path.join(repo, f)
         if os.path.isfile(p):
             with open(p, encoding="utf-8", errors="replace") as fh:
-                added[f] = list(enumerate(fh.read().splitlines(), 1))
+                added[f] = list(enumerate(fh.read().removesuffix("\n").split("\n"), 1))
     changed = {f for f in changed if os.path.exists(os.path.join(repo, f))}
     return sorted(changed), added, sorted(new & set(changed)), mb
 
@@ -203,7 +205,9 @@ def code_lines(repo, f):
     with open(os.path.join(repo, f), encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     # split("\n"), as git counts lines
-    return NOT_CODE.sub(lambda m: " " + "\n" * m.group().count("\n"), text).split("\n")
+    return NOT_CODE.sub(lambda m: m["number"] or " " + "\n" * m.group().count("\n"), text).split(
+        "\n"
+    )
 
 
 def under(path, roots):
@@ -776,9 +780,14 @@ def self_test():
         'auto u = f("http://x", rand());',
         "int n = 1'000 + rand() + 'a';",
         "/* a */ int h = rand();",
+        "auto c = u8'/'; int n = rand(); auto d = u8'/';",
+        "case'/': return rand(); case'*': return 0;",
+        "int f() { int a;\f int b;\f\n return rand(); }",
     ):
-        r = repo({}, {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test})
-        expect(f"rule 5: still a call: {call}", has(r, "FAIL", "rule 5"))
+        for base in ({}, {"core/a.cc": good_core}):  # a new file, and a line added to one
+            files = {"core/a.cc": good_core + talk + call + "\n", "core/tests/t.cc": test}
+            r = repo(base, files)
+            expect(f"rule 5: still a call: {call!r} {len(base)}", has(r, "FAIL", "rule 5"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
     expect("rule 5: a wall clock in ns3/ warns", has(r, "WARN", "rule 5") and not r.fail)
     r = repo(

@@ -829,7 +829,9 @@ _dates = {}
 
 
 def ref_files(repo_dir):
-    """The workflow and composite-action files of `repo_dir` that call this repository."""
+    """The workflow and composite-action files of `repo_dir` that call this repository.
+    One that resolves outside the repository is never read: it is named too, so
+    evaluate() reports it as a conflict (#102)."""
     out = []
     wf = os.path.join(repo_dir, ".github", "workflows")
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
@@ -844,8 +846,11 @@ def ref_files(repo_dir):
     return [
         p
         for p in out
-        if not os.path.islink(os.path.join(repo_dir, p))
-        and REF_LINE.search(read_inside(repo_dir, p) or "")
+        if outside(repo_dir, p)
+        or (
+            not os.path.islink(os.path.join(repo_dir, p))
+            and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        )
     ]
 
 
@@ -2472,6 +2477,10 @@ def evaluate(cfg, repo_dir, item):
         return "conflict", None, f"resolves outside the repository ({away}); left alone"
     full = os.path.join(repo_dir, path)
     cur = read(full)
+    if name == "citing" or (path == CITATION and cur is None):
+        away = outside(repo_dir, BIB)
+        if away:  # rendered without it, the text would lose its references
+            return "conflict", None, f"cites {BIB}, which resolves outside the repository ({away})"
     if kind == "refs":
         if cur is None:
             return "unchanged", None, ""
@@ -3095,6 +3104,8 @@ def cmd_refs(a):
     pin = self_pin(r.stdout.strip())
     drift = 0
     for path in ref_files(a.repo):
+        if outside(a.repo, path):
+            sys.exit(f"org-sync: refs: {path} resolves outside the repository; not touched")
         cur = read(os.path.join(a.repo, path))
         new = pin_refs(cur, pin)
         if ref_key(new) == ref_key(cur):
@@ -3333,7 +3344,8 @@ def cmd_check(a):
         drift = own
     for item, status, detail in drift:
         print(f"drift     {label(item)}: {status}" + (f" ({detail})" if detail else ""))
-        for line in drift_diff(read(os.path.join(a.repo, item[1])), news[label(item)]):
+        new = news[label(item)]
+        for line in drift_diff(read_inside(a.repo, item[1]), new) if new is not None else ():
             print(f"  {line}")
     if drift:
         print(
