@@ -44,6 +44,7 @@ jobs:
       dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@v2.0.0
         routing-bench=swarm-routing/sim-tools@v1.1.4:ns3/routing-bench
+      ns3-versions: '[]'  # as a dispatcher may type it: the latest leg (#44)
       profiles: '["debug"]'
       format: false
       # this repository is tooling (ci.yml: all dual), the fixture an ns-3 module
@@ -86,6 +87,7 @@ jobs:
       dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@v2.0.0
         routing-bench=swarm-routing/sim-tools@v1.1.3:ns3/routing-bench
+      ns3-versions: ''  # empty: the latest leg too (#44)
       protocol-image: true
       profiles: '["debug"]'
       format: false

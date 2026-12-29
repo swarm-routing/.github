@@ -120,7 +120,7 @@ on:
         type: string
         default: ''
       ns3-versions:
-        description: "JSON list of ns-3 versions (image tags); `latest` = the release ns-3 supports"
+        description: "JSON list of ns-3 versions (image tags); `latest` = the release ns-3 supports; empty or `[]`: the same as `[\"latest\"]`"
         type: string
         default: '["latest"]'
       protocol-image:
@@ -231,6 +231,7 @@ jobs:
       contents: read
     outputs:
       build: ${{ steps.diff.outputs.docs-only != 'true' }}
+      versions: ${{ steps.versions.outputs.versions }}
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -243,6 +244,22 @@ jobs:
         timeout-minutes: 2
         with:
           paths: ${{ inputs.docs-only-paths }}
+      # an empty matrix list is a run GitHub refuses with no useful reason, and a
+      # dispatcher who types nothing or `[]` means the default (#44)
+      - name: The ns-3 versions (empty or [] is latest)
+        id: versions
+        env:
+          VERSIONS: ${{ inputs.ns3-versions }}
+        run: |
+          # -s reads the whole input as one list of JSON texts: none, or one array
+          list=$(jq -cs 'if . == [] or . == [[]] then ["latest"]
+              elif length == 1 and (.[0] | type) == "array" then .[0]
+              else error("not one JSON list") end' <<< "$VERSIONS") || {
+            echo "::error::ns3-versions is not a JSON list such as [\"3.48\"]; leave it empty for the latest release"
+            exit 1
+          }
+          echo "ns-3 versions: $list"
+          echo "versions=$list" >> "$GITHUB_OUTPUT"
 
   build:
     name: ns-${{ matrix.version }} ${{ matrix.profile }}${{ matrix.deps == 'canary' && ' canary' || '' }}
@@ -263,11 +280,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(inputs.ns3-versions) }}
+        version: ${{ fromJSON(needs.changes.outputs.versions) }}
         profile: ${{ fromJSON(inputs.profiles) }}
         deps: [pinned]
         # one canary leg on the first version's debug image, outside PRs and the merge queue
-        include: ${{ fromJSON((inputs.canary-dependencies != '' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)) && format('[{{"version":{0},"profile":"debug","deps":"canary"}}]', toJSON(fromJSON(inputs.ns3-versions)[0])) || '[]') }}
+        include: ${{ fromJSON((inputs.canary-dependencies != '' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)) && format('[{{"version":{0},"profile":"debug","deps":"canary"}}]', toJSON(fromJSON(needs.changes.outputs.versions)[0])) || '[]') }}
     container:
       # empty on a docs-only change: the leg runs on the bare runner, no image pulled
       # protocol-image: ns3-protocol-dev, tagged <version>-<profile> as ns3-dev is
@@ -347,7 +364,7 @@ jobs:
           RUNS: ${{ inputs.run }}
           LSAN_SUPP: ${{ inputs.lsan-suppressions }}
           STRICT: ${{ inputs.strict-warnings }}
-          COVERAGE: ${{ (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary' }}
+          COVERAGE: ${{ (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary' }}
         run: |
           set -euo pipefail
           args=()
@@ -416,7 +433,7 @@ jobs:
           done <<< "$PROGS"
           [ "$fails" = 0 ]
       - name: Coverage report (gcovr; report-only)
-        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         env:
           EXCLUDE: ${{ inputs.coverage-exclude }}
           SONAR: ${{ inputs.sonar }}
@@ -484,7 +501,7 @@ jobs:
           fi
       - name: SonarQube Cloud — token, analysis method, compile database
         id: sonar
-        if: needs.changes.outputs.build == 'true' && inputs.sonar && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && inputs.sonar && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
@@ -629,7 +646,7 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         with:
           name: coverage
           path: coverage
