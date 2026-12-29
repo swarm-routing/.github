@@ -47,11 +47,14 @@ jobs:
       profiles: '["debug"]'
       format: false
       # this repository is tooling (ci.yml: all dual), the fixture an ns-3 module
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
 
   protocol:
@@ -68,11 +71,14 @@ jobs:
       protocol-image: true
       strict-warnings: true
       format: false
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
 
   mismatch:
@@ -89,9 +95,12 @@ jobs:
       protocol-image: true
       profiles: '["debug"]'
       format: false
-      dual-roots: '.'
+      dual-roots: '.github/ cmd/ internal/ tools/'
       gpl-only: >-
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.h
         tools/checks/fixtures/ns3-ci/protocol-hello/model/protocol-hello.cc
         tools/checks/fixtures/ns3-ci/protocol-hello/test/protocol-hello-test-suite.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.h
+        tools/checks/fixtures/ns3-image/sibling/ns3/model/sibling-hello.cc
+        tools/checks/fixtures/ns3-image/sibling/ns3/test/sibling-hello-test-suite.cc
       header-exclude: '^(\.claude|\.devcontainer)/'
