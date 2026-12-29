@@ -119,6 +119,8 @@ jobs:
         run: bash tools/doctor/doctor.sh --self-test
       - name: docker-retry self-test (.github/actions/pull-ci-tools)
         run: bash .github/actions/pull-ci-tools/docker-retry.sh --self-test
+      - name: org-file self-test (.github/actions/org-file)
+        run: bash .github/actions/org-file/org-file.sh --self-test
       - name: smoke-round self-test (.github/actions/smoke-round)
         run: bash .github/actions/smoke-round/round.sh --self-test
       - name: Forms, labels, style parse
