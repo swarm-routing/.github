@@ -2006,6 +2006,49 @@ check(
 )
 os.remove(os.path.join(d, "SECURITY.md"))
 run("reseed", "SECURITY.md", d)
+
+# apply and init never write through a symlink out of the repository either
+# (#102): a parent directory, a managed file, a dangling link; a link that
+# stays inside is followed as before
+away = tempfile.mkdtemp()
+write(os.path.join(away, "org-sync.yml"), "NOT THE REPO'S\n")
+flows, rabbit = os.path.join(d, ".github", "workflows"), os.path.join(d, ".coderabbit.yaml")
+kept_flows, kept_rabbit = os.path.join(d, "kept-flows"), read(rabbit)
+os.rename(flows, kept_flows)
+os.symlink(away, flows)
+os.remove(rabbit)
+os.symlink(os.path.join(away, "rabbit.yaml"), rabbit)
+for argv in (("apply", d), ("apply", d, "--force", "all")):
+    rc, out = run(*argv)
+    name = " ".join(argv[:1] + argv[2:])
+    check(
+        rc == 1
+        and "conflict  .github/workflows/org-sync.yml: resolves outside the repository" in out
+        and "conflict  .coderabbit.yaml" in out,
+        f"{name} reports a path symlinked outside the repository as a conflict",
+    )
+    check(
+        os.listdir(away) == ["org-sync.yml"]
+        and read(os.path.join(away, "org-sync.yml")) == "NOT THE REPO'S\n",
+        f"{name} writes and creates nothing outside the repository",
+    )
+check(run("check", d)[0] == 1, "check is red on a path symlinked outside the repository")
+os.remove(rabbit)
+write(rabbit, kept_rabbit)
+os.remove(flows)
+os.symlink("../kept-flows", flows)
+rc, out = run("apply", d)
+check(rc == 0 and "resolves outside" not in out, "a symlink that stays inside is no conflict")
+os.remove(flows)
+os.rename(kept_flows, flows)
+check(run("check", d)[0] == 0, "the fixture is as it was")
+born = tempfile.mkdtemp()
+os.symlink(away, os.path.join(born, ".github"))
+why = run_err("init", born, "--kind", "python")[0]
+check(
+    "resolves outside the repository" in str(why) and os.listdir(away) == ["org-sync.yml"],
+    "init writes nothing through a symlinked .github",
+)
 os.remove(os.path.join(d, "CONTEXT.md"))
 adr = "docs/adr/0001-record-architecture-decisions.md"
 edit(d, adr, "- **Date:** " + org_sync.datetime.date.today().isoformat(), "- **Date:** 2020-01-02")

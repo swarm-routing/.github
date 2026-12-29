@@ -51,16 +51,16 @@ concurrency:
 env:
   # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); one without
   # cmd/ns3-image-check fails the check
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:2fa8ada50b37b4a939dac210d94684780e5ea46f27e60752a9c0af41c2483a22
-  # the sim-tools commit whose ns3-campaign runs the check. Not the lock's harness
-  # (ROUTING_BENCH_BUILD_COMMIT), which the cells build: a fix of the campaign tool
-  # needs no new harness. Before moving it, compare `plan` and the cell keys
-  CAMPAIGN_COMMIT: fd369273c4c409d18072045fe11d91834acb0013  # swarm-routing/sim-tools#620
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:f87694768a1ae112611d71cde9f3e01d8529b51ee7250a2d619b4cb19329b910
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
   # a repository's own budget where its smoke costs more, by the maintainer's
   # decision recorded on #1208; any repository not named keeps BUDGET_MINUTES
   BUDGET_OVERRIDES: '{"BeeAdHoc": 240}'
+  # the sim-tools commit whose ns3-campaign runs the check. Not the lock's harness
+  # (ROUTING_BENCH_BUILD_COMMIT), which the cells build: a fix of the campaign tool
+  # needs no new harness. Before moving it, compare `plan` and the cell keys
+  CAMPAIGN_COMMIT: fd369273c4c409d18072045fe11d91834acb0013  # swarm-routing/sim-tools#620
 
 jobs:
   bump:
