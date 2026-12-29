@@ -25,6 +25,12 @@ inputs:
     description: Where vcpkg installs the dependencies, shared with the job's other builds
     required: false
     default: build/vcpkg_installed
+  warnings-as-errors:
+    description: >-
+      'true' makes every target's warnings errors (CMAKE_COMPILE_WARNING_AS_ERROR), for a core
+      whose own CMakeLists.txt sets no -Werror; 'false' leaves it to the core
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -34,4 +40,5 @@ runs:
         SOURCE: ${{ inputs.source }}
         TOOLCHAIN: ${{ inputs.toolchain }}
         INSTALLED: ${{ inputs.installed-dir }}
-      run: '"$GITHUB_ACTION_PATH/core-release.sh" "$SOURCE" "$TOOLCHAIN" "$INSTALLED"'
+        WERROR: ${{ inputs.warnings-as-errors }}
+      run: '"$GITHUB_ACTION_PATH/core-release.sh" "$SOURCE" "$TOOLCHAIN" "$INSTALLED" "$WERROR"'
