@@ -36,25 +36,16 @@ is the long form.
    forwards it; file names differ per repo, and each names the same pin). CI
    (`reusable-licence-check.yml`, `cmd/check-headers`; locally `make headers`,
    through `tools/checks/check-headers.sh`) enforces all
-   of it. Where a protocol's `core/` pins swarm-core, the `swarm-core / pin`
+   of it. Where a protocol's `core/` builds on swarm-core, the `swarm-core / pin`
    check (`reusable-swarm-core-pin.yml`, `tools/checks/check-swarm-core-pin.py`)
-   fails unless `core/CMakeLists.txt`'s `SWARM_CORE_REF`, the `Makefile` and
-   every workflow's swarm-core `core-deps` name one commit (the ns-3 build's
-   swarm-core dependency: `main` or that commit), and unless swarm-core
-   `main`'s `core/` is that commit's `core/`; it checks nothing else about
-   the pin. So every merged change to swarm-core's `core/` turns that check
-   red on each protocol's `main` and blocks its open PRs: whoever merges it
-   opens the pin-bump PR in every protocol repository that pins swarm-core
-   (the failing check names each place to change), until org-bot does it
-   (#208). A repository with a release lock, `swarm-core.lock`
-   (`tools/checks/release_lock.py`, swarm-routing/swarm-adapter-ns3#134), is
-   checked against swarm-core's releases instead: the `Makefile` and the ns-3
-   CI's dependency name the lock's tag (a `canary-dependencies:` block may
-   name `main`, #411), `core-deps` and a benchmark cell's dependency the
-   commit the tag names (this rule pins the boundary by commit; a cell's build
-   mode takes a commit), the lock
-   verifies against the release, and the check goes red only when a newer
-   release is out, never between releases (§ Dependencies). Contributions are accepted under the licence of the directory they
+   fails when the places that name swarm-core disagree with the release in
+   `swarm-core.lock`: the `Makefile` and the ns-3 CI's dependency (its tag; a
+   `canary-dependencies:` block may name `main`, #411), `core-deps` and a
+   benchmark cell's dependency (its commit), or when the lock does not verify
+   against the release. A pin that agrees but is behind a newer release is
+   only a warning on a PR; on `main` it is red while org-bot's bump PR is open
+   (#586). It checks nothing else about the pin; the details, and the vcpkg
+   pins, are in § Dependencies. Contributions are accepted under the licence of the directory they
    land in (inbound = outbound, below). Write clean implementations against public ns-3 interfaces rather
    than copying from ns-3's `src/aodv`, `src/olsr` & co.; third-party code keeps
    its own licence and lands only with its provenance recorded.
@@ -669,6 +660,23 @@ defaults in `templates/agents/agent-defaults.md`).
   checking (#586).
 - `Closes #N` in a PR body closes the issue on merge; write `Part of #N` while
   acceptance criteria remain open.
+
+### AI review findings
+
+CodeRabbit reviews every PR. Its finding is a claim, not a verdict: a reviewer
+can be wrong, and one that withdraws a finding after evidence did its job.
+
+- **Verify first.** Check each finding against the code at the PR's head, and a
+  claim about an external tool by running that tool.
+- **Then fix it, or answer with the evidence** (the code line, the command and
+  its output) on the thread, and resolve the thread. No thread is resolved
+  without an answer or a fix, and none is unread at the merge.
+- **A major finding** is fixed in the PR, or moved to an issue that records its
+  acceptance criteria and is named on the thread.
+- **A minor or optional one** may be answered without a push, or fixed in the
+  next PR: each push needs a new review of the head.
+- **Never lower a gate** (a threshold, a check, a skipped test) to satisfy a
+  finding or to get around one.
 
 
 ### OMNeT++ and INET bugs (RCAPA)
