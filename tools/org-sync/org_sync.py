@@ -195,6 +195,7 @@ the hunks that need a person's judgement, and the change a reseed makes. Stdlib 
 import argparse
 import datetime
 import difflib
+import http.client
 import io
 import json
 import os
@@ -3537,20 +3538,23 @@ def cmd_profile(a):
 
 
 BADGE = re.compile(r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)")
-# what a badge image says in its <title> when its target does not exist
+# what a badge image says in its <title>, after the label, when its target does not exist
 DEAD_BADGE = re.compile(r"not found|no releases|no status|invalid|inaccessible", re.I)
 
 
 def fetch(url):
-    """(status, body) of a GET, redirects followed; status 0 when no answer came."""
+    """(status, content type, body) of a GET, redirects followed; status 0 when no
+    whole answer came."""
     req = urllib.request.Request(url, headers={"User-Agent": "org-sync-badge-links"})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
-            return r.status, r.read(1 << 20).decode("utf-8", "replace")
+            kind = r.headers.get_content_type()
+            return r.status, kind, r.read(1 << 20).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        return e.code, ""
-    except (OSError, ValueError):  # URLError, a timeout, a bad URL
-        return 0, ""
+        return e.code, "", ""
+    # URLError, a timeout, a bad URL, an answer cut short
+    except (OSError, ValueError, http.client.HTTPException):
+        return 0, "", ""
 
 
 def badge_fault(url, image, get=fetch, wait=5):
@@ -3563,13 +3567,15 @@ def badge_fault(url, image, get=fetch, wait=5):
         ask = (
             f"{url}{'&' if '?' in url else '?'}again={int(time.time())}" if again and image else url
         )
-        status, body = get(ask)
+        status, kind, body = get(ask)
         title = re.search(r"<title>([^<]*)", body) if image else None
         if status in (404, 410):
             fault = ("dead", f"HTTP {status}")
         elif status != 200:
             return "unread", f"HTTP {status}" if status else "no answer"
-        elif title and DEAD_BADGE.search(title.group(1)):
+        elif image and not kind.startswith("image/"):  # a sign-in page, say
+            fault = ("dead", f"not an image but {kind}")
+        elif title and DEAD_BADGE.search(re.split(r": | - ", title.group(1))[-1]):
             fault = ("dead", f"it reads {title.group(1).strip()!r}")
         else:
             return "", ""
@@ -3589,13 +3595,15 @@ def cmd_badge_links(a):
         )
         for alt, img, link in BADGE.findall(table.group(1) if table else ""):
             for part, url in (("image", img), ("link", link)):
-                if url not in seen:
+                target = (part, url)  # a page may say what a badge may not
+                if target not in seen:
                     if re.match(r"https?://", url):
-                        seen[url] = badge_fault(url, part == "image")
+                        seen[target] = badge_fault(url, part == "image")
                     else:
                         path = os.path.join(a.repo, os.path.dirname(name), url.split("#")[0])
-                        seen[url] = ("", "") if os.path.exists(path) else ("dead", "no such file")
-                state, why = seen[url]
+                        ok = os.path.exists(path)
+                        seen[target] = ("", "") if ok else ("dead", "no such file")
+                state, why = seen[target]
                 if state:
                     print(f"{state:<7} {name}: {alt}: {part} {url}: {why}")
                 dead += state == "dead"

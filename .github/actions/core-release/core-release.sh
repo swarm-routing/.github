@@ -17,7 +17,7 @@ build() {  # SOURCE [TOOLCHAIN [INSTALLED_DIR [WARNINGS_AS_ERRORS]]]
     args+=("-DCMAKE_TOOLCHAIN_FILE=$2" "-DVCPKG_INSTALLED_DIR=$(realpath -m "${3:-build/vcpkg_installed}")")
   fi
   case ${4:-false} in
-    false) ;;
+    false) args+=(-UCMAKE_COMPILE_WARNING_AS_ERROR) ;;  # a run with true leaves it in the cache
     true)
       # CMake before 3.24 ignores the variable, and the build would only look strict
       cmake --help-variable CMAKE_COMPILE_WARNING_AS_ERROR > /dev/null
@@ -55,7 +55,10 @@ int main() {}" "$test"
   try "a warning in a core without -Werror" pass 'int main() { int unused; }' "$test"
   grep -q 'Wunused-variable' "$tmp/log" || { echo "self-test: FAIL no warning to judge"; exit 1; }
   try "the same with warnings-as-errors" fail 'int main() { int unused; }' "$test" '' true
-  grep -q 'Werror=unused-variable' "$tmp/log" || { echo "self-test: FAIL warnings-as-errors: another reason"; exit 1; }
+  grep -Eq 'Werror(=|,-W)unused-variable' "$tmp/log" || { echo "self-test: FAIL warnings-as-errors: another reason"; exit 1; }
+  if ! (cd "$tmp/repo"; "$self" core '' '' false) > "$tmp/log" 2>&1; then
+    echo "self-test: FAIL false after true in one build directory"; tail -20 "$tmp/log"; exit 1
+  fi
   try "warnings-as-errors without a warning" pass 'int main() {}' "$test" '' true
   try "warnings-as-errors neither true nor false" fail 'int main() {}' "$test" '' yes
   own=-Werror

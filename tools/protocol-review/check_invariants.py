@@ -199,7 +199,8 @@ def diff(repo, base):
     for f in sorted(changed - untracked):
         # one diff per file, so the file name never has to be parsed back out
         n, in_hunk = 0, False
-        diff_text = git(repo, "diff", "-U0", "--inter-hunk-context=0", mb, "--", f)
+        path = f":(literal){f}"  # a name with `*` is that file, not a pattern
+        diff_text = git(repo, "diff", "-U0", "--inter-hunk-context=0", mb, "--", path)
         for line in diff_text.split("\n"):
             hunk = re.match(r"@@ -\S+ \+(\d+)", line)
             if hunk:
@@ -841,6 +842,9 @@ def self_test():
     expect("a new file whose name is not UTF-8 is checked", has(r, "FAIL", "rule 5"))
     r = repo({odd: hdr.format(DUAL)}, {odd: bad})
     expect("…and a changed one", has(r, "FAIL", "rule 5"))
+    star, other = "core/a*.cc", "core/ab.cc"
+    r = repo({star: good_core, other: bad}, {star: good_core + "int g();\n", other: "\n" * 9 + bad})
+    expect("a changed file whose name is a pattern is read alone", not has(r, "FAIL", "rule 5"))
     r = repo({}, {"core/a.cc": good_core.replace("\n", "\r\n"), "core/tests/t.cc": test})
     expect("a Windows line end does not", not has(r, "FAIL", "carriage return"))
     r = repo({}, {"ns3/m.cc": hdr.format(GPL) + "auto t = std::chrono::system_clock::now();\n"})
