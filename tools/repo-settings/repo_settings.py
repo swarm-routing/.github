@@ -175,6 +175,7 @@ import base64
 import copy
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -1441,6 +1442,14 @@ def run(cmd, repos, local=None, dry_run=False, gh=None, org_only=False):
 # --- validate: a checkout's [settings], without GitHub ----------------------------
 
 
+def wrong_type(s, e):
+    """The error of a value whose type stopped the checks. What they would have
+    said of the rest is unknown, so it names the table: only the same table on
+    the base makes it an old error."""
+    table = hashlib.sha256(repr(s).encode()).hexdigest()[:12]
+    return f"a value has the wrong type ({e}); the rest of table {table} is unchecked"
+
+
 def faults(s, workflows, private=False):
     """What plan_repo refuses in the settings table `s`, one entry per check or
     action. `workflows` None: they could not be read, so only the table counts.
@@ -1454,7 +1463,7 @@ def faults(s, workflows, private=False):
     try:
         errors = validate(s, private)
     except (TypeError, AttributeError) as e:
-        errors = [f"a value has the wrong type ({e})"]
+        errors = [wrong_type(s, e)]
     try:
         prof = load_profile(s["ruleset"]) if s.get("ruleset") else None
         if not errors:
@@ -1462,7 +1471,7 @@ def faults(s, workflows, private=False):
     except ValueError as e:
         errors.append(str(e))
     except (TypeError, AttributeError) as e:
-        errors.append(f"a value has the wrong type ({e})")
+        errors.append(wrong_type(s, e))
     if prof is None or workflows is None:
         return errors
     checks = s.get("required_checks", [])
@@ -1525,7 +1534,7 @@ def validate_checkout(path, base=None, private=False):
     root, name = os.path.split(os.path.realpath(path))
     head = judge(
         "here",
-        lambda: read_settings(None, name, root),
+        lambda: read_settings(None, ".", os.path.join(root, name)),  # no link out of it
         lambda: read_workflows(None, name, None, root),
         private,
     )
@@ -2971,6 +2980,14 @@ def self_test():
         out = val()[1]
         check("validate: …nor does it hide a wrong profile", "Not Good" in out and "nosuch" in out)
         os.remove(os.path.join(wf, "x.yml"))
+        # a wrong type stops the table's checks: only an unchanged table is the base's
+        put(table + "topics = 3\n", ci=grouped)
+        commit()
+        rc, out = val("--base", "HEAD")
+        check("validate: the base's own wrong type is a warning", rc == 0 and "a warning)" in out)
+        put(table.replace('["gate"]', '"gate"') + "topics = 3\n")
+        rc, out = val("--base", "HEAD")
+        check("validate: …and a table changed beside it fails", rc == INVALID)
         for text, want in (
             ("[settings]\ntopics = 3\n", "wrong type"),
             ("settings = 3\n", "settings is not a table"),
@@ -2990,6 +3007,13 @@ def self_test():
         check(
             "validate: a link out of the checkout is not read", rc == INVALID and "outside" in out
         )
+        beside = os.path.join(os.path.dirname(os.path.realpath(co)), "beside.toml")
+        with open(beside, "w", encoding="utf-8") as f:
+            f.write(table)
+        os.remove(os.path.join(co, CONFIG))
+        os.symlink(beside, os.path.join(co, CONFIG))
+        rc, out = val()
+        check("validate: nor a link to a file beside it", rc == INVALID and "outside" in out)
 
     # covers(): GitHub's added defaults are ignored, a list must match exactly
     check("covers ignores added keys", covers({"a": 1}, {"a": 1, "b": 2}))
