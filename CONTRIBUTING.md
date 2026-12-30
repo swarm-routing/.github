@@ -2433,6 +2433,8 @@ never approves it. To recover a failed publish of a merged bump, re-run the
 release run with **"Re-run all jobs"** (`gh api -X POST
 repos/<owner>/<repo>/actions/runs/<id>/rerun`), never "Re-run failed jobs": a
 partial re-run keeps the outputs and the one-day artifact of the first attempt.
+The one exception is an image whose `sign` job alone failed, after the release
+went out: there only "Re-run failed jobs" works, and the job says so (#1364).
 The re-run keeps the bump's merge commit, rebuilds, re-attests and resumes; a
 new `bump` dispatch is no substitute, since it would propose the version again
 on another commit. A re-run keeps the caller's workflow file too, and with it
@@ -2592,8 +2594,11 @@ examples and the verify commands (`cosign verify`, `gh attestation verify`).
   `<repo>-ns3`, as golden rule 10 keeps a default's meaning, #371). Each release also moves the rolling `latest-<profile>`,
   and `latest` (its optimized image), to its digests, so a project can
   follow the newest release without a hash; a re-run of an older release
-  never moves them back, and a pre-release never moves them (#373). If that
-  step fails after the push, `tools/images/rolling_tags.py move --repo …
+  never moves them back, and a pre-release never moves them (#373). When the
+  `sign` job fails (signature, provenance, SBOM, rolling tags), "Re-run failed
+  jobs", never "Re-run all jobs", completes the pushed image without a rebuild
+  (#1364). For the rolling tags alone, once the run can no longer be re-run,
+  `tools/images/rolling_tags.py move --repo …
   --tag vX.Y.Z --profile <p> --verify-signature` repairs it from the version
   tag's digest, with no rebuild.
 - **Campaigns** build one image per (commit, base digest),

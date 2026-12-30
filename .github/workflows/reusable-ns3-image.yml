@@ -13,7 +13,7 @@ name: Reusable ns-3 image
 #
 # and is published as ghcr.io/swarm-routing/<image>:<tag>-<profile>.
 #
-# Per profile (one matrix leg each):
+# Per profile (one matrix leg each; `sign` is a job of its own, #1364):
 #   resolve  ns3-dev:<ns3-version>-<profile> -> its digest, read once (or the
 #            caller's `base-digest` pin, one profile only); the build is
 #            FROM that digest, recorded in label
@@ -27,7 +27,10 @@ name: Reusable ns-3 image
 #            all by digest; then `cosign verify` of the result
 #
 # Tags never move. A release tag (`tag: v1.2.0` -> v1.2.0-optimized,
-# v1.2.0-debug) that already exists fails the leg. A campaign tag
+# v1.2.0-debug) that already exists fails the leg. When only the `sign` job
+# failed after the push, "Re-run failed jobs" completes the image: that job signs
+# and attests the digest the `image` job handed over, and nothing is built or
+# pushed again ("Re-run all jobs" stops at the existing tag). A campaign tag
 # (`<commit7>-{base7}`) is immutable too: with `skip-existing: true` an existing
 # one is reused and nothing is built or pushed, so a second call with the same
 # (commit, base digest) pushes nothing new. `{base7}` in `tag` is replaced with
@@ -38,8 +41,8 @@ name: Reusable ns-3 image
 # verifies, so a project can follow the newest release without a hash. They
 # never move back: a tag held by a newer release stays where it is. A
 # campaign tag, a pre-release or `latest: false` moves none. If that step
-# fails after the push, the version tag already exists, so re-running the
-# job cannot repair it: run swarm-routing/.github's
+# fails, "Re-run failed jobs" repeats it; once the run can no longer be re-run,
+# use swarm-routing/.github's
 #   python3 tools/images/rolling_tags.py move --repo ghcr.io/<owner>/<image> \
 #     --tag v1.2.0 --profile optimized --verify-signature
 # with a token that may write the package; it reads the version tag's digest,
@@ -220,9 +223,12 @@ jobs:
     outputs:
       image: ${{ steps.result.outputs.image }}
       tag: ${{ steps.resolve.outputs.tag }}
+      # one name per profile: the legs of a matrix share the job's outputs
+      pushed_optimized: ${{ steps.handed.outputs.pushed_optimized }}
+      pushed_debug: ${{ steps.handed.outputs.pushed_debug }}
+      pushed_sanitized: ${{ steps.handed.outputs.pushed_sanitized }}
+      pushed_default: ${{ steps.handed.outputs.pushed_default }}
     env:
-      # Same pin as sim-containers' publish-images.yml and test/run.sh.
-      TRIVY: ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
       BASE_REPO: ghcr.io/swarm-routing/ns3-dev
       PROFILE: ${{ matrix.profile }}
     steps:
@@ -317,7 +323,7 @@ jobs:
               echo "digest=$cur" >> "$GITHUB_OUTPUT"
               echo "::notice::${REPO}:${TAG} exists (${cur}): reused, nothing built or pushed"
             else
-              echo "::error::${REPO}:${TAG} already exists (${cur}); tags never move. Use a new tag, or skip-existing for a campaign"
+              echo "::error::${REPO}:${TAG} already exists (${cur}); tags never move. Use a new tag, or skip-existing for a campaign. (An image whose sign job failed is completed only by 'Re-run failed jobs' on that attempt)"
               exit 1
             fi
           elif grep -qiE 'not found|manifest unknown|name unknown|denied|unauthorized|forbidden' <<<"$out"; then
@@ -489,14 +495,151 @@ jobs:
           print(f"pushed {digest} = tested {local}")
           PY
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: SBOM (CycloneDX, Trivy pinned by digest)
-        if: steps.push.outcome == 'success'
+      # The last step that can fail: once the tag is public, only the `sign` job is
+      # left, and a re-run of the failed jobs gives it this output again (#1364).
+      - name: Hand the pushed image to the sign job
+        id: handed
+        if: inputs.push
         env:
-          REF: ${{ steps.resolve.outputs.repo }}@${{ steps.push.outputs.digest }}
+          REUSED: ${{ steps.existing.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          REPO: ${{ steps.resolve.outputs.repo }}
           NS3: ${{ steps.resolve.outputs.ns3 }}
           DEPS: ${{ steps.build.outputs.deps }}
-          MODULES: ${{ inputs.modules }}
           REVISION: ${{ steps.build.outputs.revision }}
+        run: |
+          python3 -I - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os
+          e = os.environ
+          keys = ("REPO", "DIGEST", "NS3", "DEPS", "REVISION")
+          out = {"reused": e["REUSED"]} if e["REUSED"] else {k.lower(): e[k] for k in keys}
+          print(f"pushed_{e['PROFILE']}={json.dumps(out)}")
+          PY
+      - name: Summary
+        id: result
+        if: always() && steps.resolve.outcome == 'success'
+        env:
+          REPO: ${{ steps.resolve.outputs.repo }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          BASE_TAG: ${{ steps.resolve.outputs.base_tag }}
+          BASE_DIGEST: ${{ steps.resolve.outputs.digest }}
+          NS3: ${{ steps.resolve.outputs.ns3 }}
+          REUSED: ${{ steps.existing.outputs.digest }}
+          PUSHED: ${{ steps.push.outputs.digest }}
+          LOCAL_ID: ${{ steps.build.outputs.id }}
+          SECONDS_: ${{ steps.build.outputs.seconds }}
+          MODULES_BUILT: ${{ steps.build.outputs.modules }}
+          SUITES: ${{ steps.build.outputs.suites }}
+          DEPS: ${{ steps.build.outputs.deps }}
+          REVISION: ${{ steps.build.outputs.revision }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          digest=${PUSHED:-$REUSED}
+          [ -z "$digest" ] || echo "image=${REPO}@${digest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### \`${REPO}:${TAG}\` (${JOB_STATUS})"
+            echo "- base: \`ghcr.io/swarm-routing/ns3-dev:${BASE_TAG}\` = \`${BASE_DIGEST}\` (ns-${NS3})"
+            if [ -n "$REUSED" ]; then
+              echo "- reused, nothing built or pushed: \`${REPO}@${REUSED}\`"
+            else
+              echo "- revision: \`${GITHUB_REPOSITORY}@${REVISION}\`"
+              echo "- modules: ${MODULES_BUILT:-none}; suites: ${SUITES:-none}; build ${SECONDS_:-?} s"
+              echo "- dependencies: ${DEPS:-none}" | sed 's/,/, /g'
+              echo "- tested image: \`${LOCAL_ID:-not built}\`"
+              if [ -n "$PUSHED" ]; then echo "- pushed: \`${REPO}@${PUSHED}\`"; else echo "- not pushed"; fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # A job of its own, so that a failure here never needs the tag pushed again:
+  # "Re-run failed jobs" runs this job alone, with the digest `image` handed over
+  # in the attempt that pushed it (a job that is not run again keeps its outputs).
+  # The digest comes from nowhere else, so an image someone else put on the tag is
+  # never signed. It also signs what one leg pushed when another leg failed.
+  sign:
+    name: sign ${{ matrix.profile }}
+    needs: image
+    if: >-
+      !cancelled() && inputs.push && (contains(needs.image.outputs.pushed_optimized, 'sha256:')
+      || contains(needs.image.outputs.pushed_debug, 'sha256:') || contains(needs.image.outputs.pushed_sanitized, 'sha256:')
+      || contains(needs.image.outputs.pushed_default, 'sha256:'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # No `permissions:` here either: see the header (the caller's grant).
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(inputs.profiles) }}
+    env:
+      # Same pin as sim-containers' publish-images.yml and test/run.sh.
+      TRIVY: ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        timeout-minutes: 2  # its download and start take seconds (#164)
+        with:
+          egress-policy: audit
+      - name: The image this run pushed
+        id: image
+        env:
+          PUSHED: ${{ needs.image.outputs[format('pushed_{0}', matrix.profile)] }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          if not e["PUSHED"]:
+              sys.exit(f"::error::the image job handed over no {e['PROFILE']} image: that leg failed, or its output is gone. Nothing is signed")
+          got = json.loads(e["PUSHED"])
+          if "reused" in got:
+              print(f"::notice::{e['PROFILE']}: an existing image was reused, nothing to sign")
+              sys.exit()
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", got["digest"]):
+              sys.exit(f"::error::no digest in {e['PUSHED']!r}")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.writelines(f"{k}={v}\n" for k, v in got.items())
+          PY
+      - name: Log in to GHCR
+        if: steps.image.outputs.digest != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install cosign
+        if: steps.image.outputs.digest != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # A re-run makes only what the last attempt did not finish. What does not
+      # verify, for whatever reason, is made again: a second signature or
+      # attestation on the same digest does no harm.
+      - name: What the image already has
+        id: has
+        if: steps.image.outputs.digest != '' && github.run_attempt != '1'
+        env:
+          REF: ${{ steps.image.outputs.repo }}@${{ steps.image.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          has() {
+            local part=$1; shift
+            if "$@" > /dev/null 2>&1; then echo "$part=true" >> "$GITHUB_OUTPUT"; echo "$part: there"; else echo "$part: missing"; fi
+          }
+          attested=(gh attestation verify "oci://${REF}" --repo "$GITHUB_REPOSITORY"
+            --signer-workflow swarm-routing/.github/.github/workflows/reusable-ns3-image.yml)
+          has signature cosign verify \
+            --certificate-identity-regexp '^https://github\.com/swarm-routing/\.github/\.github/workflows/reusable-ns3-image\.yml@' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" "$REF"
+          has provenance "${attested[@]}"
+          has sbom "${attested[@]}" --predicate-type https://cyclonedx.org/bom
+      - name: SBOM (CycloneDX, Trivy pinned by digest)
+        if: steps.image.outputs.digest != '' && steps.has.outputs.sbom != 'true'
+        env:
+          REF: ${{ steps.image.outputs.repo }}@${{ steps.image.outputs.digest }}
+          NS3: ${{ steps.image.outputs.ns3 }}
+          DEPS: ${{ steps.image.outputs.deps }}
+          MODULES: ${{ inputs.modules }}
+          REVISION: ${{ steps.image.outputs.revision }}
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -534,35 +677,32 @@ jobs:
           json.dump(bom, open("sbom.cdx.json", "w"), indent=1)
           print(f"SBOM: {len(comps)} components (ns-3 {ver} and {len(mods)} modules included)")
           PY
-      - name: Install cosign
-        if: steps.push.outcome == 'success'
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign (keyless, by digest)
-        if: steps.push.outcome == 'success'
+        if: steps.image.outputs.digest != '' && steps.has.outputs.signature != 'true'
         env:
-          REF: ${{ steps.resolve.outputs.repo }}@${{ steps.push.outputs.digest }}
+          REF: ${{ steps.image.outputs.repo }}@${{ steps.image.outputs.digest }}
         run: cosign sign --yes "$REF"
       - name: Attest provenance
-        if: steps.push.outcome == 'success'
+        if: steps.image.outputs.digest != '' && steps.has.outputs.provenance != 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ steps.resolve.outputs.repo }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ steps.image.outputs.repo }}
+          subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
       - name: Attest SBOM
-        if: steps.push.outcome == 'success'
+        if: steps.image.outputs.digest != '' && steps.has.outputs.sbom != 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ steps.resolve.outputs.repo }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ steps.image.outputs.repo }}
+          subject-digest: ${{ steps.image.outputs.digest }}
           sbom-path: sbom.cdx.json
           push-to-registry: true
       # The signature must verify against this workflow's identity and the
       # caller's repository.
       - name: Verify the signature
-        if: steps.push.outcome == 'success'
+        if: steps.image.outputs.digest != ''
         env:
-          REF: ${{ steps.resolve.outputs.repo }}@${{ steps.push.outputs.digest }}
+          REF: ${{ steps.image.outputs.repo }}@${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           cosign verify \
@@ -572,7 +712,7 @@ jobs:
             "$REF" > /dev/null
           echo "signature verified for \`$REF\`"
       - name: Check out the org's rolling-tag script
-        if: steps.push.outcome == 'success' && inputs.latest
+        if: steps.image.outputs.digest != '' && inputs.latest
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: swarm-routing/.github
@@ -586,46 +726,18 @@ jobs:
       # --digest (it reads the version tag's) and --verify-signature.
       - name: Rolling tags (latest-<profile>, latest)
         id: latest
-        if: steps.push.outcome == 'success' && inputs.latest
+        if: steps.image.outputs.digest != '' && inputs.latest
         env:
-          REPO: ${{ steps.resolve.outputs.repo }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          REPO: ${{ steps.image.outputs.repo }}
+          DIGEST: ${{ steps.image.outputs.digest }}
           TAG_IN: ${{ inputs.tag }}
         run: |
           python3 -I .org/tools/images/rolling_tags.py move --repo "$REPO" --tag "$TAG_IN" \
             --profile "$PROFILE" --digest "$DIGEST" --summary "$GITHUB_STEP_SUMMARY"
-      - name: Summary
-        id: result
-        if: always() && steps.resolve.outcome == 'success'
+      # "Re-run all jobs" would stop at the existing tag and drop the digest.
+      - name: How to finish an image whose sign job failed
+        if: failure() && steps.image.outputs.digest != ''
         env:
-          REPO: ${{ steps.resolve.outputs.repo }}
-          TAG: ${{ steps.resolve.outputs.tag }}
-          BASE_TAG: ${{ steps.resolve.outputs.base_tag }}
-          BASE_DIGEST: ${{ steps.resolve.outputs.digest }}
-          NS3: ${{ steps.resolve.outputs.ns3 }}
-          REUSED: ${{ steps.existing.outputs.digest }}
-          PUSHED: ${{ steps.push.outputs.digest }}
-          LOCAL_ID: ${{ steps.build.outputs.id }}
-          SECONDS_: ${{ steps.build.outputs.seconds }}
-          MODULES_BUILT: ${{ steps.build.outputs.modules }}
-          SUITES: ${{ steps.build.outputs.suites }}
-          DEPS: ${{ steps.build.outputs.deps }}
-          REVISION: ${{ steps.build.outputs.revision }}
-          JOB_STATUS: ${{ job.status }}
+          REF: ${{ steps.image.outputs.repo }}@${{ steps.image.outputs.digest }}
         run: |
-          set -euo pipefail
-          digest=${PUSHED:-$REUSED}
-          [ -z "$digest" ] || echo "image=${REPO}@${digest}" >> "$GITHUB_OUTPUT"
-          {
-            echo "### \`${REPO}:${TAG}\` (${JOB_STATUS})"
-            echo "- base: \`ghcr.io/swarm-routing/ns3-dev:${BASE_TAG}\` = \`${BASE_DIGEST}\` (ns-${NS3})"
-            if [ -n "$REUSED" ]; then
-              echo "- reused, nothing built or pushed: \`${REPO}@${REUSED}\`"
-            else
-              echo "- revision: \`${GITHUB_REPOSITORY}@${REVISION}\`"
-              echo "- modules: ${MODULES_BUILT:-none}; suites: ${SUITES:-none}; build ${SECONDS_:-?} s"
-              echo "- dependencies: ${DEPS:-none}" | sed 's/,/, /g'
-              echo "- tested image: \`${LOCAL_ID:-not built}\`"
-              if [ -n "$PUSHED" ]; then echo "- pushed: \`${REPO}@${PUSHED}\`"; else echo "- not pushed"; fi
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::${REF} is pushed but not complete (signature, provenance, SBOM or rolling tags). Use 'Re-run failed jobs' on this run, never 'Re-run all jobs': only this job then runs again, on the same digest"
