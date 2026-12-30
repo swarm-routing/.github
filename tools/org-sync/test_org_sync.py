@@ -704,6 +704,21 @@ check(
     ],
     "badge-links: a badge's label is not its status, a page is no image, one URL is judged per use",
 )
+both_tables = (
+    "<!-- org-sync:begin badges -->\n"
+    f"[![file]({B}ok?a=1)](a%20file.md)\n"
+    "<!-- org-sync:end badges -->\n"
+)
+write(os.path.join(db, "README.md"), both_tables)
+os.makedirs(os.path.join(db, os.path.dirname(org_sync.PROFILE)), exist_ok=True)
+write(os.path.join(db, org_sync.PROFILE), both_tables)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()[:-1]
+    == [f"dead    {org_sync.PROFILE}: file: link a%20file.md: no such file"],
+    "badge-links: one relative link is looked up beside each file that has it",
+)
 org_sync.badge_fault = org_sync.badge_fault_real
 
 

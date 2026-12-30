@@ -3595,9 +3595,11 @@ def cmd_badge_links(a):
         )
         for alt, img, link in BADGE.findall(table.group(1) if table else ""):
             for part, url in (("image", img), ("link", link)):
-                target = (part, url)  # a page may say what a badge may not
+                web = re.match(r"https?://", url)
+                # a page may say what a badge may not, and a path is its file's
+                target = (part, url, "" if web else name)
                 if target not in seen:
-                    if re.match(r"https?://", url):
+                    if web:
                         seen[target] = badge_fault(url, part == "image")
                     else:
                         path = unquote(re.split(r"[?#]", url)[0])

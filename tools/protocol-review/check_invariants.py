@@ -846,6 +846,14 @@ def self_test():
     r = repo({}, {"core/a\r\n.cc": bad})
     expect("…and one with a line end in its name", has(r, "FAIL", "rule 5"))
     star, other = "core/a*.cc", "core/ab.cc"
+    saved = os.environ.get("GIT_LITERAL_PATHSPECS")
+    os.environ["GIT_LITERAL_PATHSPECS"] = "1"
+    r = repo({star: good_core}, {star: bad})
+    if saved is None:
+        del os.environ["GIT_LITERAL_PATHSPECS"]
+    else:
+        os.environ["GIT_LITERAL_PATHSPECS"] = saved
+    expect("…and is read when git takes every name literally", has(r, "FAIL", "rule 5"))
     r = repo({star: good_core, other: bad}, {star: good_core + "int g();\n", other: "\n" * 9 + bad})
     expect("a changed file whose name is a pattern is read alone", not has(r, "FAIL", "rule 5"))
     r = repo({}, {"core/a.cc": good_core.replace("\n", "\r\n"), "core/tests/t.cc": test})

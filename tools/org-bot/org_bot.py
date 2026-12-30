@@ -559,29 +559,29 @@ PINNED = re.compile(
 )
 
 
-def pinned_at(gh, repo, ref):
-    """The swarm-routing/.github commit `repo` is rendered from at `ref`, or None."""
+def pinned_at(gh, repo, ref, strict=False):
+    """The swarm-routing/.github commit `repo` is rendered from at `ref`, or None;
+    `strict`: a read that fails is a Failure, not None."""
     path = SELF_PINNED if repo == ".github" else ORG_SYNC_LOCK
     try:
         got = gh.api("GET", f"repos/{ORG}/{repo}/contents/{path}?ref={ref}")
         text = base64.b64decode(got["content"]).decode()
-    except (Failure, KeyError, TypeError, ValueError):
+    except (Failure, KeyError, TypeError, ValueError) as e:
+        if strict and isinstance(e, Failure):
+            raise
         return None  # no lock, or unreadable
     m = PINNED.search(text)
     return m and (m[1] or m[2])
 
 
 def refresh_refs(gh, repo):
-    """The branches of `repo`'s open org-sync PRs; none when they cannot be read."""
-    try:
-        return [
-            p["head"]["ref"]
-            for p in gh.api("GET", f"repos/{ORG}/{repo}/pulls?state=open&per_page=100")
-            if p["head"]["ref"].startswith("org-bot/org-sync-")
-            and (p["head"].get("repo") or {}).get("full_name") == f"{ORG}/{repo}"
-        ]
-    except (Failure, KeyError, TypeError):
-        return []
+    """The branches of `repo`'s open org-sync PRs."""
+    return [
+        p["head"]["ref"]
+        for p in gh.api("GET", f"repos/{ORG}/{repo}/pulls?state=open&per_page=100")
+        if p["head"]["ref"].startswith("org-bot/org-sync-")
+        and (p["head"].get("repo") or {}).get("full_name") == f"{ORG}/{repo}"
+    ]
 
 
 def window_checkout(work, hhmm, now=None):
@@ -593,11 +593,12 @@ def window_checkout(work, hhmm, now=None):
     if at > now:
         at -= datetime.timedelta(days=1)
     git = ["git", "-C", ROOT]
-    if sh([*git, "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true":
-        sh([*git, "fetch", "-q", "--unshallow", "origin"])
-    sha = sh(
-        [*git, "log", "-1", "--first-parent", "--format=%H", f"--before={at.isoformat()}", "HEAD"]
-    ).stdout.strip()
+    shallow = sh([*git, "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
+    # main as it is now, not the commit this run was queued at: every run of a
+    # window must find the same commit
+    sh([*git, "fetch", "-q", *(["--unshallow"] if shallow else []), "origin", "main"])
+    log = [*git, "log", "-1", "--first-parent", "--format=%H", f"--before={at.isoformat()}"]
+    sha = sh([*log, "FETCH_HEAD"]).stdout.strip()
     if not sha:
         raise Failure(f"no commit before {at:%Y-%m-%d %H:%M} UTC")
     path = os.path.join(work, "window")
@@ -610,10 +611,29 @@ def window_checkout(work, hhmm, now=None):
     return path, sha
 
 
-def newer_pin(gh, repo, clone, commit):
+def leaving_links(clone):
+    """The symlinks in `clone` that lead out of it. org_sync.py refuses to write
+    through one, but a window may hold an org_sync.py from before it did (#102)."""
+    top = os.path.realpath(clone)
+    found = []
+    for at, dirs, files in os.walk(clone):
+        for path in (os.path.join(at, n) for n in dirs + files):
+            real = os.path.realpath(path)
+            if os.path.islink(path) and os.path.commonpath([top, real]) != top:
+                found.append(os.path.relpath(path, clone))
+    return sorted(found)
+
+
+def newer_pin(gh, repo, clone, commit, strict=True):
     """The template commit `repo` has, or has open in a refresh PR, that `commit`
-    does not contain, or None: a dispatch by hand sent it (#464)."""
-    pins = [pinned_at(gh, repo, ref) for ref in refresh_refs(gh, repo)]
+    does not contain, or None: a dispatch by hand sent it (#464). `strict`: an open
+    PR that cannot be read is a Failure, since the refresh would replace it."""
+    pins = []
+    try:
+        pins += [pinned_at(gh, repo, ref, strict=True) for ref in refresh_refs(gh, repo)]
+    except Failure:
+        if strict:
+            raise
     with contextlib.suppress(OSError), open(os.path.join(clone, ORG_SYNC_LOCK)) as fh:
         pins += [m[1] for m in PINNED.finditer(fh.read())]
     for pin in filter(None, pins):
@@ -642,7 +662,9 @@ def oldest_first(gh, repos):
         return dates[sha]
 
     def offered(repo):
-        refs = ["HEAD", *refresh_refs(gh, repo)]
+        refs = ["HEAD"]
+        with contextlib.suppress(Failure, KeyError, TypeError):  # else its default branch decides
+            refs += refresh_refs(gh, repo)
         return max(date(pinned_at(gh, repo, ref)) for ref in refs)
 
     return sorted(repos, key=offered)  # stable: equals keep their order
@@ -1733,10 +1755,13 @@ def run(args, gh=None, clone_url=None):
                 sh(["git", "-C", clone, "checkout", "-q", "--detach", base_sha], env=env)
                 held, tool = {}, {}
                 if task == "org-sync" and window and repo != ".github":
-                    newer = newer_pin(gh, repo, clone, window[1])
+                    newer = newer_pin(gh, repo, clone, window[1], strict=not dry_run)
                     if newer:
                         print(f"{repo} org-sync: at {newer[:12]}, newer than the window's commit")
                         continue
+                    links = leaving_links(clone)
+                    if links:
+                        raise Failure(f"org-sync: a link leaves the repository: {links}")
                     tool = {"org_sync": os.path.join(window[0], os.path.relpath(ORG_SYNC, ROOT))}
                 if task == "release-lock" and lock_files(clone):
                     held = held_locks(gh, f"{ORG}/{repo}", lock_files(clone))
@@ -4189,6 +4214,7 @@ def self_test():
             "    open(os.path.join(clone, 'managed'), 'w').write(text)\n"
         )
     sh(["git", "init", "-q", "-b", "main", org])
+    sh(["git", "-C", org, "remote", "add", "origin", org])
     now = datetime.datetime.now(datetime.timezone.utc)
     states = []
     for text, hours in (("before\n", 30), ("in the window\n", 3), ("after\n", 0)):
@@ -4207,7 +4233,7 @@ def self_test():
         def api(self, method, path, body=None):
             return [] if "/releases" in path else super().api(method, path, body)
 
-    def window_run(repo, pin, task="org-sync", window=one_hour_ago, gh=None):
+    def window_run(repo, pin, task="org-sync", window=one_hour_ago, gh=None, link=None):
         """(files of the PR's branch, output) of a run on `repo`, pinned at `pin`."""
         src = os.path.join(work, f"window-{repo}")
         bare = os.path.join(remotes, ORG, f"{repo}.git")
@@ -4221,6 +4247,9 @@ def self_test():
         text = sh(["git", "-C", org, "show", f"{pin}:template"]).stdout
         with open(os.path.join(src, "managed"), "w") as fh:
             fh.write(text)
+        if link:
+            os.remove(os.path.join(src, "managed"))
+            os.symlink(link, os.path.join(src, "managed"))
         sh(["git", "init", "-q", "-b", "main", src])
         sh(["git", "-C", src, "add", "-A"])
         sh(["git", "-C", src, *me, "commit", "-q", "-m", "x"])
@@ -4274,6 +4303,51 @@ def self_test():
     newer = OpenRefresh([{"number": 9, "head": head, "body": ""}])
     got, said = window_run("psi", before, gh=newer)
     check("window: nor is its open refresh PR replaced", got is None and "newer than" in said)
+
+    class Unreadable(OpenRefresh):
+        """One read of the open PRs, or of a PR's lock, fails; the next would not."""
+
+        def __init__(self, prs, part):
+            super().__init__(prs)
+            self.part = part
+
+        def api(self, method, path, body=None):
+            if self.part and self.part in path:
+                self.part = None
+                raise Failure("HTTP 503")
+            return super().api(method, path, body)
+
+    def window_fails(**kw):
+        try:
+            window_run("psi", before, **kw)
+        except Failure as e:
+            return e.said
+        return ""
+
+    for part in ("/pulls?", "/contents/"):
+        ugh = Unreadable([{"number": 9, "head": head, "body": ""}], part)
+        check(
+            f"window: an open refresh PR that cannot be read ({part}) is not replaced",
+            "HTTP 503" in window_fails(gh=ugh) and not [c for c in ugh.calls if c[0] != "GET"],
+        )
+    outside = os.path.join(work, "outside")
+    with open(outside, "w") as fh:
+        fh.write("mine\n")
+    said = window_fails(link=outside)
+    with open(outside) as fh:
+        check(
+            "window: a link out of the repository is refused, whatever the window's org_sync.py does",
+            "a link leaves the repository: ['managed']" in said and fh.read() == "mine\n",
+        )
+    check(
+        "window: a link inside the repository is not",
+        window_run("psi", before, link=".github/org-sync.toml")[0] is not None,
+    )
+    # a run queued at an older commit still finds the window's
+    sh(["git", "-C", org, "checkout", "-q", "--detach", before])
+    got, _ = window_run("psi", before)
+    sh(["git", "-C", org, "checkout", "-q", "main"])
+    check("window: a run queued before it finds the same commit", got == "in the window\n")
     check(
         "window: .github itself follows main",
         window_run(".github", before)[0] == "after\n",
