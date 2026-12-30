@@ -108,7 +108,9 @@ def run_steps(steps, job_env, ctx, work, env):
                 with open(env["FAKE_REGISTRY"]) as f:
                     reg = json.load(f)
                 part = "sbom" if "sbom-path" in given else "provenance"
-                reg["has"].setdefault(given["subject-digest"], []).append(part)
+                reg["api"].append(part)
+                if given.get("push-to-registry", "").lower() == "true":
+                    reg["has"].setdefault(given["subject-digest"], []).append(part)
                 with open(env["FAKE_REGISTRY"], "w") as f:
                     json.dump(reg, f)
         else:
