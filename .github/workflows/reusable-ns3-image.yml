@@ -611,7 +611,8 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # A re-run makes only what the last attempt did not finish. What does not
       # verify, for whatever reason, is made again: a second signature or
-      # attestation on the same digest does no harm.
+      # attestation on the same digest does no harm. An attestation counts only once
+      # it is in the registry: actions/attest writes GitHub's own record first.
       - name: What the image already has
         id: has
         if: steps.image.outputs.digest != '' && github.run_attempt != '1'
@@ -624,7 +625,7 @@ jobs:
             local part=$1; shift
             if "$@" > /dev/null 2>&1; then echo "$part=true" >> "$GITHUB_OUTPUT"; echo "$part: there"; else echo "$part: missing"; fi
           }
-          attested=(gh attestation verify "oci://${REF}" --repo "$GITHUB_REPOSITORY"
+          attested=(gh attestation verify "oci://${REF}" --repo "$GITHUB_REPOSITORY" --bundle-from-oci
             --signer-workflow swarm-routing/.github/.github/workflows/reusable-ns3-image.yml)
           has signature cosign verify \
             --certificate-identity-regexp '^https://github\.com/swarm-routing/\.github/\.github/workflows/reusable-ns3-image\.yml@' \

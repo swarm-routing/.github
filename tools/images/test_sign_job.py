@@ -45,7 +45,8 @@ if tool == "cosign" and args[0] == "sign":
 if tool == "cosign":
     done("signature" not in has)
 if tool == "gh":
-    done(("sbom" if "https://cyclonedx.org/bom" in args else "provenance") not in has)
+    there = has if "--bundle-from-oci" in args else has + reg["api"]
+    done(("sbom" if "https://cyclonedx.org/bom" in args else "provenance") not in there)
 if args[0] == "run":  # Trivy
     done(0, '{"components": []}')
 if args[:3] == ["buildx", "imagetools", "create"]:
@@ -185,18 +186,20 @@ def main():
             with open(out) as f:
                 return dict(line.split("=", 1) for line in f.read().splitlines())
 
-        def sign(outputs, has=(), tag=OURS, attempt="2", sign_fails=False):
+        def sign(outputs, has=(), tag=OURS, attempt="2", sign_fails=False, api=()):
             """(does the job start, did it pass, steps, log, registry after it)"""
             reg = {
                 "tags": {"v1.2.0-optimized": tag},
                 "has": {OURS: list(has)},
+                "api": list(api),  # GitHub's record of an attestation, not in the registry
                 "other": [],
                 "sign_fails": sign_fails,
             }
             with open(path, "w") as f:
                 json.dump(reg, f)
             job, ctx = jobs["sign"], context(attempt)
-            declared = {k: outputs.get(k, "") for k in jobs["image"]["outputs"]}
+            image = {"steps": {hand["id"]: {"outputs": outputs}}}
+            declared = {k: fill(v, image) for k, v in jobs["image"]["outputs"].items()}
             ctx["needs"] = {"image": {"outputs": declared}}
             starts = evaluate(job["if"], ctx)
             # `needs.image.outputs[...]`: an index by the matrix, resolved here
@@ -210,7 +213,13 @@ def main():
 
         ours = handed(OURS)
         check(
-            "the image job declares what it hands over", set(ours) <= set(jobs["image"]["outputs"])
+            "the image job declares what it hands over, for every profile",
+            set(ours) <= set(jobs["image"]["outputs"])
+            and all(
+                v == f"${{{{ steps.{hand['id']}.outputs.{k} }}}}"
+                for k, v in jobs["image"]["outputs"].items()
+                if k.startswith("pushed_")
+            ),
         )
         starts, passed, ran, log, reg = sign(ours, attempt="1")
         check(
@@ -239,6 +248,12 @@ def main():
                 and not reg["other"],
                 (ran, log, reg),
             )
+        starts, passed, ran, log, reg = sign(ours, ["signature"], api=["provenance", "sbom"])
+        check(
+            "re-run after an attestation's upload to the registry failed: made again",
+            passed and sorted(reg["has"][OURS]) == ALL,
+            (ran, log, reg),
+        )
         starts, passed, ran, log, reg = sign(ours, tag=FORGED)
         check(
             "another image on the tag is never signed, whatever its labels say",
