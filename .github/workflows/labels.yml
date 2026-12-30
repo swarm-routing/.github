@@ -54,7 +54,7 @@ jobs:
       contents: read
     env:
       # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md)
-      IMG: ghcr.io/swarm-routing/ci-tools@sha256:73793a1ba8c206b2659b80d10d946a10c87201be9d3dc051811413a48d008f8a  # promoted from e05d7f7
+      IMG: ghcr.io/swarm-routing/ci-tools@sha256:8a6ff721a3d1feb0e11aded61631ec6cc57ca0ea07a94540f18c7c5ec5da9501  # promoted from 0673076
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
