@@ -123,7 +123,7 @@ jobs:
           cache-dependency-path: |
             ${{ inputs.working-directory }}/go.sum
             ${{ inputs.working-directory }}/go.mod
-      - uses: swarm-routing/.github/.github/actions/org-file@3802cc0bd24bcd140705f49cfb1aad00eadf317f # main@2026-12-30
+      - uses: swarm-routing/.github/.github/actions/org-file@0ba1a3faa4d1e997776fbc147c52816bdaac67f7 # main@2026-12-30
         timeout-minutes: 1
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
         timeout-minutes: 6  # above the fetch's four minutes of retries
