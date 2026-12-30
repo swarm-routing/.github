@@ -15,6 +15,10 @@ ruleset = "tooling"
 # `ns3-image check`: the image check of an ns3-image.lock bump (#1208; maintainer decision
 # 2026-12-09), the check run its verdict job reports on every PR and merge group
 required_checks = ["lint", "python / python", "title / title", "review / coderabbit", "ci-tools image gate", "ns3-image check"]
+# Run on main but gate nothing: reports (Scorecard, CodeQL, Sonar, Codecov), CodeRabbit's own
+# check run (review / coderabbit gates), the bots' scheduled jobs, and the checks of workflows
+# with a paths: filter (the self-tests, go / go, the image), which must not be required (#177).
+optional_checks = ["action-pins", "analysis / Scorecard analysis", "Analyze (*)", "api-checks", "apply", "autofix / *", "backstop", "bad / go", "branch-sweep", "bump", "changes", "check", "check-*", "ci-tools-digest", "cleanup / sweep", "codecov / upload", "codecov/patch", "CodeRabbit", "consumer (*)", "create", "dockerfile", "fixture / *", "go / go", "good / go", "image", "image / *", "image-pinned / *", "labels", "licence / licence", "mismatch / *", "notes", "notify", "ns3-dev / *", "ns3-image / pin", "pin", "pinned-check", "plan", "project-sync", "promote", "protocol / *", "refresh", "release / *", "release-*", "route", "security-alerts", "settings", "SonarCloud Code Analysis", "sync", "tick", "ticket-audit", "triage", "wait", "zenodo"]
 # Merge through a merge queue (swarm-routing/.github#130); every workflow behind a required
 # check also runs on merge_group.
 merge_queue = true
