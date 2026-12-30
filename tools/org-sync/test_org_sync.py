@@ -3054,6 +3054,27 @@ write(own, got.replace("reusable-python-ci.yml@" + SHA_A, "reusable-python-ci.ym
 edit(dr, org_sync.CONFIG, 'kind = "data"', 'kind = "data"\nskip = [".github/workflows/ci.yml"]')
 check(run("check", dr)[0] == 0, "a skipped own workflow keeps its references")
 edit(dr, org_sync.CONFIG, 'skip = [".github/workflows/ci.yml"]\n', "")
+# an org-managed workflow the repository replaced with its own (AntHocNet's pr-title.yml)
+title = os.path.join(dr, ".github/workflows/pr-title.yml")
+managed_title = read(title)
+own_title = managed_title.replace("  title:\n", "  lint-title:\n")
+write(own, got)
+write(title, own_title.replace(f"@{SHA_A} # main", f"@{SHA_B} # main@2026-12-29"))
+edit(
+    dr, org_sync.CONFIG, 'kind = "data"', 'kind = "data"\nskip = [".github/workflows/pr-title.yml"]'
+)
+rc, out = run("check", dr)
+run("apply", dr)
+check(
+    own_title != managed_title
+    and rc == 1
+    and "drift     .github/workflows/pr-title.yml: update" in out
+    and read(title) == own_title
+    and run("check", dr)[0] == 0,
+    "a skipped org workflow keeps its own text, and its references move with the pin",
+)
+write(title, managed_title)
+edit(dr, org_sync.CONFIG, 'skip = [".github/workflows/pr-title.yml"]\n', "")
 org_sync.org_commit = lambda: (None, "self-test")
 dn = fresh()
 run("init", dn, "--kind", "data")

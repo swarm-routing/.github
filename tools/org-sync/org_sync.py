@@ -2251,10 +2251,13 @@ def items(cfg):
                 )
     # the repository's own workflows and actions: only their references to
     # swarm-routing/.github are the org's, pinned to the lock's commit (#716)
+    # (skipped: a repository's own workflow keeps them; in place of an org-managed
+    # one, only the text is its own, and they move with the pin)
     managed = {i[1] for i in out if i[0] == "file"}
-    out += [("refs", p, None, None) for p in cfg.get("ref_files", []) if p not in managed]
     skip = set(cfg.get("skip", []))
-    return [i for i in out if i[1] not in skip and f"{i[1]}#{i[3]}" not in skip]
+    out = [i for i in out if i[1] not in skip and f"{i[1]}#{i[3]}" not in skip]
+    refs = [p for p in cfg.get("ref_files", []) if (p in managed) == (p in skip)]
+    return out + [("refs", p, None, None) for p in refs]
 
 
 def find_section(text, name, path=""):
