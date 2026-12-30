@@ -1707,14 +1707,14 @@ def run(args, gh=None, clone_url=None):
         repos = oldest_first(gh, repos)
     env = git_env(None if dry_run else token)
     results, failed = [], []
-    window = None
+    window, window_lost = None, False
     if args.window and "org-sync" in tasks and repos != [".github"]:
         try:
             window = window_checkout(work, args.window)
-        except (Failure, OSError) as e:  # the other tasks still run
+        except (Failure, OSError) as e:  # the other tasks still run, and .github's org-sync
             failed.append("org-sync's window")
             print(f"org-bot: org-sync's window: FAILED: {e}")
-            tasks = [t for t in tasks if t != "org-sync"]
+            window_lost = True
     released = {}  # repo -> its recent release's tag, for release-aftercare and hourly's zenodo
     if "release-aftercare" in tasks:
         for repo in repos:
@@ -1740,6 +1740,7 @@ def run(args, gh=None, clone_url=None):
                 t
                 for t in tasks
                 if t != "release-rebuild"
+                and (t != "org-sync" or not window_lost or repo == ".github")
                 and (t != "release-aftercare" or repo in released)
                 and (t != "zenodo" or args.task != "hourly" or released.get(repo))
                 and (t != "release-lock" or may_lock(gh, f"{ORG}/{repo}"))
@@ -4239,7 +4240,7 @@ def self_test():
         def api(self, method, path, body=None):
             return [] if "/releases" in path else super().api(method, path, body)
 
-    def window_run(repo, pin, task="org-sync", window=one_hour_ago, gh=None, link=None):
+    def window_run(repo, pin, task="org-sync", window=one_hour_ago, gh=None, link=None, also=()):
         """(files of the PR's branch, output) of a run on `repo`, pinned at `pin`."""
         src = os.path.join(work, f"window-{repo}")
         bare = os.path.join(remotes, ORG, f"{repo}.git")
@@ -4261,7 +4262,7 @@ def self_test():
         sh(["git", "-C", src, *me, "commit", "-q", "-m", "x"])
         sh(["git", "clone", "-q", "--bare", src, bare])
         with open(wdata, "w") as fh:
-            json.dump({"org": ORG, "repos": [{"name": repo, "epics": []}]}, fh)
+            json.dump({"org": ORG, "repos": [{"name": r, "epics": []} for r in (repo, *also)]}, fh)
         real_tool = ROOT, ORG_SYNC
         globals().update(ROOT=org, ORG_SYNC=os.path.join(org, "tools", "org-sync", "org_sync.py"))
         try:
@@ -4378,7 +4379,7 @@ def self_test():
 
     globals()["window_checkout"] = no_window
     try:
-        window_run("psi", before, "hourly")
+        window_run(".github", before, "hourly", also=["psi"])
         said = "no failure"
     except Failure as e:
         said = f"{e}\n{e.said}"
@@ -4388,8 +4389,9 @@ def self_test():
         "window: unreadable, the run fails after its other tasks and opens no refresh",
         "org-sync's window" in said
         and "releases younger than" in said
-        and "org-sync: " not in said,
+        and "psi org-sync: " not in said,
     )
+    check("window: …but .github's, which needs no window", ".github org-sync: " in said)
     for text, fine in (("04:17", 1), ("", 1), ("4:17", 0), ("24:00", 0), ("04:17; x", 0)):
         try:
             took = window_time(text) == text

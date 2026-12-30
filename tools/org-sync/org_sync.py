@@ -880,9 +880,11 @@ def ref_key(text):
 
 
 def history():
-    """Make this checkout's history complete enough to read (org-bot's is shallow)."""
-    if org_git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        org_git("fetch", "-q", "--unshallow", "origin")
+    """Make this checkout's history complete enough to read (org-bot's is shallow);
+    False when it could not."""
+    if org_git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+        return True
+    return org_git("fetch", "-q", "--unshallow", "origin").returncode == 0
 
 
 # a file of this repository an action runs from its own checkout
@@ -944,8 +946,10 @@ def self_pin(sha):
     """For this repository's own workflows (`refs`): the newest first-parent commit
     up to `sha` that changed a workflow others call, or an action, by more than
     the references to itself. Pinning a reference rewrites only those lines, so
-    the pin never chases its own refresh."""
-    history()
+    the pin never chases its own refresh. Without the history it exits: in a
+    shallow checkout every file looks changed by the newest commit."""
+    if not history():
+        sys.exit(f"org-sync: refs: the history of {ORG} cannot be fetched; no pin chosen")
     paths = reusable_paths(sha)
     r = org_git("log", "--first-parent", "--format=%H", sha, "--", *paths)
     for commit in r.stdout.split():
