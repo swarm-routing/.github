@@ -36,6 +36,15 @@ name: org-sync check (reusable)
 # --check`: CITATION.cff's `references:` must be the bib's render, with or
 # without `citation = true` (CITATION.cff is a seed, so nothing else keeps it
 # in step with the bib).
+# On a pull request or a merge group that changes something under .github/, a last
+# step checks the repository's [settings] with `repo_settings.py validate` (#194):
+# what the apply after the merge would refuse (a merge queue whose required check
+# has no merge_group trigger, an action the org does not allow) fails here first.
+# It uses swarm-routing/.github's main, as the apply does, not the pin; it reads the
+# checkout as text, runs nothing of it and has no token. An error the base already
+# has is a warning, so a rule changed there fails no unrelated pull request. Only
+# the tool's exit 3 (an error the change adds) fails; a checkout that does not
+# arrive, a crash, any other exit is a warning and passes.
 # A public contract (AGENTS.md rule 10): inputs are only ever added.
 on:
   workflow_call:
@@ -132,3 +141,39 @@ jobs:
             echo "::error::CITATION.cff references: are not the render of docs/references.bib (swarm-routing/.github CONTRIBUTING \"References\"). Run locally: python3 -I tools/org-sync/org_sync.py citation-refs REPO (in a swarm-routing/.github checkout), and commit CITATION.cff"
             exit 1
           }
+      - name: does the change touch .github/
+        id: dotgithub
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          if git -C repo diff --quiet "$BASE" HEAD -- .github; then
+            echo "nothing under .github/ changed: [settings] check skipped"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.dotgithub.outputs.changed == 'true'
+        continue-on-error: true  # without it the next step warns and passes
+        timeout-minutes: 2
+        with:
+          repository: swarm-routing/.github
+          ref: main  # the apply after the merge runs main's tool and allowed actions
+          path: org-main
+          persist-credentials: false
+      - name: settings
+        if: steps.dotgithub.outputs.changed == 'true'
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          args=(repo --base "$BASE")
+          if [ "$PRIVATE" = true ]; then args+=(--private); fi
+          rc=0
+          python3 -I org-main/tools/repo-settings/repo_settings.py validate "${args[@]}" || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::error::[settings] in .github/org-sync.toml would be refused after the merge (swarm-routing/.github CONTRIBUTING \"Settings are code\"). Run locally, in a swarm-routing/.github checkout: python3 -I tools/repo-settings/repo_settings.py validate REPO"
+            exit 1
+          elif [ "$rc" != 0 ]; then
+            echo "::warning::the [settings] check could not run (exit $rc): nothing was judged; the apply after the merge still refuses invalid settings"
+          fi
