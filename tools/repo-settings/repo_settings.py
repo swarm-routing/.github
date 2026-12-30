@@ -1443,29 +1443,39 @@ def run(cmd, repos, local=None, dry_run=False, gh=None, org_only=False):
 
 def faults(s, workflows, private=False):
     """What plan_repo refuses in the settings table `s`, one entry per check or
-    action. `workflows` None: they could not be read, so only the table counts."""
+    action. `workflows` None: they could not be read, so only the table counts.
+    Every check runs on its own inputs: an error elsewhere in the table neither
+    hides a workflow's error nor makes an old one look new."""
     if s is None:
         return []
     if not isinstance(s, dict):
         return ["settings is not a table"]
+    prof = None
     try:
         errors = validate(s, private)
-        want = None if errors else desired(s)
-    except ValueError as e:
-        return [str(e)]
     except (TypeError, AttributeError) as e:
-        return [f"a value has the wrong type ({e})"]
-    if errors or workflows is None:
+        errors = [f"a value has the wrong type ({e})"]
+    try:
+        prof = load_profile(s["ruleset"]) if s.get("ruleset") else None
+        if not errors:
+            desired(s)
+    except ValueError as e:
+        errors.append(str(e))
+    except (TypeError, AttributeError) as e:
+        errors.append(f"a value has the wrong type ({e})")
+    if prof is None or workflows is None:
         return errors
-    if s.get("merge_queue") and want["rulesets"]:
+    checks = s.get("required_checks", [])
+    if s.get("merge_queue") and prof["ruleset"] is not None and isinstance(checks, list):
+        named = [c for c in checks if isinstance(c, str) and c]
         errors += [
             f"merge_queue: no merge_group trigger on the workflow of {c}"
-            for c in without_merge_group(s.get("required_checks", []), workflows)
+            for c in without_merge_group(named, workflows)
         ]
-    if want["actions"]:
+    if prof["actions"]:
         errors += [
             f"actions not in defaults.json selected_actions: {u}"
-            for u in uncovered(workflows, want["actions"]["selected_actions"])
+            for u in uncovered(workflows, prof["actions"]["selected_actions"])
         ]
     return errors
 
@@ -1509,6 +1519,9 @@ INVALID = 3  # validate's exit for a new error: never a crash's 1, or argparse's
 
 
 def validate_checkout(path, base=None, private=False):
+    if not os.path.isdir(path):  # a typing error must not read as valid settings
+        print(ascii(f"repo-settings: {path} is not a directory: nothing checked")[1:-1])
+        return 2
     root, name = os.path.split(os.path.realpath(path))
     head = judge(
         "here",
@@ -2920,6 +2933,7 @@ def self_test():
             ("base that is not there", [co, "--base", "nosuch"]),
             ("directory in the file's place", [co]),
             ("wrong option", [co, "--nosuch"]),
+            ("checkout that is not there", [co + "-nosuch"]),
         ):
             if what.startswith("directory"):  # .github/org-sync.toml cannot be opened
                 os.rename(os.path.join(co, CONFIG), os.path.join(tmp, "kept"))
@@ -2934,6 +2948,28 @@ def self_test():
             "validate: an error the change adds fails beside the base's",
             rc == INVALID and "selected_actions: evil/act@v1\n" in out and "a warning)" in out,
         )
+        # an error elsewhere in the table hides nothing and makes nothing look new
+        bad_topic = queue + 'topics = ["Not Good"]\n'
+        put(bad_topic)
+        rc, out = val()
+        check(
+            "validate: a bad topic beside the workflows' errors",
+            rc == INVALID and "Not Good" in out and said in out and "evil/act@v1" in out,
+        )
+        os.remove(os.path.join(wf, "x.yml"))
+        commit()
+        put(queue)
+        rc, out = val("--base", "HEAD")
+        check("validate: fixing only the topic passes", rc == 0 and "a warning)" in out)
+        put(bad_topic, x=on_pr.replace("gate", "x") + "    steps:\n      - uses: evil/act@v1\n")
+        rc, out = val("--base", "HEAD")
+        check(
+            "validate: an action added beside an old bad topic fails",
+            rc == INVALID and "selected_actions: evil/act@v1\n" in out,
+        )
+        put(bad_topic.replace('"protocol"', '"nosuch"'))
+        out = val()[1]
+        check("validate: …nor does it hide a wrong profile", "Not Good" in out and "nosuch" in out)
         os.remove(os.path.join(wf, "x.yml"))
         for text, want in (
             ("[settings]\ntopics = 3\n", "wrong type"),

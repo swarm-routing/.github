@@ -47,6 +47,8 @@ jobs:
           python3 -I tools/checks/check-cxx-standard.py --self-test
       - name: tool list self-test (ns3-image-check.yml, reusable-ns3-image-pin.yml)
         run: python3 -I tools/checks/test_tool_list.py
+      - name: settings steps self-test (reusable-org-sync-check.yml, #194)
+        run: python3 -I tools/checks/test_settings_step.py
       - name: canary-watch step self-test (org-bot.yml, #1471)
         run: python3 -I tools/checks/test_canary_step.py
       - name: licence texts self-test (reusable-licence-check.yml)
