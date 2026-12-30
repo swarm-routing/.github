@@ -109,6 +109,8 @@ jobs:
         run: python3 -I tools/pr-status/pr_status.py --self-test
       - name: rolling-tags self-test (tools/images)
         run: python3 -I tools/images/rolling_tags.py --self-test
+      - name: ns-3 image sign job test (tools/images, #1364)
+        run: python3 -I tools/images/test_sign_job.py
       - name: dev-image retention self-test (tools/images)
         run: python3 -I tools/images/retention.py --self-test
       - name: lit-search self-test (tools/lit-search)

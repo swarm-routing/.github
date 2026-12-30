@@ -267,7 +267,8 @@ the story; CONTRIBUTING holds the procedures it names.
   its exit criteria in the ladder (`docs/roadmap.md`, or the org ROADMAP's
   release train until it lands) are met; never approve a gated publish. A
   failed publish is recovered with "Re-run all jobs", never "Re-run failed
-  jobs" (CONTRIBUTING "Cutting a release"). Never type a release's DOI: read
+  jobs" (CONTRIBUTING "Cutting a release"); only an image's failed `sign` job
+  takes "Re-run failed jobs", as its log says (#1364). Never type a release's DOI: read
   it from Zenodo. A public repository's release reaches the site by itself:
   a `[release-sync] <repo> <tag>` issue opens in
   `swarm-routing/swarm-routing.github.io` and a `release-sync.yml` run named
