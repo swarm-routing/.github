@@ -62,7 +62,7 @@ jobs:
       REPOS: ${{ inputs.repos }}
       DRY_RUN: ${{ inputs.dry-run }}
       # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md)
-      IMG: ghcr.io/swarm-routing/ci-tools@sha256:518283d4c6a456e357b42a883112a136097476f4f7e0371be18d39a1cca4c42b  # promoted from 1e5cdc6
+      IMG: ghcr.io/swarm-routing/ci-tools@sha256:4a7dc7030d1837524f8c93949a9672a630684dfe09c13e8469b7917570ed28b8  # promoted from 5c61b10
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
