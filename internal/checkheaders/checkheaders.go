@@ -3,9 +3,8 @@
 
 // Package checkheaders is the licence-header gate for swarm-routing repos
 // (AntHocNet's rules, ADR-0028), the Go port of the former tools/checks/check-headers.py
-// (#531), byte for byte: the same findings, output and exit codes for the
-// same arguments and tree. The rules are in help.txt (the Python tool's
-// docstring, which its --help prints).
+// (#531). It started byte for byte the same; #121 then closed the holes the
+// port had kept. The rules are in help.txt, which --help prints.
 package checkheaders
 
 import (
@@ -17,7 +16,9 @@ import (
 const SPDX = "SPDX-License-Identifier"
 
 // DualSPDX is the exact line a file under a dual root carries.
-const DualSPDX = SPDX + ": MIT OR GPL-2.0-only"
+const DualSPDX = SPDX + ": " + dualExpr
+
+const dualExpr = "MIT OR GPL-2.0-only"
 
 // HeadLines is the header window, not counting a contributor's extra
 // copyright lines.
@@ -44,17 +45,22 @@ var (
 		`Daniel Joppi \(https://github\.com/swarm-routing\)` + sp + `*$`)
 )
 
-// StdHeaders are the C++ standard-library headers a core may include with <...>.
+// StdHeaders are the C++ standard-library headers a core may include with
+// <...>: C++20's, <codecvt> (deprecated, still shipped) and the C++23 ones in
+// use (<expected>).
 var StdHeaders = func() map[string]bool {
 	m := map[string]bool{}
 	for _, h := range strings.Fields(`
-algorithm any array atomic bit bitset cassert cctype cerrno cfloat charconv chrono
-cinttypes climits clocale cmath compare complex concepts condition_variable csignal
-cstdarg cstddef cstdint cstdio cstdlib cstring ctime cwchar deque exception expected
-format forward_list fstream functional initializer_list iomanip ios iosfwd iostream
-istream iterator limits list locale map memory mutex new numbers numeric optional
-ostream queue random ranges ratio regex set shared_mutex source_location span sstream
-stack stdexcept streambuf string string_view system_error thread tuple type_traits
+algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat
+charconv chrono cinttypes climits clocale cmath codecvt compare complex concepts
+condition_variable coroutine csetjmp csignal cstdarg cstddef cstdint cstdio cstdlib
+cstring ctime cuchar cwchar cwctype deque exception execution expected filesystem
+format forward_list fstream functional future initializer_list iomanip ios iosfwd
+iostream istream iterator latch limits list locale map memory memory_resource mutex
+new numbers numeric optional ostream queue random ranges ratio regex
+scoped_allocator semaphore set shared_mutex source_location span sstream stack
+stdexcept stop_token streambuf string string_view syncstream system_error thread
+tuple type_traits
 typeindex typeinfo unordered_map unordered_set utility valarray variant vector version
 `) {
 		m[h] = true
@@ -129,24 +135,23 @@ func copyrightFindings(rel, text, expr string) []string {
 		out = append(out, rel+":1: a contributor's copyright line goes beneath the org line '"+
 			OrgCopyright+"', which must come first")
 	}
-	exact := false
-	for _, line := range lines {
-		if !strings.Contains(line, SPDX) {
-			continue
-		}
-		after := line
-		if i := strings.Index(line, SPDX+":"); i >= 0 {
-			after = line[i+len(SPDX)+1:]
-		}
-		if pyStrip(after) == expr {
-			exact = true
-		}
-	}
-	if !exact {
+	if !exactSPDX(lines, expr) {
 		out = append(out, rel+":1: with more than one copyright line the header must say exactly '"+
 			SPDX+": "+expr+"'")
 	}
 	return out
+}
+
+// exactSPDX reports whether a line's SPDX expression is expr, nothing more (a
+// one-line block comment's end aside).
+func exactSPDX(lines []string, expr string) bool {
+	for _, line := range lines {
+		if _, after, ok := strings.Cut(line, SPDX+":"); ok &&
+			pyStrip(strings.TrimSuffix(pyStrip(after), "*/")) == expr {
+			return true
+		}
+	}
+	return false
 }
 
 // Rules are a scan's roots: the dual-licensed roots, the core roots and the
@@ -170,7 +175,7 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 	dual := hasPrefix(rel, r.Dual) && !r.GPLOnly[rel]
 	expr := "GPL-2.0-only"
 	if dual {
-		expr = "MIT OR GPL-2.0-only"
+		expr = dualExpr
 	}
 	if !HeadHas(text, SPDX) {
 		return []string{rel + ":1: no " + SPDX + " in the first 5 lines — add\n" +
@@ -178,11 +183,16 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 			"    // " + SPDX + ": " + expr + "\n  ('#' comments for Python/shell, after any shebang)"}
 	}
 	var out []string
-	if dual && !HeadHas(text, DualSPDX) {
+	holders := copyrightFindings(rel, text, expr)
+	if dual && len(holders) == 0 && !exactSPDX(Head(text), expr) {
 		out = append(out, rel+":1: this root is dual-licensed — the header must say exactly '"+
 			DualSPDX+"' (or list the file with --gpl-only)")
 	}
-	out = append(out, copyrightFindings(rel, text, expr)...)
+	if !dual && len(holders) == 0 && !exactSPDX(Head(text), expr) {
+		out = append(out, rel+":1: outside the dual roots the header must say exactly '"+
+			SPDX+": "+expr+"' (or name its directory with --dual)")
+	}
+	out = append(out, holders...)
 	for _, c := range r.Core {
 		if strings.HasPrefix(rel, c) {
 			// the first core root that matches; an empty one checks nothing
@@ -198,20 +208,19 @@ func CheckFile(rel, text string, r Rules, exists func(string) bool, depOK func(s
 func includeFindings(rel, text, root string, exists, depOK func(string) bool) []string {
 	var out []string
 	here := pyParent(rel)
-	for n, line := range strings.Split(text, "\n") {
-		s := pyStrip(line)
-		if !strings.HasPrefix(s, "#include") {
-			continue
-		}
-		target := pyStrip(s[len("#include"):])
+	for _, inc := range includes(text) {
+		n, target := inc.line, inc.target
 		switch {
+		case inc.name != "include":
+			out = append(out, rel+":"+itoa(n)+": "+root+" may not use #"+inc.name+
+				": what it finds depends on the include path")
 		case strings.HasPrefix(target, "<"):
 			name := target[1:]
 			if i := strings.IndexByte(target, '>'); i >= 0 {
 				name = pySlice(target, 1, i)
 			}
 			if !StdHeaders[name] {
-				out = append(out, rel+":"+itoa(n+1)+": "+root+
+				out = append(out, rel+":"+itoa(n)+": "+root+
 					" may include only the C++ standard library with <...>, not <"+name+">")
 			}
 		case strings.HasPrefix(target, `"`):
@@ -233,9 +242,12 @@ func includeFindings(rel, text, root string, exists, depOK func(string) bool) []
 				}
 			}
 			if !found && !depOK(name) {
-				out = append(out, rel+":"+itoa(n+1)+`: "`+name+`" does not resolve to a file under `+root+
+				out = append(out, rel+":"+itoa(n)+`: "`+name+`" does not resolve to a file under `+root+
 					" or to a dual-licensed file of a --core-dep — "+root+" includes nothing from outside it")
 			}
+		default:
+			out = append(out, rel+":"+itoa(n)+": "+root+
+				" must name what it includes as <...> or \"...\", not '"+target+"'")
 		}
 	}
 	return out
@@ -338,7 +350,7 @@ func DepResolver(deps []string) func(string) bool {
 			}
 			if isRelativeTo(p, d) && isFile(p) {
 				text, err := readText(p)
-				if err == nil && HeadHas(text, DualSPDX) {
+				if err == nil && exactSPDX(Head(text), dualExpr) {
 					return true
 				}
 			}

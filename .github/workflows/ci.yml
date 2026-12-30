@@ -47,12 +47,20 @@ jobs:
           python3 -I tools/checks/check-cxx-standard.py --self-test
       - name: tool list self-test (ns3-image-check.yml, reusable-ns3-image-pin.yml)
         run: python3 -I tools/checks/test_tool_list.py
+      - name: settings steps self-test (reusable-org-sync-check.yml, #194)
+        run: python3 -I tools/checks/test_settings_step.py
+      - name: canary-watch step self-test (org-bot.yml, #1471)
+        run: python3 -I tools/checks/test_canary_step.py
       - name: licence texts self-test (reusable-licence-check.yml)
         run: python3 -I tools/checks/test_licence_texts.py
       - name: backstop timer self-test (backstop-timer.yml, #748)
         run: python3 -I tools/checks/test_backstop_timer.py
       - name: base image tag self-test (reusable-benchmark-cell.yml, sim-containers#364)
         run: python3 -I tools/checks/test_base_tag.py
+      - name: PR title self-test (reusable-pr-title.yml, #1482)
+        run: python3 -I tools/checks/test_pr_title.py
+      - name: SonarQube tool install self-test (reusable-ns3-ci.yml, #364)
+        run: python3 -I tools/checks/test_sonar_tools.py
       - name: org-sync self-test (tools/org-sync)
         run: python3 -I tools/org-sync/test_org_sync.py
       - name: the org profile's badge table is today's render (org_sync.py profile)
@@ -101,18 +109,30 @@ jobs:
         run: python3 -I tools/pr-status/pr_status.py --self-test
       - name: rolling-tags self-test (tools/images)
         run: python3 -I tools/images/rolling_tags.py --self-test
+      - name: ns-3 image sign job test (tools/images, #1364)
+        run: python3 -I tools/images/test_sign_job.py
       - name: dev-image retention self-test (tools/images)
         run: python3 -I tools/images/retention.py --self-test
       - name: lit-search self-test (tools/lit-search)
         run: python3 -I tools/lit-search/lit_search.py --self-test
       - name: repo-settings self-test (tools/repo-settings)
         run: python3 -I tools/repo-settings/repo_settings.py --self-test
+      - name: this repository's [settings] (#194)
+        run: python3 -I tools/repo-settings/repo_settings.py validate .
       - name: downstream self-test (tools/downstream)
         run: bash tools/downstream/downstream.sh --self-test
       - name: doctor self-test (tools/doctor)
         run: bash tools/doctor/doctor.sh --self-test
       - name: docker-retry self-test (.github/actions/pull-ci-tools)
         run: bash .github/actions/pull-ci-tools/docker-retry.sh --self-test
+      - name: org-file self-test (.github/actions/org-file)
+        run: |
+          bash .github/actions/org-file/org-file.sh --self-test
+          bash .github/actions/org-file/org-file.sh --check
+      - name: smoke-round self-test (.github/actions/smoke-round)
+        run: bash .github/actions/smoke-round/round.sh --self-test
+      - name: core-release self-test (.github/actions/core-release)
+        run: bash .github/actions/core-release/core-release.sh --self-test
       - name: Forms, labels, style parse
         run: |
           python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('ISSUE_TEMPLATE/*.yml')]"

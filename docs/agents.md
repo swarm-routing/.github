@@ -267,7 +267,8 @@ the story; CONTRIBUTING holds the procedures it names.
   its exit criteria in the ladder (`docs/roadmap.md`, or the org ROADMAP's
   release train until it lands) are met; never approve a gated publish. A
   failed publish is recovered with "Re-run all jobs", never "Re-run failed
-  jobs" (CONTRIBUTING "Cutting a release"). Never type a release's DOI: read
+  jobs" (CONTRIBUTING "Cutting a release"); only an image's failed `sign` job
+  takes "Re-run failed jobs", as its log says (#1364). Never type a release's DOI: read
   it from Zenodo. A public repository's release reaches the site by itself:
   a `[release-sync] <repo> <tag>` issue opens in
   `swarm-routing/swarm-routing.github.io` and a `release-sync.yml` run named
@@ -356,6 +357,14 @@ AGENTS.md line is the short form of the first six.
 - **`auto_merge` reads `null` while a PR sits in the merge queue**: that is
   not "auto-merge off". Disabling auto-merge does not take the PR out of the
   queue. Read the queue with `pr_status.py queued REPO#N`.
+- **Auto-merge that reads `merge` after a squash request**: while a check is
+  pending, GitHub can store `merge` for a pull request to a branch with a
+  merge queue, and the enabling call then answers `merge` too (#1141, seen on
+  #1363). The queue merges by its own rule, so read that, not `auto_merge`:
+  `gh api "repos/{owner}/{repo}/rules/branches/main" -q '.[]|select(.type=="merge_queue").parameters.merge_method'`.
+  `SQUASH`, the org's default, means the readback is harmless. `MERGE` means
+  the repository has the temporary override of CONTRIBUTING's settings
+  section, and the pull request lands as a merge commit.
 - **A repository without a merge queue whose `review / coderabbit` gate is
   required and checks the head (`require-head-review: true`, the current
   template; not a repository whose `.github/org-sync.lock` still pins the

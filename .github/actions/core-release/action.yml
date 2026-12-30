@@ -1,0 +1,44 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: MIT OR GPL-2.0-only
+name: core-release
+description: >-
+  Builds a C++ core and its tests as its vcpkg port is compiled on x64-linux
+  (Release, -fPIC) and runs them (#922). GCC warns differently there than in a
+  Debug build, and a core's warnings are errors: without this step a release
+  can be green and its port fail to install (swarm-routing/vcpkg-registry#80).
+# In the core job, after setup-vcpkg (needs no permission of its own):
+#   - uses: swarm-routing/.github/.github/actions/core-release@<sha>
+#     timeout-minutes: 10
+#     with:
+#       toolchain: ${{ steps.vcpkg.outputs.toolchain }}
+# The compiler is the job's: GCC 13 on ubuntu-24.04, unless CXX names another.
+inputs:
+  source:
+    description: The core's directory (its CMakeLists.txt builds the tests and registers them with ctest)
+    required: false
+    default: core
+  toolchain:
+    description: vcpkg's CMake toolchain file, setup-vcpkg's output; empty for a core without dependencies
+    required: false
+    default: ''
+  installed-dir:
+    description: Where vcpkg installs the dependencies, shared with the job's other builds
+    required: false
+    default: build/vcpkg_installed
+  warnings-as-errors:
+    description: >-
+      'true' makes every target's warnings errors (CMAKE_COMPILE_WARNING_AS_ERROR), for a core
+      whose own CMakeLists.txt sets no -Werror; 'false' leaves it to the core
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Build and test in Release with -fPIC
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        INSTALLED: ${{ inputs.installed-dir }}
+        WERROR: ${{ inputs.warnings-as-errors }}
+      run: '"$GITHUB_ACTION_PATH/core-release.sh" "$SOURCE" "$TOOLCHAIN" "$INSTALLED" "$WERROR"'

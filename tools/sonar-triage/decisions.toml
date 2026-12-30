@@ -40,8 +40,12 @@ FP-nodescript = "The file is a plain Node script that the repository's CI runs d
 FP-simaddr = "The address is the base of an ns-3 Ipv4AddressHelper (SetBase) inside a simulation: it numbers the simulated nodes' virtual interfaces in a private RFC 1918 range, never configures or contacts a real host, and an example or test needs a fixed value for byte-identical output (org rule 5)."
 FP-seeded = "The generator is a std::mt19937 with a fixed seed in a codec fuzz test, used only to draw the test's input bytes and lengths; the fixed seed is deliberate, so every run feeds the same bytes (org rule 5, determinism). Nothing it draws is a secret, a key, a nonce or a security decision, and nothing of it is built into the library or the ns-3 module."
 FP-simnode = "The address names a simulated node, or one that deliberately does not exist, inside an ns-3 test's own private 10.1.0.0/24 network: it is a destination or an expected value of the test, and no real host is ever contacted."
+FP-runpath = "The path is the run manifest's `relpath`: before this line the manifest passed schemas/manifest.schema.json, whose pattern takes no leading '/' and no '..' component, so the path stays inside the run directory (a symlink there would be followed, but it comes only from the invoker's own checkout or a reviewed commit). A manifest that fails the schema is reported and never read further."
+FP-selftest = "The path is built by the tool's own self-test: a temporary directory it makes, joined with names from the repository's committed example manifest. Nothing outside the repository reaches it."
+FP-rs256 = "The line signs a JWT, it encrypts nothing: GitHub accepts a GitHub App's token only as RS256, which is RSASSA-PKCS1-v1_5 with SHA-256. The padding the rule warns about is the one for encryption."
+WF-evalfixture = "A deliberate defect in a skill's eval fixture: the protocol-review skill must find std::rand() in core code (org rule 5), so the fixture has to carry it. The file is only text for the eval; nothing compiles or ships it."
 
-# ---- swarm-routing/benchmarks (18)
+# ---- swarm-routing/benchmarks (40)
 
 [[issue]]
 project = "swarm-routing_benchmarks"
@@ -207,6 +211,205 @@ line = 201
 decision = "falsepositive"
 reason = "FP-cli"
 
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaKxp7o4weR_B_85nzD8"
+rule = "pythonsecurity:S8707"
+file = "tools/validate_run.py"
+line = 728
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaKxMmiGIelgWfvP5ZRO"
+rule = "pythonsecurity:S8707"
+file = "tools/attack_fires.py"
+line = 254
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaKpOzXiNO9n1_zxcwHY"
+rule = "pythonsecurity:S8707"
+file = "tools/release_run.py"
+line = 207
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaJY4pJFhxrc0PrdOHFz"
+rule = "pythonsecurity:S8707"
+file = "tools/release_run.py"
+line = 351
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI4OrkQvFTT2OaWUe5x"
+rule = "pythonsecurity:S8707"
+file = "tools/validate_run.py"
+line = 996
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUH"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 771
+decision = "falsepositive"
+reason = "FP-runpath"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUJ"
+rule = "pythonsecurity:S8707"
+file = "tools/validate_run.py"
+line = 771
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUB"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 828
+decision = "falsepositive"
+reason = "FP-runpath"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUI"
+rule = "pythonsecurity:S8707"
+file = "tools/validate_run.py"
+line = 828
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUG"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 2375
+decision = "falsepositive"
+reason = "FP-selftest"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUF"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 2377
+decision = "falsepositive"
+reason = "FP-selftest"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUC"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 2382
+decision = "falsepositive"
+reason = "FP-selftest"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUD"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 2405
+decision = "falsepositive"
+reason = "FP-selftest"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27BfS8GiF5gPMnSUE"
+rule = "pythonsecurity:S2083"
+file = "tools/validate_run.py"
+line = 2410
+decision = "falsepositive"
+reason = "FP-selftest"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27Bil8GiF5gPMnSUP"
+rule = "pythonsecurity:S8707"
+file = "tools/verdicts.py"
+line = 265
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27Bil8GiF5gPMnSUQ"
+rule = "pythonsecurity:S8707"
+file = "tools/verdicts.py"
+line = 284
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27Bil8GiF5gPMnSUR"
+rule = "pythonsecurity:S8707"
+file = "tools/verdicts.py"
+line = 320
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI2U1u2yGNh2TVNCWjS"
+rule = "pythonsecurity:S8707"
+file = "tools/release_run.py"
+line = 493
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI2U1u2yGNh2TVNCWjT"
+rule = "pythonsecurity:S8707"
+file = "tools/release_run.py"
+line = 496
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI2S4-JuOOg52vzzT-_"
+rule = "pythonsecurity:S8707"
+file = "tools/validate_run.py"
+line = 1196
+decision = "falsepositive"
+reason = "FP-cli"
+
+# verdicts.py checks the manifest against the schema itself since swarm-routing/benchmarks#316
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27Bil8GiF5gPMnSUK"
+rule = "pythonsecurity:S2083"
+file = "tools/verdicts.py"
+line = 177
+decision = "falsepositive"
+reason = "FP-runpath"
+
+[[issue]]
+project = "swarm-routing_benchmarks"
+key = "AaI27Bil8GiF5gPMnSUL"
+rule = "pythonsecurity:S2083"
+file = "tools/verdicts.py"
+line = 199
+decision = "falsepositive"
+reason = "FP-runpath"
+
 # ---- swarm-routing/BeeSensor (3)
 
 [[issue]]
@@ -253,35 +456,6 @@ key = "AaHT8Uo5QzGMKbFHRcEm"
 rule = "pythonsecurity:S8707"
 file = "tools/ns3_matrix.py"
 line = 405
-decision = "falsepositive"
-reason = "FP-cli"
-
-# ---- swarm-routing/swarm-adapter-ns3 (3; Sonar project key swarm-routing_ns3-swarm-core until the 2026-11-22 rename, #672)
-
-[[issue]]
-project = "swarm-routing_swarm-adapter-ns3"
-key = "AaHd1Si4C7n5zOm-Rrrr"
-rule = "pythonsecurity:S8707"
-file = "tools/checks/check-api-surface.py"
-line = 980
-decision = "falsepositive"
-reason = "FP-cli"
-
-[[issue]]
-project = "swarm-routing_swarm-adapter-ns3"
-key = "AaHd1Si4C7n5zOm-Rrrq"
-rule = "pythonsecurity:S8707"
-file = "tools/checks/check-api-surface.py"
-line = 985
-decision = "falsepositive"
-reason = "FP-cli"
-
-[[issue]]
-project = "swarm-routing_swarm-adapter-ns3"
-key = "AaHd1Si4C7n5zOm-Rrrs"
-rule = "pythonsecurity:S8707"
-file = "tools/checks/check-api-surface.py"
-line = 989
 decision = "falsepositive"
 reason = "FP-cli"
 
@@ -1027,7 +1201,7 @@ line = 0
 decision = "falsepositive"
 reason = "FP-nodescript"
 
-# ---- swarm-routing/.github (34)
+# ---- swarm-routing/.github (37)
 
 [[issue]]
 project = "swarm-routing_.github"
@@ -1193,15 +1367,6 @@ reason = "FP-cli"
 
 [[issue]]
 project = "swarm-routing_.github"
-key = "AaHCpQESeDe7xtNTqKf4"
-rule = "pythonsecurity:S8705"
-file = "tools/protocol-review/check_invariants.py"
-line = 119
-decision = "falsepositive"
-reason = "FP-cli"
-
-[[issue]]
-project = "swarm-routing_.github"
 key = "AaHCpQESeDe7xtNTqKf5"
 rule = "pythonsecurity:S8707"
 file = "tools/protocol-review/check_invariants.py"
@@ -1336,6 +1501,44 @@ decision = "wontfix"
 reason = "WF-fixture"
 
 [[issue]]
+project = "swarm-routing_.github"
+key = "AaLFzs9uYkg2ed1DUKUu"
+rule = "pythonsecurity:S8705"
+file = "tools/repo-settings/repo_settings.py"
+line = 1511
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_.github"
+key = "AaLDasAD8WSi6FMjK8q9"
+rule = "pythonsecurity:S8705"
+file = "tools/protocol-review/check_invariants.py"
+line = 147
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_.github"
+key = "AaK3eU3WdRLvphnYC4Ln"
+rule = "go:S5542"
+file = "internal/settingsfacts/app.go"
+line = 188
+decision = "falsepositive"
+reason = "FP-rs256"
+
+[[issue]]
+project = "swarm-routing_.github"
+key = "AaIN_9s2G50m4RZqvCL7"
+rule = "pythonsecurity:S8705"
+file = "tools/release/release_check.py"
+line = 433
+decision = "falsepositive"
+reason = "FP-cli"
+
+# ---- swarm-routing/Termite (4)
+
+[[issue]]
 project = "swarm-routing_Termite"
 key = "AaJJDMQgA56AoPZkpaN0"
 rule = "pythonsecurity:S8707"
@@ -1350,6 +1553,107 @@ key = "AaJQrL16fhHIUmipc1rs"
 rule = "pythonsecurity:S8707"
 file = "tools/bench/link_change_rate.py"
 line = 155
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_Termite"
+key = "AaKp9fN3Zx6YLA2PFs6P"
+rule = "pythonsecurity:S8707"
+file = "tools/bench/return_flow_reading.py"
+line = 306
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_Termite"
+key = "AaKWDr-Ycw2ZqsRfrosW"
+rule = "pythonsecurity:S8707"
+file = "tools/bench/anchor_miss_verdict.py"
+line = 1021
+decision = "falsepositive"
+reason = "FP-cli"
+
+# ---- swarm-routing/skills (9)
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaIEwIkcqX3MR3ThJCFC"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 246
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaIEwIkcqX3MR3ThJCFD"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 268
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaIEbP1YJwCs2b2g3USZ"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 177
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHporMP40wvXYy-Xx1F"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 89
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHporMP40wvXYy-Xx1E"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 97
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHCpQcUMFlFvHLVRXbs"
+rule = "cpp:S2245"
+file = "skills/protocol-review/evals/core-rand-include/files/change/core/router.cc"
+line = 9
+decision = "wontfix"
+reason = "WF-evalfixture"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHCpQdnMFlFvHLVRXbx"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 430
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHCpQdnMFlFvHLVRXbv"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 355
+decision = "falsepositive"
+reason = "FP-cli"
+
+[[issue]]
+project = "swarm-routing_skills"
+key = "AaHCpQdnMFlFvHLVRXbw"
+rule = "pythonsecurity:S8707"
+file = "tools/checks/check-plugins.py"
+line = 408
 decision = "falsepositive"
 reason = "FP-cli"
 

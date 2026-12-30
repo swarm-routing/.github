@@ -19,7 +19,7 @@ to see or run a protocol, start at the
 | `ISSUE_TEMPLATE/`, `pull_request_template.md` | Default forms for repos without their own |
 | `labels.json` + `.github/workflows/labels.yml`, `sync-labels.yml` | The label taxonomy; `labels.yml` applies it to every org repository (private ones included) when it changes, `sync-labels.yml` is the reusable workflow a repo calls monthly |
 | `ROADMAP.md`, `tools/epics/epics.py` | The org plan, and every repository's epics generated into it, into each README and into the profile |
-| `tools/org-bot/org_bot.py` + `.github/workflows/org-bot.yml` | Daily and on every template change: opens the PRs that refresh each repository's epic list and org-managed files (needs the org GitHub App's secrets, else the `ORG_BOT_TOKEN` secret; CONTRIBUTING, Automation) |
+| `tools/org-bot/org_bot.py` + `.github/workflows/org-bot.yml` | Daily: opens the PRs that refresh each repository's epic list and org-managed files (the templates in one window a day, #464) (needs the org GitHub App's secrets, else the `ORG_BOT_TOKEN` secret; CONTRIBUTING, Automation) |
 | `tools/zenodo/zenodo.py` + `.github/workflows/zenodo.yml` | Daily: every release of every repository whose `CITATION.cff` names a Zenodo DOI is on Zenodo; one the GitHub integration missed is archived (CONTRIBUTING, Releases and DOIs) |
 | `.clang-format` | LLVM-based C++20 style |
 | `.github/workflows/reusable-ns3-ci.yml` | Build + test.py + smoke of a contrib module in `ghcr.io/swarm-routing/ns3-dev`, plus format and SPDX checks |
@@ -67,17 +67,17 @@ What is planned and in progress here: the issues labelled [`epic`](https://githu
 
 | Epic | Status | Sub-issues closed |
 |------|--------|-------------------|
-| [#6](https://github.com/swarm-routing/.github/issues/6) org repo template — security policy, README badges and community files, applied and kept in sync by a tool and a skill | In progress | 18 / 28 |
-| [#14](https://github.com/swarm-routing/.github/issues/14) Repository hardening for every org repo: Scorecard, rulesets, merge policy, CI hygiene | In progress | 6 / 18 |
+| [#6](https://github.com/swarm-routing/.github/issues/6) org repo template — security policy, README badges and community files, applied and kept in sync by a tool and a skill | In progress | 20 / 28 |
+| [#14](https://github.com/swarm-routing/.github/issues/14) Repository hardening for every org repo: Scorecard, rulesets, merge policy, CI hygiene | In progress | 10 / 18 |
 | [#50](https://github.com/swarm-routing/.github/issues/50) One repository per swarm protocol: create the missing ones (Termite, HOPNET) | In progress | 2 / 3 |
 | [#107](https://github.com/swarm-routing/.github/issues/107) ns-3 images: every protocol release and campaign builds on sim-containers | In progress | 6 / 7 |
-| [#141](https://github.com/swarm-routing/.github/issues/141) AI files stay correct: automated review of AGENTS.md and CLAUDE.md in every repo | In progress | 5 / 17 |
+| [#141](https://github.com/swarm-routing/.github/issues/141) AI files stay correct: automated review of AGENTS.md and CLAUDE.md in every repo | In progress | 6 / 17 |
 | [#150](https://github.com/swarm-routing/.github/issues/150) CI time: every job under its budget | In progress | 1 / 4 |
 | [#156](https://github.com/swarm-routing/.github/issues/156) benchmarks: each protocol repo benchmarks its changes, swarm-routing/benchmarks records every release | In progress | 12 / 16 |
 | [#272](https://github.com/swarm-routing/.github/issues/272) Routing security: one threat model, shared adversaries, default-off defences per protocol, secure comparators | In progress | 4 / 6 |
-| [#370](https://github.com/swarm-routing/.github/issues/370) Container images: official `<name>`, development `<name>-dev`, a 2-day retention for development images | In progress | 4 / 11 |
+| [#370](https://github.com/swarm-routing/.github/issues/370) Container images: official `<name>`, development `<name>-dev`, a 2-day retention for development images | In progress | 5 / 11 |
 | [#436](https://github.com/swarm-routing/.github/issues/436) C++ packages through a vcpkg git registry (swarm-routing/vcpkg-registry) | In progress | 16 / 18 |
-| [#467](https://github.com/swarm-routing/.github/issues/467) release automation, less duplication, correctness guards (2026-11 improvement round) | In progress | 16 / 23 |
+| [#467](https://github.com/swarm-routing/.github/issues/467) release automation, less duplication, correctness guards (2026-11 improvement round) | In progress | 19 / 23 |
 | [#531](https://github.com/swarm-routing/.github/issues/531) migrate pipeline tools from Python to Go | In progress | 2 / 2 |
 | [#672](https://github.com/swarm-routing/.github/issues/672) Swarm-Routing Architecture & Migration Roadmap (Hexagonal Multi-Runtime) | In progress | 5 / 18 |
 | [#881](https://github.com/swarm-routing/.github/issues/881) every c++ release on vcpkg, with class docs and install guides per simulator; set up the new repositories | In progress | 7 / 9 |

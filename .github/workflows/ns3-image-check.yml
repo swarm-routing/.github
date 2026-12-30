@@ -23,9 +23,10 @@ name: ns3-image check
 #   check kept in its artifact, else every committed cell, #1247) is summed and
 #   refused over BUDGET_MINUTES (a repository in BUDGET_OVERRIDES: its own) or
 #   when any job's cost is unknown
-#   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at the lock's
-#   ROUTING_BENCH_BUILD_COMMIT, dispatches the cells in that repository
-#   with the org bot's token, waits, collects and prints `verdicts`, and
+#   (`ns3-image-check budget`). Then sim-tools' ns3-campaign, at
+#   CAMPAIGN_COMMIT below, dispatches the cells in that repository
+#   with the org bot's token, waits, collects and prints `verdicts`
+#   (.github/actions/smoke-round, a new token each round, #1461), and
 #   `ns3-image-check judge` reads them: a dPDR or d_NRL 95 % interval that
 #   excludes zero on the new image is a move.
 # - `verdict`: one comment on the PR with every verdict line; a move opens an
@@ -50,12 +51,16 @@ concurrency:
 env:
   # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); one without
   # cmd/ns3-image-check fails the check
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:889a379f4d99bee535690e0893e5aadf79ca474646bdcf43574db4312ceea2ea
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:5a402a817a97cead08b9a27decead284fbb8b6057e7b7045659d279329c40775
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
   # a repository's own budget where its smoke costs more, by the maintainer's
   # decision recorded on #1208; any repository not named keeps BUDGET_MINUTES
   BUDGET_OVERRIDES: '{"BeeAdHoc": 240}'
+  # the sim-tools commit whose ns3-campaign runs the check. Not the lock's harness
+  # (ROUTING_BENCH_BUILD_COMMIT), which the cells build: a fix of the campaign tool
+  # needs no new harness. Before moving it, compare `plan` and the cell keys
+  CAMPAIGN_COMMIT: fd369273c4c409d18072045fe11d91834acb0013  # swarm-routing/sim-tools#620
 
 jobs:
   bump:
@@ -66,7 +71,6 @@ jobs:
       old: ${{ steps.bump.outputs.old }}
       new: ${{ steps.bump.outputs.new }}
       isolates: ${{ steps.bump.outputs.isolates }}
-      harness: ${{ steps.bump.outputs.harness }}
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -103,7 +107,6 @@ jobs:
           cp ns3-image.lock "$RUNNER_TEMP/head.lock" 2> /dev/null || { echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0; }
           docker run --rm --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP:/locks:ro" "$IMG" \
             ns3-image-check bump /locks/base.lock /locks/head.lock | tee -a "$GITHUB_OUTPUT"
-          echo "harness=$(sed -n 's/^ROUTING_BENCH_BUILD_COMMIT=//p' ns3-image.lock)" >> "$GITHUB_OUTPUT"
 
   repos:
     needs: bump
@@ -180,7 +183,6 @@ jobs:
       OLD: ${{ needs.bump.outputs.old }}
       NEW: ${{ needs.bump.outputs.new }}
       ISOLATES: ${{ needs.bump.outputs.isolates }}
-      HARNESS: ${{ needs.bump.outputs.harness }}
       OUT: ${{ github.workspace }}/out
       NS3_CAMPAIGN_DISPATCHER: rest
       XDG_CACHE_HOME: ${{ github.workspace }}/cache
@@ -201,7 +203,7 @@ jobs:
         timeout-minutes: 3
         with:
           python-version: '3.12'
-      - name: sim-tools at the lock's harness commit
+      - name: sim-tools at the campaign tool's commit
         timeout-minutes: 5  # one shallow fetch of one commit
         run: |
           set -euo pipefail
@@ -210,11 +212,11 @@ jobs:
           st="$RUNNER_TEMP/sim-tools"
           git init -q "$st"
           for i in 1 2 3; do
-            git -C "$st" fetch -q --depth 1 https://github.com/swarm-routing/sim-tools "$HARNESS" && break
+            git -C "$st" fetch -q --depth 1 https://github.com/swarm-routing/sim-tools "$CAMPAIGN_COMMIT" && break
             [ "$i" = 3 ] && exit 1; sleep $((i * 15))
           done
           git -C "$st" checkout -q --detach FETCH_HEAD
-          [ "$(git -C "$st" rev-parse HEAD)" = "$HARNESS" ]
+          [ "$(git -C "$st" rev-parse HEAD)" = "$CAMPAIGN_COMMIT" ]
           echo "PYTHONPATH=$st/python" >> "$GITHUB_ENV"
           PYTHONPATH="$st/python" python3 -m ns3_tool.campaign --help > /dev/null
       - name: The smoke cells of the last image check that collected them (a seed of the cost store)
@@ -284,43 +286,32 @@ jobs:
           { cat "$OUT/seed.txt"
             docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
               ns3-image-check budget --minutes "$minutes" /out/plan.txt; } | tee "$OUT/budget.txt"
-      - name: Bot token
-        id: bot
-        uses: ./.github/actions/bot-token
+      # rounds of at most 47 minutes, each with its own bot token, which lives one hour
+      # (#1461): 7 of them fill the job's limit. The first that sees every cell finished
+      # reads the verdicts and sets SMOKE_DONE; a round that fails ends the job
+      - &round
+        name: Dispatch the cells, wait, collect and read the verdicts (a round)
+        if: env.SMOKE_DONE != 'true'
+        uses: ./.github/actions/smoke-round
+        timeout-minutes: 57  # under the token's hour, the collect included
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ORG_BOT_TOKEN }}
-      - name: Dispatch the cells, wait, collect and read the verdicts
-        timeout-minutes: 330
-        env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
-        run: |
-          set -euo pipefail
-          cd "$OUT"
-          # --wait only sleeps at the cap: it returns once the last cell is sent
-          python3 -m ns3_tool.campaign dispatch plan.json --wait
-          # every logged run finished (a reused one is already success), bounded by
-          # this step's timeout; a run that did not succeed fails the job, named
-          while :; do
-            if ! python3 -m ns3_tool.campaign status plan.json > status.txt; then
-              sleep 60; continue  # a failed read: again, within the step's timeout
-            fi
-            if ! cut -f3 status.txt | grep -qE '^(queued|in_progress|waiting|pending|requested|not-dispatched)$'; then
-              break
-            fi
-            sleep 60
-          done
-          cat status.txt
-          if cut -f3 status.txt | grep -qv '^success$'; then
-            echo "::error::cells that did not succeed:"; grep -v $'\tsuccess$' status.txt; exit 1
-          fi
-          python3 -m ns3_tool.campaign collect plan.json --out cells
-          python3 -m ns3_tool.campaign verdicts plan.json --dir cells > verdicts.txt
-          cat verdicts.txt
+      - *round
+      - *round
+      - *round
+      - *round
+      - *round
+      - *round
       - name: Judge
         run: |
           set -euo pipefail
+          if [ "${SMOKE_DONE:-}" != true ]; then
+            echo "::error::cells still not finished after the last round:"; grep -v $'\tsuccess$' "$OUT/status.txt" || true
+            [ ! -s "$OUT/status.err" ] || echo "::error::the last read failed: $(tail -n 1 "$OUT/status.err")"
+            exit 1
+          fi
           docker run --rm --user "$(id -u):$(id -g)" -v "$OUT:/out:ro" "$IMG" \
             ns3-image-check judge --repo "$REPO" /out/verdicts.txt | tee "$OUT/judge.txt"
       - name: Keep what the check read

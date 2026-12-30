@@ -180,14 +180,22 @@ swarm-routing/.github's own reusable workflows (org-bot runs it there): their
 calls to its own actions and workflows at `self_pin`, the newest commit that
 changed those by more than these references.
 
+Lines of the repository's own inside a section (#1446): an update replaces the
+section's whole text. `plan` and `apply` name each line that goes and that
+neither the templates the lock pins nor today's render: a rule added between
+the markers, or text an older configuration rendered. A plain template update
+names none; without a lock that can be rendered they say that the old text was
+not compared. Nothing is kept or refused: move such a line outside the markers.
+
 Output is a summary, never file contents, so an agent reads a few lines per
-run (AntHocNet ADR-0014). Only `conflicts` and `reseed` print text: the hunks
-that need a person's judgement, and the change a reseed makes. Stdlib only; Python 3.11+ (tomllib).
+run (AntHocNet ADR-0014). Only `conflicts`, `reseed` and those lines print text:
+the hunks that need a person's judgement, and the change a reseed makes. Stdlib only; Python 3.11+ (tomllib).
 """
 
 import argparse
 import datetime
 import difflib
+import http.client
 import io
 import json
 import os
@@ -197,8 +205,11 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import time
 import tomllib
-from urllib.parse import quote
+import urllib.error
+import urllib.request
+from urllib.parse import quote, unquote
 
 ORG = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATES = os.path.join(ORG, "templates")
@@ -258,7 +269,8 @@ def markers(path):
 
 
 # Badges per kind (swarm-routing/.github#8). Each appears only when its target
-# exists (see badge_lines): `release` when a workflow calls reusable-release.yml,
+# exists (see badge_lines): `release` when a workflow calls reusable-release.yml
+# and CHANGELOG.md, which the first release's bump commit writes, exists,
 # `doi` when the config names its `zenodo_concept` (read from Zenodo, never
 # typed: the concept exists only after the first release is archived; never
 # with `zenodo = false`, a repository Zenodo does not archive, #811), `cite`
@@ -502,6 +514,20 @@ def read(path):
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def outside(repo_dir, path):
+    """Where `path` really is when a symlink (the file or a parent directory)
+    takes it out of the repository, else None (#102)."""
+    root = os.path.realpath(repo_dir)
+    target = os.path.realpath(os.path.join(repo_dir, path))
+    return None if os.path.commonpath([root, target]) == root else target
+
+
+def read_inside(repo_dir, path):
+    """read(), but None for a file that is really outside the repository: what it
+    says decides nothing here, and `evaluate` reports its item as a conflict."""
+    return None if outside(repo_dir, path) else read(os.path.join(repo_dir, path))
 
 
 # the ns-3 bullet of a `dependencies` section, up to the next bullet
@@ -760,7 +786,7 @@ def swarm_core_mode(repo_dir):
         except (ValueError, AttributeError):
             deps = []
         names = [d.get("name") if isinstance(d, dict) else d for d in deps]
-        root = read(os.path.join(repo_dir, "CMakeLists.txt")) or ""
+        root = read_inside(repo_dir, "CMakeLists.txt") or ""
         if "swarm-core" in names:
             adapter_lock = os.path.join(repo_dir, "swarm-adapter-ns3.lock")
             if os.path.exists(adapter_lock):
@@ -775,7 +801,7 @@ def swarm_core_mode(repo_dir):
         ):
             return "adapter"  # the ns-3 adapter: no core/, the root CMakeLists.txt reads the lock
         return "lock"
-    cmake = read(os.path.join(repo_dir, "core", "CMakeLists.txt")) or ""
+    cmake = read_inside(repo_dir, "core/CMakeLists.txt") or ""
     return "pin" if re.search(r"^\s*set\(\s*SWARM_CORE_REF\b", cmake, re.M) else None
 
 
@@ -808,7 +834,9 @@ _dates = {}
 
 
 def ref_files(repo_dir):
-    """The workflow and composite-action files of `repo_dir` that call this repository."""
+    """The workflow and composite-action files of `repo_dir` that call this repository.
+    One that resolves outside the repository is never read: it is named too, so
+    evaluate() reports it as a conflict (#102)."""
     out = []
     wf = os.path.join(repo_dir, ".github", "workflows")
     for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
@@ -823,8 +851,11 @@ def ref_files(repo_dir):
     return [
         p
         for p in out
-        if not os.path.islink(os.path.join(repo_dir, p))
-        and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        if outside(repo_dir, p)
+        or (
+            not os.path.islink(os.path.join(repo_dir, p))
+            and REF_LINE.search(read(os.path.join(repo_dir, p)) or "")
+        )
     ]
 
 
@@ -849,9 +880,11 @@ def ref_key(text):
 
 
 def history():
-    """Make this checkout's history complete enough to read (org-bot's is shallow)."""
-    if org_git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        org_git("fetch", "-q", "--unshallow", "origin")
+    """Make this checkout's history complete enough to read (org-bot's is shallow);
+    False when it could not."""
+    if org_git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+        return True
+    return org_git("fetch", "-q", "--unshallow", "origin").returncode == 0
 
 
 # a file of this repository an action runs from its own checkout
@@ -913,8 +946,10 @@ def self_pin(sha):
     """For this repository's own workflows (`refs`): the newest first-parent commit
     up to `sha` that changed a workflow others call, or an action, by more than
     the references to itself. Pinning a reference rewrites only those lines, so
-    the pin never chases its own refresh."""
-    history()
+    the pin never chases its own refresh. Without the history it exits: in a
+    shallow checkout every file looks changed by the newest commit."""
+    if not history():
+        sys.exit(f"org-sync: refs: the history of {ORG} cannot be fetched; no pin chosen")
     paths = reusable_paths(sha)
     r = org_git("log", "--first-parent", "--format=%H", sha, "--", *paths)
     for commit in r.stdout.split():
@@ -1187,7 +1222,7 @@ def bib_references(repo_dir):
     """The reference tables from docs/references.bib; None without the file or
     without an entry (the seed). A malformed file exits with the line."""
     path = os.path.join(repo_dir, BIB)
-    if not os.path.exists(path):
+    if not os.path.exists(path) or outside(repo_dir, BIB):
         return None
     try:
         entries = bib.load(path)
@@ -1491,7 +1526,7 @@ def release_caller(repo_dir):
     """True when .github/workflows/release.yml calls reusable-release.yml (a
     comment naming it does not count): its push gate is then the org's (#1012).
     A release workflow of the repository's own (AntHocNet's) is left alone."""
-    text = read(os.path.join(repo_dir, RELEASE)) or ""
+    text = read_inside(repo_dir, RELEASE) or ""
     return bool(RELEASE_CALL.search(text))
 
 
@@ -1518,7 +1553,7 @@ def calls_workflow(repo_dir, reusable):
     return any(
         reusable in line.split("#", 1)[0]
         for n in names
-        for line in (read(os.path.join(wfdir, n)) or "").splitlines()
+        for line in (read_inside(repo_dir, f".github/workflows/{n}") or "").splitlines()
     )
 
 
@@ -1639,11 +1674,15 @@ def badges_by_kind(cfg, repo_dir):
             if os.path.exists(os.path.join(repo_dir, ".github/workflows", wf)):
                 url = f"https://github.com/{repo}/actions/workflows/{wf}"
                 out[b] = f"[![CI]({url}/badge.svg)]({url})"
-        elif b == "release" and (
-            # the org's reusable release, or a release.yml of the repository's own
-            # (AntHocNet's, which names reusable-release.yml only in a comment)
-            calls_workflow(repo_dir, "reusable-release.yml")
-            or os.path.exists(os.path.join(repo_dir, ".github/workflows/release.yml"))
+        elif (
+            b == "release"
+            and os.path.exists(os.path.join(repo_dir, "CHANGELOG.md"))
+            and (
+                # the org's reusable release, or a release.yml of the repository's own
+                # (AntHocNet's, which names reusable-release.yml only in a comment)
+                calls_workflow(repo_dir, "reusable-release.yml")
+                or os.path.exists(os.path.join(repo_dir, ".github/workflows/release.yml"))
+            )
         ):
             out[b] = (
                 f"[![Release](https://img.shields.io/github/v/release/{repo}?sort=semver&cacheSeconds=1800)]"
@@ -1938,7 +1977,7 @@ def render_citation(cfg, repo_dir):
     `citation_type`'s type and message (or `citation_message`), and `[[references]]`."""
     settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
     abstract = re.sub(r"\s+", " ", settings.get("description") or cfg["description"]).strip()
-    cz = read(os.path.join(repo_dir, ".cz.toml"))
+    cz = read_inside(repo_dir, ".cz.toml")
     try:
         version = tomllib.loads(cz)["tool"]["commitizen"]["version"] if cz else "0.0.0"
     except (tomllib.TOMLDecodeError, KeyError, TypeError):
@@ -2108,6 +2147,8 @@ def items(cfg):
         ("targets", "Makefile", None, "targets"),
         ("file", ".github/workflows/org-sync.yml", "workflows/org-sync.yml", None),
         ("file", ".github/workflows/dco.yml", "workflows/dco.yml", None),
+        # the PR-title check `title / title` (#131); AntHocNet skips it for its own job
+        ("file", ".github/workflows/pr-title.yml", "workflows/pr-title.yml", None),
         ("file", ".github/workflows/review-gate.yml", "workflows/review-gate.yml", None),
         ("file", ".github/workflows/scorecard.yml", "workflows/scorecard.yml", None),
         # a push that changes the Best Practices evidence asks org-bot to
@@ -2210,10 +2251,13 @@ def items(cfg):
                 )
     # the repository's own workflows and actions: only their references to
     # swarm-routing/.github are the org's, pinned to the lock's commit (#716)
+    # (skipped: a repository's own workflow keeps them; in place of an org-managed
+    # one, only the text is its own, and they move with the pin)
     managed = {i[1] for i in out if i[0] == "file"}
-    out += [("refs", p, None, None) for p in cfg.get("ref_files", []) if p not in managed]
     skip = set(cfg.get("skip", []))
-    return [i for i in out if i[1] not in skip and f"{i[1]}#{i[3]}" not in skip]
+    out = [i for i in out if i[1] not in skip and f"{i[1]}#{i[3]}" not in skip]
+    refs = [p for p in cfg.get("ref_files", []) if (p in managed) == (p in skip)]
+    return out + [("refs", p, None, None) for p in refs]
 
 
 def find_section(text, name, path=""):
@@ -2264,8 +2308,10 @@ def orphans(cfg, repo_dir):
     whole = {i[1] for i in its if i[0] == "file"}
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
-    for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
-        text = read(os.path.join(repo_dir, path))
+    # and a skipped file's text is the repository's own, blocks included: it is
+    # here only when its references move with the pin
+    for path in dict.fromkeys(i[1] for i in its if i[1] not in whole | skip):
+        text = read_inside(repo_dir, path)
         if text is None:
             continue
         for name in block_names(text, path):
@@ -2393,7 +2439,7 @@ def render(cfg, repo_dir, item, v=None):
         # The repository's own path_filters (generated data, lockfiles) go after
         # the org's: the list sits inside the managed head, so a hand-added
         # entry would be drift and a second `path_filters:` key a YAML error.
-        anchor = '  path_filters:\n    - "!**/*.pdf"\n'
+        anchor = '  path_filters:\n    - "**/*.lock"\n    - "!**/*.pdf"\n'
         if anchor not in want:
             sys.exit("org-sync: templates/coderabbit/head.yaml lost its path_filters list")
         extra = "".join(f'    - "{f}"\n' for f in cfg["coderabbit_path_filters"])
@@ -2446,8 +2492,15 @@ def evaluate(cfg, repo_dir, item):
     """Return (status, new_text_or_None, detail). status: create, update,
     unchanged, adopt, conflict, missing."""
     kind, path, src, name = item
+    away = outside(repo_dir, path)
+    if away:
+        return "conflict", None, f"resolves outside the repository ({away}); left alone"
     full = os.path.join(repo_dir, path)
     cur = read(full)
+    if name == "citing" or (path == CITATION and cur is None):
+        away = outside(repo_dir, BIB)
+        if away:  # rendered without it, the text would lose its references
+            return "conflict", None, f"cites {BIB}, which resolves outside the repository ({away})"
     if kind == "refs":
         if cur is None:
             return "unchanged", None, ""
@@ -2623,15 +2676,42 @@ def own_text(text, path):
     return text
 
 
+def on_main(sha):
+    """Is `sha` a commit of PIN_ORG's own main? GitHub serves a fork's commits
+    from the same address, and a repository's lock names whatever was written."""
+
+    def g(*args):
+        return subprocess.run(["git", "-C", PIN_ORG, *args], capture_output=True, text=True)
+
+    main = "refs/remotes/origin/main"
+    if g("merge-base", "--is-ancestor", sha, main).returncode == 0:
+        return True
+    # a shallow checkout (org-bot's), or a main that moved since the last fetch
+    shallow = g("rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    g("fetch", "-q", *(["--unshallow"] if shallow else []), "origin", f"+refs/heads/main:{main}")
+    return g("merge-base", "--is-ancestor", sha, main).returncode == 0
+
+
 def pinned_render(repo_dir, slug, sha, path):
     """The seed `path` as the templates at commit `sha` rendered it, or None."""
+    return (pinned_run(repo_dir, slug, sha, {path: None}, "reseed", path) or {}).get(path)
+
+
+def pinned_run(repo_dir, slug, sha, paths, *cmd):
+    """{path: text} for `paths` after the org_sync.py of commit `sha` ran `cmd`
+    in a copy of what a render reads, or None when it could not: only a commit
+    of main is run, and without a token. `paths` maps each path to the text it
+    has in the copy (None: as in `repo_dir`)."""
 
     def g(*args, **kw):
         return subprocess.run(["git", "-C", PIN_ORG, *args], capture_output=True, **kw)
 
-    if g("cat-file", "-e", f"{sha}^{{commit}}").returncode:
-        g("fetch", "-q", "--depth", "1", "origin", sha)  # a shallow checkout (org-bot's)
-    tar = g("archive", "--format=tar", sha, "--", "templates", "tools/org-sync", "tools/fidelity")
+    if not on_main(sha):
+        return None
+    # what the tool reads; ISSUE_TEMPLATE/ for a repository with `forms = true`
+    parts = ("templates", "tools/org-sync", "tools/fidelity", "ISSUE_TEMPLATE")
+    parts = g("ls-tree", "--name-only", sha, "--", *parts, text=True).stdout.split()
+    tar = g("archive", "--format=tar", sha, "--", *parts)
     if tar.returncode:
         return None
     with tempfile.TemporaryDirectory(prefix="org-sync-pin-") as tmp:
@@ -2642,14 +2722,18 @@ def pinned_render(repo_dir, slug, sha, path):
             else:  # Python 3.11 before 3.11.4
                 t.extractall(org)  # our own git objects
         # the render's inputs, as base_drift reads them; never the rest of the tree
-        for rel in (CONFIG, LOCK, path, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
+        for rel in (CONFIG, LOCK, *paths, ".cz.toml", "SECURITY.md", *RENDER_INPUTS):
             src = os.path.join(repo_dir, rel)
-            if os.path.isfile(src) and not os.path.islink(src):
+            if os.path.isfile(src) and not os.path.islink(src) and not outside(repo_dir, rel):
                 write(repo, rel, read(src))
         wf = os.path.join(repo_dir, ".github", "workflows")
         for name in sorted(os.listdir(wf)) if os.path.isdir(wf) else ():
-            if os.path.isfile(os.path.join(wf, name)):
-                write(repo, f".github/workflows/{name}", read(os.path.join(wf, name)))
+            rel = f".github/workflows/{name}"
+            if os.path.isfile(os.path.join(wf, name)) and not outside(repo_dir, rel):
+                write(repo, rel, read(os.path.join(wf, name)))
+        for rel, text in paths.items():
+            if text is not None:
+                write(repo, rel, text)
         # the copy is a checkout of the same origin, so the render names the same repository
         subprocess.run(["git", "init", "-q", repo], capture_output=True)
         subprocess.run(
@@ -2657,10 +2741,105 @@ def pinned_render(repo_dir, slug, sha, path):
             capture_output=True,
         )
         tool = os.path.join(org, "tools", "org-sync", "org_sync.py")
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TMPDIR")}
         r = subprocess.run(
-            [sys.executable, "-I", tool, "reseed", path, repo], capture_output=True, text=True
+            [sys.executable, "-I", tool, *cmd, repo],
+            capture_output=True,
+            text=True,
+            env={**env, "HOME": tmp},
         )
-        return read(os.path.join(repo, path)) if r.returncode == 0 else None
+        if r.returncode > 1 or r.stderr.strip():  # 1 with a quiet stderr: a conflict left alone
+            return None
+        return {rel: read(os.path.join(repo, rel)) for rel in paths}
+
+
+# An `update` replaces a section's whole text, so a line the repository wrote
+# there goes with it (#1446). It is told from the template's old text by the
+# render of the pinned templates: a line in neither that render nor the file
+# after the update is named by `plan` and `apply`.
+# Lines are compared whole: an indent changes what Markdown or YAML says.
+LOST_SHOWN = 50  # lines printed per section; the count is always the full one
+LOST_WIDTH = 300  # characters printed per line
+LOST_MAX = 20000  # characters of the whole report: it goes into a PR body (65536 at most)
+
+
+def lost_lines(cfg, repo_dir):
+    """[(item, lines, why)] for each section an update takes lines from that
+    neither the pinned nor today's templates render; with a `why`, the old text
+    could not be compared and `lines` are all it replaces."""
+    updated, final = [], {}
+    for item in items(cfg):
+        if item[0] == "section" and evaluate(cfg, repo_dir, item)[0] == "update":
+            cur = read(os.path.join(repo_dir, item[1]))
+            updated.append((item, cur))
+            # every section of the file, as another one may hold the same line
+            final[item[1]] = with_sections(cfg, repo_dir, item[1], cur)
+    gone = []
+    for item, cur in updated:
+        s, e = find_section(cur, item[3], item[1])
+        lines = not_in(cur[s:e].splitlines(), final[item[1]])
+        if lines:
+            gone.append((item, cur, lines))
+    if not gone:
+        return []
+    sha = read_lock(repo_dir)
+    # the sections emptied, so the text read back is the pinned templates' alone
+    files = {item[1]: own_text(cur, item[1]) for item, cur, _ in gone}
+    old = pinned_run(repo_dir, cfg["repo"], sha, files, "apply") if sha else None
+    why = f"no {LOCK}"
+    if sha and old is None:
+        main = on_main(sha)
+        why = f"{LOCK}'s commit {sha[:12]} " + ("does not render" if main else "is not on main")
+    out = []
+    for item, _, lines in gone:
+        if old is None:
+            out.append((item, lines, why))
+            continue
+        s, e = find_section(old[item[1]], item[3], item[1])
+        own = not_in(lines, old[item[1]][s:e])
+        if own:
+            out.append((item, own, ""))
+    return out
+
+
+def not_in(lines, text):
+    """The nonblank `lines` that are no line of `text`."""
+    has = set(text.splitlines())
+    return [ln for ln in lines if ln.strip() and ln not in has]
+
+
+def still_lost(lost, repo_dir):
+    """`lost` less what the written file holds after all: a later pass of
+    `apply` can bring a line back (a badge whose file it created)."""
+    now = [
+        (i, not_in(lines, read(os.path.join(repo_dir, i[1])) or ""), why) for i, lines, why in lost
+    ]
+    return [x for x in now if x[1]]
+
+
+def lost_report(lost):
+    """The lines `plan` and `apply` print for lost_lines()."""
+    out = []
+    for item, lines, why in lost:
+        n = f"{'removed':9} {label(item)}: {len(lines)} line(s)"
+        if why:
+            out.append(f"{n} replaced, not compared: {why}")
+            continue
+        out.append(f"{n} not from the template:")
+        # the bar keeps a line that is a code fence from closing org-bot's in the PR body
+        out += [
+            f"    | {ln[:LOST_WIDTH]}" + (" ..." if len(ln) > LOST_WIDTH else "")
+            for ln in lines[:LOST_SHOWN]
+        ]
+        if len(lines) > LOST_SHOWN:
+            out.append(f"    ... and {len(lines) - LOST_SHOWN} more")
+    if len("\n".join(out)) > LOST_MAX:
+        size, shown = 60, 0  # the room its last line takes at most
+        while size + len(out[shown]) + 1 <= LOST_MAX:
+            size += len(out[shown]) + 1
+            shown += 1
+        out[shown:] = [f"    ... and {len(out) - shown} more lines of this report"]
+    return out
 
 
 def untouched_seeds(cfg, repo_dir):
@@ -2674,6 +2853,9 @@ def untouched_seeds(cfg, repo_dir):
         if item[0] != "seed":
             continue
         path = item[1]
+        # CITATION.cff rendered without its bibliography would lose its references
+        if outside(repo_dir, path) or (path == CITATION and outside(repo_dir, BIB)):
+            continue
         cur = read(os.path.join(repo_dir, path))
         if cur is None or os.path.islink(os.path.join(repo_dir, path)):
             continue
@@ -2701,6 +2883,10 @@ def label(item):
 
 
 def write(repo_dir, path, text):
+    # the last guard for every command; apply skips such an item as a conflict first
+    away = outside(repo_dir, path)
+    if away:
+        sys.exit(f"org-sync: {path} resolves outside the repository ({away}); not written")
     full = os.path.join(repo_dir, path)
     os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
     with open(full, "w", encoding="utf-8") as f:
@@ -2875,7 +3061,9 @@ def cmd_init(a):
 def cmd_plan(a):
     cfg = load_config(a.repo)
     rows = plan(cfg, a.repo)
+    lost = lost_lines(cfg, a.repo)
     if a.json:
+        named = {label(item): (lines, why) for item, lines, why in lost}
         out, same = [], 0
         for item, status, new, detail in rows:
             if status == "unchanged":
@@ -2888,6 +3076,9 @@ def cmd_plan(a):
                 r["lines"] = sum(1 for x in d if x[:1] in "+-" and x[:3] not in ("+++", "---"))
             if detail:
                 r["detail"] = detail
+            if r["item"] in named:
+                lines, why = named[r["item"]]
+                r["removed"] = f"{len(lines)} line(s) not compared: {why}" if why else lines
             out.append(r)
         print(json.dumps({"unchanged": same, "changes": out}, separators=(",", ":")))
     else:
@@ -2897,6 +3088,8 @@ def cmd_plan(a):
                     f"{status:9} {label(item)}"
                     + (f": {detail}" if detail and status != "unchanged" else "")
                 )
+        for line in lost_report(lost):
+            print(line)
     return 0
 
 
@@ -2904,6 +3097,7 @@ def cmd_apply(a):
     cfg = load_config(a.repo)
     reseed = getattr(a, "reseed_untouched", False)
     cfg["pin"] = target_pin(cfg, a.repo, reseed)
+    lost = lost_lines(cfg, a.repo)  # before anything is written
     changed, conflicts = apply(
         cfg,
         a.repo,
@@ -2914,7 +3108,7 @@ def cmd_apply(a):
     pinned = write_lock(a.repo, changed, cfg["pin"])
     if pinned:
         changed.append(pinned)
-    for line in changed + conflicts:
+    for line in changed + lost_report(still_lost(lost, a.repo)) + conflicts:
         print(line)
     if not changed and not conflicts:
         print("org-sync: nothing to do")
@@ -2932,6 +3126,8 @@ def cmd_refs(a):
     pin = self_pin(r.stdout.strip())
     drift = 0
     for path in ref_files(a.repo):
+        if outside(a.repo, path):
+            sys.exit(f"org-sync: refs: {path} resolves outside the repository; not touched")
         cur = read(os.path.join(a.repo, path))
         new = pin_refs(cur, pin)
         if ref_key(new) == ref_key(cur):
@@ -3031,7 +3227,7 @@ def touched(repo_dir, item, changes):
     ranges = changes[path]
     if ranges is None or kind not in ("section", "orphan"):
         return True
-    cur = read(os.path.join(repo_dir, path)) or ""
+    cur = read_inside(repo_dir, path) or ""
     span = find_section(cur, name, path)
     if not span:
         return True
@@ -3115,6 +3311,19 @@ def drift_key(item, status):
     return ("orphan " if status == "orphan" else "") + label(item)
 
 
+def drift_diff(old, new, cap=40):
+    """What `apply` would change, for a reader of the CI log: at most `cap`
+    lines. Nothing for a missing file: its whole text would be the diff."""
+    if old is None or new is None:
+        return []
+    d = list(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), "this repository", "org template", lineterm="", n=1
+        )
+    )
+    return d[:cap] + ([f"... {len(d) - cap} more line(s)"] if len(d) > cap else [])
+
+
 def cmd_check(a):
     cfg = load_config(a.repo)
     # each listed host's module directory, in the checked tree itself (#260); not in
@@ -3128,11 +3337,11 @@ def cmd_check(a):
             file=sys.stderr,
         )
         return 1
-    drift = [
-        (item, status, detail)
-        for item, status, _, detail in plan(cfg, a.repo)
-        if status != "unchanged"
-    ]
+    drift, news = [], {}
+    for item, status, new, detail in plan(cfg, a.repo):
+        if status != "unchanged":
+            drift.append((item, status, detail))
+            news[label(item)] = new
     warned = 0
     if a.changed_only and drift:
         changes = pr_changes(a.repo, a.changed_only)
@@ -3157,6 +3366,9 @@ def cmd_check(a):
         drift = own
     for item, status, detail in drift:
         print(f"drift     {label(item)}: {status}" + (f" ({detail})" if detail else ""))
+        new = news[label(item)]
+        for line in drift_diff(read_inside(a.repo, item[1]), new) if new is not None else ():
+            print(f"  {line}")
     if drift:
         print(
             f"org-sync: {len(drift)} item(s) differ from swarm-routing/.github templates; "
@@ -3214,10 +3426,13 @@ def cmd_reseed(a):
         return 2
     # the seed path is the org's, but a symlink in the repo (the file or a parent
     # directory) could still point it outside: never read or write through one
-    root = os.path.realpath(a.repo)
-    target = os.path.realpath(os.path.join(a.repo, path))
-    if os.path.commonpath([root, target]) != root:
+    target = outside(a.repo, path)
+    if target:
         print(f"org-sync: {path} resolves outside the repository ({target}); not reseeded")
+        return 2
+    target = outside(a.repo, BIB)
+    if path == CITATION and target:  # rendered without it, the file would lose its references
+        print(f"org-sync: {BIB} resolves outside the repository ({target}); {path} not reseeded")
         return 2
     item = next(i for i in items(cfg) if i[0] == "seed" and i[1] == path)
     cur = read(os.path.join(a.repo, path))
@@ -3264,12 +3479,13 @@ def citation_refs(repo_dir):
     """(new CITATION.cff text or None when nothing applies, why): CITATION.cff with
     only its `references:` block rendered from docs/references.bib."""
     path = os.path.join(repo_dir, CITATION)
-    root = os.path.realpath(repo_dir)
-    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+    if outside(repo_dir, CITATION):
         sys.exit(f"org-sync: {CITATION} resolves outside the repository; not touched")
     cur = read(path)
     if cur is None:
         return None, f"no {CITATION}: nothing to render"
+    if outside(repo_dir, BIB):
+        sys.exit(f"org-sync: {BIB} resolves outside the repository; {CITATION} not touched")
     refs = bib_references(repo_dir)
     if refs is None:
         return None, f"{BIB} is absent or has no entry: {CITATION} left as it is"
@@ -3328,6 +3544,83 @@ def cmd_profile(a):
     write(a.repo, PROFILE, new)
     print(f"org-sync profile: {PROFILE} badges rewritten")
     return 0
+
+
+BADGE = re.compile(r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)")
+# what a badge image says in its <title>, after the label, when its target does not exist
+DEAD_BADGE = re.compile(r"not found|no releases|no status|invalid|inaccessible", re.I)
+
+
+def fetch(url):
+    """(status, content type, body) of a GET, redirects followed; status 0 when no
+    whole answer came."""
+    req = urllib.request.Request(url, headers={"User-Agent": "org-sync-badge-links"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            kind = r.headers.get_content_type()
+            return r.status, kind, r.read(1 << 20).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, "", ""
+    # URLError, a timeout, a bad URL, an answer cut short
+    except (OSError, ValueError, http.client.HTTPException):
+        return 0, "", ""
+
+
+def badge_fault(url, image, get=fetch, wait=5):
+    """('', ''), or ('dead' | 'unread', why) for a badge's image or link. A dead
+    one is asked for twice, an image past its cache: shields.io keeps a passing
+    failure for as long as the badge's cacheSeconds."""
+    for again in (False, True):
+        if again:
+            time.sleep(wait)
+        ask = (
+            f"{url}{'&' if '?' in url else '?'}again={int(time.time())}" if again and image else url
+        )
+        status, kind, body = get(ask)
+        title = re.search(r"<title>([^<]*)", body) if image else None
+        if status in (404, 410):
+            fault = ("dead", f"HTTP {status}")
+        elif status != 200:
+            return "unread", f"HTTP {status}" if status else "no answer"
+        elif image and not kind.startswith("image/"):  # a sign-in page, say
+            fault = ("dead", f"not an image but {kind}")
+        elif title and DEAD_BADGE.search(re.split(r": | - ", title.group(1))[-1]):
+            fault = ("dead", f"it reads {title.group(1).strip()!r}")
+        else:
+            return "", ""
+    return fault
+
+
+def cmd_badge_links(a):
+    """Does every badge of the README's (and the org profile's) table render and
+    link to a live target? Reads the network, so no pull request check runs it."""
+    dead = unread = 0
+    seen = {}
+    for name in ("README.md", PROFILE):
+        table = re.search(
+            r"<!-- org-sync:begin badges -->\n(.*?)<!-- org-sync:end badges -->",
+            read(os.path.join(a.repo, name)) or "",
+            re.S,
+        )
+        for alt, img, link in BADGE.findall(table.group(1) if table else ""):
+            for part, url in (("image", img), ("link", link)):
+                web = re.match(r"https?://", url)
+                # a page may say what a badge may not, and a path is its file's
+                target = (part, url, "" if web else name)
+                if target not in seen:
+                    if web:
+                        seen[target] = badge_fault(url, part == "image")
+                    else:
+                        path = unquote(re.split(r"[?#]", url)[0])
+                        ok = os.path.exists(os.path.join(a.repo, os.path.dirname(name), path))
+                        seen[target] = ("", "") if ok else ("dead", "no such file")
+                state, why = seen[target]
+                if state:
+                    print(f"{state:<7} {name}: {alt}: {part} {url}: {why}")
+                dead += state == "dead"
+                unread += state == "unread"
+    print(f"org-sync badge-links: {len(seen)} targets, {dead} dead, {unread} unread")
+    return 1 if dead else 0
 
 
 def repo_configs(names, configs_dir=None):
@@ -3485,6 +3778,7 @@ def main(argv=None):
         "settings",
         "citation-refs",
         "profile",
+        "badge-links",
         "hosts",
         "refs",
     ):

@@ -7,6 +7,7 @@ Usage:
   repo_settings.py plan  [REPO...] [--local DIR]
   repo_settings.py check [REPO...] [--local DIR]
   repo_settings.py apply [REPO...] [--local DIR] [--dry-run] [--org-only]
+  repo_settings.py validate DIR [--base REF] [--private]
   repo_settings.py --self-test
 
 Each repository declares its settings in the `[settings]` table of its own
@@ -48,7 +49,19 @@ DIR/<repo>/.github/):
 A repository with no org-sync templates carries a settings-only file (no
 `kind`); org-sync and org-bot skip it.
 
-`--org-only` (any command) refuses, before reading anything else, a named
+`validate DIR` says what `plan` would refuse as `invalid [settings]`, from the
+checkout DIR alone: its `.github/org-sync.toml`, workflows and actions, read as
+text, against this checkout's profiles. No API, no token, and nothing of DIR
+runs, so it can judge a pull request before the merge (#194). With --base REF (a
+commit of DIR) an error that REF already has is a warning, so a rule changed here
+fails nobody's unrelated pull request. It exits 0 without a new error and 3 with
+one. Any other exit is a fault of the check itself, which says nothing about the
+settings (1 is Python's own for a crash). A workflow it cannot read is a note: the
+checks that need the workflows are skipped. What only the live
+repository can tell (drift, permissions, an environment's reviewers) stays
+with `plan`.
+
+`--org-only` (`plan`, `check`, `apply`) refuses, before reading anything else, a named
 repository that is not one of the org's (archived repositories and forks
 excluded; matched without case, then used with the org's spelling). The
 `repo-settings` workflow passes it for the name a repository_dispatch carries
@@ -62,7 +75,9 @@ parts it does not hold itself from `templates/rulesets/defaults.json` (a key
 set to null there or in the profile: that part is not managed):
 
 - `features`: has_issues, has_projects, has_wiki, has_discussions,
-  allow_auto_merge, allow_update_branch, written with the merge settings;
+  allow_auto_merge, allow_update_branch, written with the merge settings
+  (auto-merge does not exist on a private repository on the free plan:
+  reported unsupported, not drift, #133);
 - `security`: Dependabot alerts and security updates, secret scanning and
   push protection, private vulnerability reporting, CodeQL default setup.
   Only ever turned on, never off. Unsupported on a private repository on the
@@ -162,11 +177,13 @@ import base64
 import copy
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.parse
 
@@ -397,6 +414,9 @@ def validate(s, private=False):
     opt = s.get("optional_checks", [])
     if not isinstance(opt, list) or not all(isinstance(c, str) and c for c in opt):
         errors.append("optional_checks is not a list of check names")
+    req = s.get("required_checks", [])
+    if not isinstance(req, list) or not all(isinstance(c, str) and c for c in req):
+        errors.append("required_checks is not a list of check names")
     mq = s.get("merge_queue", False)
     if type(mq) is not bool and not isinstance(mq, dict):
         errors.append("merge_queue is not true, false or a table")
@@ -736,6 +756,12 @@ def action_allowed(use, sel):
     return any(fnmatch.fnmatchcase(u, p.lower()) for p in sel["patterns_allowed"])
 
 
+def uncovered(workflows, sel):
+    """The actions `workflows` use that the Actions policy `sel` would not run."""
+    uses = sorted({u for text in workflows.values() for u in USES.findall(text)})
+    return [u for u in uses if not action_allowed(u, sel)]
+
+
 def short(v):
     if v in (None, "", []):
         return "none"
@@ -876,8 +902,7 @@ def plan_codeql_languages(gh, res, full, path, got, workflows):
 
 def plan_actions(gh, res, full, want, workflows):
     sel = want["selected_actions"]
-    uses = sorted({u for text in workflows.values() for u in USES.findall(text)})
-    bad = [u for u in uses if not action_allowed(u, sel)]
+    bad = uncovered(workflows, sel)
     if bad:
         res["errors"].append(
             "a workflow uses an action the allowed list does not cover"
@@ -1139,7 +1164,9 @@ def plan_repo(gh, repo, local=None):
             have = sorted(have or [])
         elif k in ("description", "homepage"):
             have = have or ""
-        if have != v:
+        if k == "allow_auto_merge" and v and not have and res["private"]:
+            res["notes"].append(f"unsupported here: {k} (private repository)")
+        elif have != v:
             res["changes"].append((k, have, v))
     workflows = None
     if want["security"].get("codeql_default_setup") or want["actions"] or s.get("merge_queue"):
@@ -1416,6 +1443,115 @@ def run(cmd, repos, local=None, dry_run=False, gh=None, org_only=False):
     return rc
 
 
+# --- validate: a checkout's [settings], without GitHub ----------------------------
+
+
+def wrong_type(s, e):
+    """The error of a value whose type stopped the checks. What they would have
+    said of the rest is unknown, so it names the table: only the same table on
+    the base makes it an old error."""
+    table = hashlib.sha256(repr(s).encode()).hexdigest()[:12]
+    return f"a value has the wrong type ({e}); the rest of table {table} is unchecked"
+
+
+def faults(s, workflows, private=False):
+    """What plan_repo refuses in the settings table `s`, one entry per check or
+    action. `workflows` None: they could not be read, so only the table counts.
+    Every check runs on its own inputs: an error elsewhere in the table neither
+    hides a workflow's error nor makes an old one look new."""
+    if s is None:
+        return []
+    if not isinstance(s, dict):
+        return ["settings is not a table"]
+    prof = None
+    try:
+        errors = validate(s, private)
+    except (TypeError, AttributeError) as e:
+        errors = [wrong_type(s, e)]
+    try:
+        prof = load_profile(s["ruleset"]) if s.get("ruleset") else None
+        if not errors:
+            desired(s)
+    except ValueError as e:
+        errors.append(str(e))
+    except (TypeError, AttributeError) as e:
+        errors.append(wrong_type(s, e))
+    if prof is None or workflows is None:
+        return errors
+    checks = s.get("required_checks", [])
+    if s.get("merge_queue") and prof["ruleset"] is not None and isinstance(checks, list):
+        named = [c for c in checks if isinstance(c, str) and c]
+        errors += [
+            f"merge_queue: no merge_group trigger on the workflow of {c}"
+            for c in without_merge_group(named, workflows)
+        ]
+    if prof["actions"]:
+        errors += [
+            f"actions not in defaults.json selected_actions: {u}"
+            for u in uncovered(workflows, prof["actions"]["selected_actions"])
+        ]
+    return errors
+
+
+def judge(where, settings, workflows, private):
+    """`faults` of what the two readers return."""
+    try:
+        s = settings()
+    except ValueError as e:  # not TOML, not UTF-8, or a link out of the checkout
+        return [f"unreadable: {e}"]
+    try:
+        w = workflows()
+    except (OSError, ValueError) as e:
+        note = f"repo-settings: note: a workflow {where} is unreadable, none is checked: {e}"
+        print(ascii(note)[1:-1])
+        w = None
+    return faults(s, w, private)
+
+
+def judge_commit(path, ref, private):
+    """`judge` of the commit `ref` in the checkout `path`; a git failure is a crash."""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", path, *args], capture_output=True, check=True).stdout
+
+    sha = git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode().strip()
+    listed = git("ls-tree", "-r", "-z", "--full-tree", "--name-only", sha, "--", ".github/")
+    names = os.fsdecode(listed).split("\0")
+
+    def settings():
+        text = git("show", f"{sha}:{CONFIG}").decode() if CONFIG in names else ""
+        return tomllib.loads(text).get("settings")
+
+    def workflows():
+        return {n: git("show", f"{sha}:{n}").decode() for n in names if WORKFLOW_FILE.match(n)}
+
+    return judge("on the base", settings, workflows, private)
+
+
+INVALID = 3  # validate's exit for a new error: never a crash's 1, or argparse's 2
+
+
+def validate_checkout(path, base=None, private=False):
+    if not os.path.isdir(path):  # a typing error must not read as valid settings
+        print(ascii(f"repo-settings: {path} is not a directory: nothing checked")[1:-1])
+        return 2
+    root, name = os.path.split(os.path.realpath(path))
+    head = judge(
+        "here",
+        lambda: read_settings(None, ".", os.path.join(root, name)),  # no link out of it
+        lambda: read_workflows(None, name, None, root),
+        private,
+    )
+    old = judge_commit(path, base, private) if base and head else []
+    for e in head:
+        known = " (already on the base: a warning)" if e in old else ""
+        # one line, whatever the text from the checkout holds
+        print(ascii(f"{name}: invalid [settings]: {e}{known}")[1:-1])
+    if not head:
+        print(f"{name}: [settings] valid")
+    return INVALID if set(head) - set(old) else 0
+
+
 def GhErrorOf(f):
     """The GhError f() raises, or None (self-test helper)."""
     try:
@@ -1440,11 +1576,17 @@ def main(argv=None):
         )
         if name == "apply":
             s.add_argument("--dry-run", action="store_true")
+    s = sub.add_parser("validate")
+    s.add_argument("dir", help="a repository's checkout")
+    s.add_argument("--base", help="a commit of DIR whose own errors are only warnings")
+    s.add_argument("--private", action="store_true", help="the repository is private")
     a = p.parse_args(argv)
     if a.self_test:
         return self_test()
     if not a.cmd:
         p.error("a command is required")
+    if a.cmd == "validate":
+        return validate_checkout(a.dir, a.base, a.private)
     return run(a.cmd, a.repos, a.local, getattr(a, "dry_run", False), org_only=a.org_only)
 
 
@@ -2150,11 +2292,17 @@ def self_test():
         "unsupported here: actions fork_pr_contributor_approval (private repository)" in out
         and not any("fork-pr-contributor-approval" in c[1] for c in gh.calls),
     )
+    check(
+        "private: auto-merge is a note, not drift",
+        "unsupported here: allow_auto_merge (private repository)" in out
+        and "allow_auto_merge: differs" not in out,
+    )
     rc, out = go("apply", ["secret-lib"], gh)
     check(
         "private apply masked",
         "Secret" not in out and "secret-lib" not in out and "private repository 1: applied" in out,
     )
+    check("private: …and never written", "allow_auto_merge" not in str(gh.calls))
     check("private in sync after apply", go("check", ["secret-lib"], gh)[0] == 0)
 
     # invalid settings are reported and never applied
@@ -2740,6 +2888,142 @@ def self_test():
             f"squash_merge_commit_message refused: {name}",
             any("squash_merge_commit_message" in e for e in validate(s)),
         )
+
+    # validate: a checkout alone, against its base commit (#194)
+    with tempfile.TemporaryDirectory() as tmp:
+        co = os.path.join(tmp, "demo")
+        wf, ci = os.path.join(co, ".github", "workflows"), "ci.yml"
+        os.makedirs(wf)
+        me = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+
+        def put(settings, **files):
+            with open(os.path.join(co, CONFIG), "w") as f:
+                f.write(settings)
+            for name, text in files.items():
+                with open(os.path.join(wf, f"{name}.yml"), "w") as f:
+                    f.write(text)
+
+        def commit():
+            for cmd in (["add", "-A"], [*me, "commit", "-q", "--allow-empty", "-m", "x"]):
+                subprocess.run(["git", "-C", co, *cmd], check=True)
+
+        def val(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main(["validate", co, *args])
+            return rc, out.getvalue()
+
+        subprocess.run(["git", "init", "-q", "-b", "main", co], check=True)
+        on_pr = "on:\n  pull_request:\njobs:\n  gate:\n    runs-on: x\n"
+        grouped = on_pr.replace("pull_request:\n", "pull_request:\n  merge_group:\n")
+        table = '[settings]\nruleset = "protocol"\nrequired_checks = ["gate"]\n'
+        put(table, ci=on_pr)
+        commit()
+        check("validate: valid", val("--base", "HEAD") == (0, "demo: [settings] valid\n"))
+        queue = table + "merge_queue = true\n"
+        said = "invalid [settings]: merge_queue: no merge_group trigger on the workflow of gate"
+        put(queue)
+        rc, out = val("--base", "HEAD")
+        check(
+            "validate: a merge queue without merge_group, in plan's words",
+            rc == INVALID and said in out,
+        )
+        put(queue, ci=grouped)
+        check("validate: …with it", val("--base", "HEAD")[0] == 0)
+        commit()
+        put(queue, ci=on_pr)
+        rc, out = val("--base", "HEAD")
+        check("validate: a workflow that loses its merge_group", rc == INVALID and said in out)
+        commit()
+        rc, out = val("--base", "HEAD")
+        check("validate: the base's own error is a warning", rc == 0 and "a warning)" in out)
+        check("validate: …and an error without a base", val()[0] == INVALID)
+        # a fault of the check itself never reads as invalid settings (#194)
+        with open(os.path.join(wf, "latin.yml"), "wb") as f:
+            f.write(b"# caf\xe9\n")
+        rc, out = val()
+        check("validate: an unreadable workflow is a note", rc == 0 and "none is checked" in out)
+        put(queue.replace('"protocol"', '"nosuch"'))
+        check("validate: …and the table still counts", val()[0] == INVALID)
+        put(queue)
+        os.remove(os.path.join(wf, "latin.yml"))
+        cmd = [sys.executable, "-I", os.path.abspath(__file__), "validate"]
+        for what, args in (
+            ("base that is not there", [co, "--base", "nosuch"]),
+            ("directory in the file's place", [co]),
+            ("wrong option", [co, "--nosuch"]),
+            ("checkout that is not there", [co + "-nosuch"]),
+        ):
+            if what.startswith("directory"):  # .github/org-sync.toml cannot be opened
+                os.rename(os.path.join(co, CONFIG), os.path.join(tmp, "kept"))
+                os.mkdir(os.path.join(co, CONFIG))
+            rc = subprocess.run([*cmd, *args], capture_output=True).returncode
+            check(f"validate: a {what} is a fault, exit {rc}", rc in (1, 2))
+        os.rmdir(os.path.join(co, CONFIG))
+        os.rename(os.path.join(tmp, "kept"), os.path.join(co, CONFIG))
+        put(queue, x=on_pr.replace("gate", "x") + "    steps:\n      - uses: evil/act@v1\n")
+        rc, out = val("--base", "HEAD")
+        check(
+            "validate: an error the change adds fails beside the base's",
+            rc == INVALID and "selected_actions: evil/act@v1\n" in out and "a warning)" in out,
+        )
+        # an error elsewhere in the table hides nothing and makes nothing look new
+        bad_topic = queue + 'topics = ["Not Good"]\n'
+        put(bad_topic)
+        rc, out = val()
+        check(
+            "validate: a bad topic beside the workflows' errors",
+            rc == INVALID and "Not Good" in out and said in out and "evil/act@v1" in out,
+        )
+        os.remove(os.path.join(wf, "x.yml"))
+        commit()
+        put(queue)
+        rc, out = val("--base", "HEAD")
+        check("validate: fixing only the topic passes", rc == 0 and "a warning)" in out)
+        put(bad_topic, x=on_pr.replace("gate", "x") + "    steps:\n      - uses: evil/act@v1\n")
+        rc, out = val("--base", "HEAD")
+        check(
+            "validate: an action added beside an old bad topic fails",
+            rc == INVALID and "selected_actions: evil/act@v1\n" in out,
+        )
+        put(bad_topic.replace('"protocol"', '"nosuch"'))
+        out = val()[1]
+        check("validate: …nor does it hide a wrong profile", "Not Good" in out and "nosuch" in out)
+        os.remove(os.path.join(wf, "x.yml"))
+        # a wrong type stops the table's checks: only an unchanged table is the base's
+        put(table + "topics = 3\n", ci=grouped)
+        commit()
+        rc, out = val("--base", "HEAD")
+        check("validate: the base's own wrong type is a warning", rc == 0 and "a warning)" in out)
+        put(table.replace('["gate"]', '"gate"') + "topics = 3\n")
+        rc, out = val("--base", "HEAD")
+        check("validate: …and a table changed beside it fails", rc == INVALID)
+        for text, want in (
+            ("[settings]\ntopics = 3\n", "wrong type"),
+            ("settings = 3\n", "settings is not a table"),
+            ('[settings]\nruleset = "nosuch"\n', "unknown ruleset profile"),
+            (table.replace('["gate"]', '"gate"'), "required_checks is not a list"),
+            ("[settings\n", "unreadable"),
+            ('[settings]\ntopics = ["a\\n::error::b"]\n', "a\\\\n::error::b"),
+        ):
+            put(text)
+            rc, out = val()
+            check(f"validate: {text!r}", rc == INVALID and want in out and out.count("\n") == 1)
+        put("")
+        check("validate: no table", val()[0] == 0)
+        os.remove(os.path.join(co, CONFIG))
+        os.symlink("/etc/hostname", os.path.join(co, CONFIG))
+        rc, out = val()
+        check(
+            "validate: a link out of the checkout is not read", rc == INVALID and "outside" in out
+        )
+        beside = os.path.join(os.path.dirname(os.path.realpath(co)), "beside.toml")
+        with open(beside, "w", encoding="utf-8") as f:
+            f.write(table)
+        os.remove(os.path.join(co, CONFIG))
+        os.symlink(beside, os.path.join(co, CONFIG))
+        rc, out = val()
+        check("validate: nor a link to a file beside it", rc == INVALID and "outside" in out)
 
     # covers(): GitHub's added defaults are ignored, a list must match exactly
     check("covers ignores added keys", covers({"a": 1}, {"a": 1, "b": 2}))

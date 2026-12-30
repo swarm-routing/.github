@@ -5,6 +5,8 @@
 the first failure; no pytest dependency."""
 
 import contextlib
+import email.message
+import http.client
 import io
 import json
 import os
@@ -614,6 +616,128 @@ check(
     "vcpkg_ports and pypi_project render their badges in the Release row, before the licence; check is clean",
 )
 
+# badge-links: each badge's image and link, from a fake network (#8)
+SVG, PAGE = "image/svg+xml", "text/html"
+OK_SVG = (200, SVG, "<svg><title>release: v1.0.0</title></svg>")
+asked = []
+
+
+def badge_net(answers):
+    def get(url):
+        asked.append(url)
+        base = url.split("?again=")[0].split("&again=")[0]
+        got = answers.get(base, OK_SVG)
+        return got.pop(0) if isinstance(got, list) else got
+
+    return lambda url, image: org_sync.badge_fault_real(url, image, get, 0)
+
+
+org_sync.badge_fault_real = org_sync.badge_fault
+B = "https://b.example/"
+db = fresh()
+write(os.path.join(db, "LICENSING.md"), "x")
+write(
+    os.path.join(db, "README.md"),
+    "[![outside](https://b.example/outside)](https://b.example/outside)\n"
+    "<!-- org-sync:begin badges -->\n"
+    f"| Release | [![ok]({B}ok?a=1)](LICENSING.md#x) [![none]({B}none?a=1)]({B}rel) "
+    f"[![stale]({B}stale)]({B}gone) [![file]({B}ok?a=1)](nofile.md) [![shy]({B}ok?a=1)]({B}shy) |\n"
+    "<!-- org-sync:end badges -->\n",
+)
+none = (200, SVG, "<title>release: no releases found</title>")
+org_sync.badge_fault = badge_net(
+    {
+        B + "none?a=1": none,
+        B + "stale": [(200, SVG, "<title>release: invalid</title>"), OK_SVG],
+        B + "gone": (404, "", ""),
+        B + "shy": (403, "", ""),
+        # a page's own title is not a badge's
+        B + "rel": (200, PAGE, "<title>Page not found, the band</title>"),
+    }
+)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()
+    == [
+        f"dead    README.md: none: image {B}none?a=1: it reads 'release: no releases found'",
+        f"dead    README.md: stale: link {B}gone: HTTP 404",
+        "dead    README.md: file: link nofile.md: no such file",
+        f"unread  README.md: shy: link {B}shy: HTTP 403",
+        "org-sync badge-links: 8 targets, 3 dead, 1 unread",
+    ]
+    and not any("outside" in u for u in asked)
+    and any(u.startswith(B + "none?a=1&again=") for u in asked)
+    and any(u.startswith(B + "stale?again=") for u in asked),
+    "badge-links names a dead image, link and file, asks twice, and only reports a refusal",
+)
+edit(db, "README.md", f" [![none]({B}none?a=1)]({B}rel)", "")
+edit(db, "README.md", f"({B}gone)", f"({B}rel)")
+edit(db, "README.md", "nofile.md", "a%20file.md?plain=1#x")
+write(os.path.join(db, "a file.md"), "x")
+org_sync.badge_fault = badge_net({B + "shy": (0, "", "")})
+rc, out = run("badge-links", db)
+check(
+    rc == 0 and "shy: no answer" in out,
+    "badge-links: a host that does not answer is not a dead badge",
+)
+edit(
+    db,
+    "README.md",
+    f" [![shy]({B}ok?a=1)]({B}shy)",
+    f" [![label]({B}label)]({B}both) [![login]({B}login)]({B}rel) [![both]({B}both)]({B}rel)",
+)
+org_sync.badge_fault = badge_net(
+    {
+        B + "label": (200, SVG, "<title>invalid-input tests: passing</title>"),
+        B + "login": (200, PAGE, "<title>Sign in</title>"),
+        B + "both": none,
+    }
+)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()[:-1]
+    == [
+        f"dead    README.md: login: image {B}login: not an image but text/html",
+        f"dead    README.md: both: image {B}both: it reads 'release: no releases found'",
+    ],
+    "badge-links: a badge's label is not its status, a page is no image, one URL is judged per use",
+)
+both_tables = (
+    "<!-- org-sync:begin badges -->\n"
+    f"[![file]({B}ok?a=1)](a%20file.md)\n"
+    "<!-- org-sync:end badges -->\n"
+)
+write(os.path.join(db, "README.md"), both_tables)
+os.makedirs(os.path.join(db, os.path.dirname(org_sync.PROFILE)), exist_ok=True)
+write(os.path.join(db, org_sync.PROFILE), both_tables)
+rc, out = run("badge-links", db)
+check(
+    rc == 1
+    and out.splitlines()[:-1]
+    == [f"dead    {org_sync.PROFILE}: file: link a%20file.md: no such file"],
+    "badge-links: one relative link is looked up beside each file that has it",
+)
+org_sync.badge_fault = org_sync.badge_fault_real
+
+
+class CutShort:  # a host that closes the connection inside the body
+    status, headers = 200, email.message.Message()
+    __enter__ = lambda self: self  # noqa: E731
+    __exit__ = lambda self, *a: None  # noqa: E731
+
+    def read(self, n):
+        raise http.client.IncompleteRead(b"")
+
+
+urlopen, org_sync.urllib.request.urlopen = (
+    org_sync.urllib.request.urlopen,
+    lambda *a, **k: CutShort(),
+)
+check(org_sync.fetch(B)[0] == 0, "badge-links: an answer cut short is no answer")
+org_sync.urllib.request.urlopen = urlopen
+
 # release, doi and cite: each only when its target exists
 GH_DESC = (
     "The GitHub description: ant-colony routing over routing zones, a simulator-agnostic"
@@ -638,6 +762,12 @@ write(
     os.path.join(dr, ".cz.toml"),
     '[tool.commitizen]\nversion = "0.1.0"\nversion_files = ["CITATION.cff:^version:"]\n',
 )
+run("apply", dr)
+check(
+    "github/v/release" not in read(os.path.join(dr, "README.md")),
+    "no release badge before the first release: a release workflow, but no CHANGELOG.md (#8)",
+)
+write(os.path.join(dr, "CHANGELOG.md"), "## v0.1.0 (2026-01-01)\n")
 # top-level keys, so before the [docs] table init wrote
 edit(
     dr,
@@ -1378,6 +1508,33 @@ check(
     "toml only: with the seed (no entry), [[references]] renders byte-identically to before",
 )
 os.remove(os.path.join(dr, "docs/references.bib"))
+# a bibliography that resolves outside is not an absent one: the README keeps its
+# citations, and the conflict is reported (#102)
+cited, far = read(os.path.join(dr, "README.md")), os.path.join(tempfile.mkdtemp(), "r.bib")
+write(far, BIB)
+os.symlink(far, os.path.join(dr, "docs/references.bib"))
+rc, out = run("apply", dr)
+check(
+    rc == 1
+    and "conflict  README.md#citing: cites docs/references.bib, which resolves outside" in out
+    and read(os.path.join(dr, "README.md")) == cited,
+    "a bibliography outside the repository is a conflict for the README's citations",
+)
+cff = read(os.path.join(dr, "CITATION.cff"))
+write(os.path.join(dr, "CITATION.cff"), cff + "# mine\n")
+for argv, code in ((("reseed", "CITATION.cff", dr), 2), (("citation-refs", dr, "--check"), None)):
+    try:
+        rc, out = run(*argv)
+    except SystemExit as e:
+        rc, out = None, str(e)
+    check(
+        rc == code
+        and "docs/references.bib resolves outside the repository" in out
+        and read(os.path.join(dr, "CITATION.cff")) == cff + "# mine\n",
+        f"{argv[0]} leaves CITATION.cff alone when the bibliography is outside the repository",
+    )
+write(os.path.join(dr, "CITATION.cff"), cff)
+os.remove(os.path.join(dr, "docs/references.bib"))
 rc, out, err = run_err("plan", dr)
 check(
     rc == 0 and "docs/references.bib" in out and "redundant" not in err,
@@ -1512,8 +1669,16 @@ check(
     rc == 1 and "AGENTS.md#org-rules" in out,
     "an edit inside a managed section fails check, naming it",
 )
+check(
+    "\n  -9. **Something shipped" in out and "\n  +9. **Nothing shipped" in out,
+    "... and showing the edited line and the template's (#9)",
+)
 run("apply", d)
 check(run("check", d)[0] == 0, "apply restores the managed section")
+
+long = org_sync.drift_diff("a\n" * 50, "b\n" * 50)
+check(len(long) == 41 and long[-1] == "... 63 more line(s)", "a long diff is cut, saying how much")
+check(org_sync.drift_diff(None, "x") == [], "a missing file prints no diff")
 
 # 3. Repo text outside the markers survives apply.
 edit(d, "AGENTS.md", "## What this repo is\n", "## What this repo is\n\nLOCAL NOTE\n")
@@ -1927,6 +2092,7 @@ run("apply", d)
 text = read(cr)
 check(
     run("check", d)[0] == 0
+    and '  path_filters:\n    - "**/*.lock"\n' in text
     and '    - "!**/*.pdf"\n    - "!results/**"\n    - "!docs/*.png"\n  path_instructions:' in text
     and "LOCAL RULE" in text,
     "apply renders the repository's path filters after the org's, in order",
@@ -2005,6 +2171,84 @@ check(
 )
 os.remove(os.path.join(d, "SECURITY.md"))
 run("reseed", "SECURITY.md", d)
+
+# apply and init never write through a symlink out of the repository either
+# (#102): a parent directory, a managed file, a dangling link; a link that
+# stays inside is followed as before
+away = tempfile.mkdtemp()
+write(os.path.join(away, "org-sync.yml"), "NOT THE REPO'S\n")
+flows, rabbit = os.path.join(d, ".github", "workflows"), os.path.join(d, ".coderabbit.yaml")
+kept_flows, kept_rabbit = os.path.join(d, "kept-flows"), read(rabbit)
+os.rename(flows, kept_flows)
+os.symlink(away, flows)
+os.remove(rabbit)
+os.symlink(os.path.join(away, "rabbit.yaml"), rabbit)
+for argv in (("apply", d), ("apply", d, "--force", "all")):
+    rc, out = run(*argv)
+    name = " ".join(argv[:1] + argv[2:])
+    check(
+        rc == 1
+        and "conflict  .github/workflows/org-sync.yml: resolves outside the repository" in out
+        and "conflict  .coderabbit.yaml" in out,
+        f"{name} reports a path symlinked outside the repository as a conflict",
+    )
+    check(
+        os.listdir(away) == ["org-sync.yml"]
+        and read(os.path.join(away, "org-sync.yml")) == "NOT THE REPO'S\n",
+        f"{name} writes and creates nothing outside the repository",
+    )
+check(run("check", d)[0] == 1, "check is red on a path symlinked outside the repository")
+# what the config, the badges and the references read first is not read there either
+for name in ("release.yml", "bad.yml", "references.bib"):
+    with open(os.path.join(away, name), "wb") as f:
+        f.write(b"\xff\xfe")
+os.makedirs(os.path.join(d, "docs"), exist_ok=True)
+refs_bib = os.path.join(d, "docs/references.bib")
+if os.path.exists(refs_bib):
+    os.remove(refs_bib)
+os.symlink(os.path.join(away, "references.bib"), refs_bib)
+acts = os.path.join(d, ".github", "actions")
+os.makedirs(os.path.join(away, "acts", "x"))
+with open(os.path.join(away, "acts", "x", "action.yml"), "wb") as f:
+    f.write(b"\xff\xfe")
+os.symlink(os.path.join(away, "acts"), acts)
+for name, code in (("plan", 0), ("check", 1), ("apply", 1)):
+    rc, out = run(name, d)
+    lost = [
+        p
+        for p in (
+            "docs/references.bib",
+            ".github/workflows/release.yml",
+            ".github/workflows/bad.yml",
+            ".github/actions/x/action.yml",
+        )
+        if not re.search(re.escape(p) + r"\S*: .*resolves outside the repository", out)
+    ]
+    check(
+        rc == code and not lost,
+        f"{name}: a file outside the repository that is no text is a conflict, never read {lost}",
+    )
+os.remove(acts)
+shutil.rmtree(os.path.join(away, "acts"))
+os.remove(refs_bib)
+for name in ("release.yml", "bad.yml", "references.bib"):
+    os.remove(os.path.join(away, name))
+os.remove(rabbit)
+write(rabbit, kept_rabbit)
+os.remove(flows)
+os.symlink("../kept-flows", flows)
+rc, out = run("apply", d)
+check(rc == 0 and "resolves outside" not in out, "a symlink that stays inside is no conflict")
+os.remove(flows)
+os.rename(kept_flows, flows)
+check(run("check", d)[0] == 0, "the fixture is as it was")
+born = tempfile.mkdtemp()
+os.symlink(away, os.path.join(born, ".github"))
+why = run_err("init", born, "--kind", "python")[0]
+check(
+    "resolves outside the repository" in str(why) and os.listdir(away) == ["org-sync.yml"],
+    "init writes nothing through a symlinked .github",
+)
 os.remove(os.path.join(d, "CONTEXT.md"))
 adr = "docs/adr/0001-record-architecture-decisions.md"
 edit(d, adr, "- **Date:** " + org_sync.datetime.date.today().isoformat(), "- **Date:** 2020-01-02")
@@ -2632,6 +2876,13 @@ check(
     "a newer commit that renders nothing new leaves the lock alone (no refresh PR)",
 )
 check(run("check", dk)[0] == 0, "the lock is not drift")
+title = os.path.join(dk, ".github/workflows/pr-title.yml")
+check(
+    "  title:\n    uses: swarm-routing/.github/.github/workflows/reusable-pr-title.yml@" + SHA_A
+    in read(title)
+    and "  merge_group:" in read(title),
+    "the PR-title caller keeps the required check's name, `title / title`, in the queue too (#131)",
+)
 write(os.path.join(dk, ".github/workflows/dco.yml"), "hand edit\n")
 err = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
@@ -2663,6 +2914,31 @@ check(
     and "kept      .github/org-sync.lock: the templates are on branch topic" in out,
     "a feature-branch or dirty checkout keeps the lock and says why",
 )
+# a template that changes after the pin (#464, #586): the check, which runs the pinned
+# commit's checkout, stays green until the refresh; the new templates see the drift
+with tempfile.TemporaryDirectory() as td:
+    ran = {}
+    for name in ("pinned", "main"):
+        shutil.copytree(ORG, os.path.join(td, name), ignore=shutil.ignore_patterns(".git"))
+    with open(os.path.join(td, "main", "templates", "workflows", "dco.yml"), "a") as fh:
+        fh.write("# merged after the pin\n")
+    repo = os.path.join(td, "repo")
+    os.makedirs(repo)
+    for name, *cmd in (
+        ("pinned", "init", repo, "--kind", "data"),
+        ("pinned", "check", repo),
+        ("main", "check", repo),
+    ):
+        tool = os.path.join(td, name, "tools", "org-sync", "org_sync.py")
+        ran[name, cmd[0]] = subprocess.run(
+            [sys.executable, "-I", tool, *cmd], capture_output=True, text=True
+        )
+    check(
+        ran["pinned", "check"].returncode == 0
+        and ran["main", "check"].returncode == 1
+        and "dco.yml" in ran["main", "check"].stdout + ran["main", "check"].stderr,
+        "a template merge turns no other repository's check red: it runs at the pin (#464)",
+    )
 # org_commit on a real git checkout: main and clean is a commit, a branch or a
 # dirty template is not
 with tempfile.TemporaryDirectory() as og:
@@ -2778,6 +3054,34 @@ write(own, got.replace("reusable-python-ci.yml@" + SHA_A, "reusable-python-ci.ym
 edit(dr, org_sync.CONFIG, 'kind = "data"', 'kind = "data"\nskip = [".github/workflows/ci.yml"]')
 check(run("check", dr)[0] == 0, "a skipped own workflow keeps its references")
 edit(dr, org_sync.CONFIG, 'skip = [".github/workflows/ci.yml"]\n', "")
+# an org-managed workflow the repository replaced with its own (AntHocNet's pr-title.yml)
+title = os.path.join(dr, ".github/workflows/pr-title.yml")
+managed_title = read(title)
+own_title = managed_title.replace("  title:\n", "  lint-title:\n")
+write(own, got)
+write(title, own_title.replace(f"@{SHA_A} # main", f"@{SHA_B} # main@2026-12-29"))
+edit(
+    dr, org_sync.CONFIG, 'kind = "data"', 'kind = "data"\nskip = [".github/workflows/pr-title.yml"]'
+)
+rc, out = run("check", dr)
+run("apply", dr)
+check(
+    own_title != managed_title
+    and rc == 1
+    and "drift     .github/workflows/pr-title.yml: update" in out
+    and read(title) == own_title
+    and run("check", dr)[0] == 0,
+    "a skipped org workflow keeps its own text, and its references move with the pin",
+)
+marked = own_title + "# org-sync:begin kept\n# its own\n# org-sync:end kept\n"
+write(title, marked)
+run("apply", dr, "--prune-orphans")
+check(
+    org_sync.block_names(marked, title) == ["kept"] and read(title) == marked,
+    "…and pruning orphans leaves a block in it alone",
+)
+write(title, managed_title)
+edit(dr, org_sync.CONFIG, 'skip = [".github/workflows/pr-title.yml"]\n', "")
 org_sync.org_commit = lambda: (None, "self-test")
 dn = fresh()
 run("init", dn, "--kind", "data")
@@ -2853,6 +3157,21 @@ with tempfile.TemporaryDirectory() as og:
         rc_drift = run("refs", sd, "--rev", c8, "--check")[0]
         rc_write, out_write = run("refs", sd, "--rev", c8)
         rc_clean = run("refs", sd, "--rev", c8, "--check")[0]
+        # org-bot's checkout is shallow: its history is fetched, or no pin is chosen
+        org_sync.ORG = os.path.join(sd, "shallow")
+        og_git("clone", "-q", "--depth", "1", f"file://{og}", org_sync.ORG)
+        org_sync.org_git("remote", "set-url", "origin", os.path.join(sd, "gone"))
+        lost = os.path.join(sd, "lost")
+        os.makedirs(os.path.join(lost, ".github", "workflows"))
+        write(os.path.join(lost, ".github/workflows/reusable-x.yml"), reusable)
+        try:
+            run("refs", lost)
+            said = "no exit"
+        except SystemExit as e:
+            said = str(e)
+        kept = read(os.path.join(lost, ".github/workflows/reusable-x.yml")) == reusable
+        org_sync.org_git("remote", "set-url", "origin", f"file://{og}")
+        pin_shallow = org_sync.self_pin(c11)
     finally:
         org_sync.ORG = saved
     check(
@@ -2880,6 +3199,11 @@ with tempfile.TemporaryDirectory() as og:
         and rc_clean == 0,
         "refs: this repository's own references, --check then written at self_pin",
     )
+    check(
+        kept and "no pin chosen" in said,
+        f"refs: a shallow checkout that cannot fetch its history writes nothing: {said}",
+    )
+    check(pin_shallow == c10, f"refs: a shallow checkout that can finds the pin: {pin_shallow}")
 
 # 30. The shared parts of two seeds are managed sections (#615): the Makefile's
 # org tooling (`org-tools`) and LICENSING.md's licence texts (`licence-texts`).
@@ -3107,7 +3431,16 @@ sha = subprocess.run(
     ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
 ).stdout.strip()
 saved_pin = org_sync.PIN_ORG
+saved_token = os.environ.get("GH_TOKEN")
 org_sync.PIN_ORG = pin
+
+
+def pin_main(rev):  # only commits of the org's main are run
+    ref = "refs/remotes/origin/main"
+    subprocess.run(["git", "-C", pin, "update-ref", ref, rev], check=True)
+
+
+pin_main(sha)
 try:
     d = fresh()
     run("init", d, "--kind", "data", "--title", "demo")
@@ -3149,8 +3482,139 @@ try:
         "reseeded" not in out and read(os.path.join(d, "SECURITY.md")) == old,
         "without a lock no seed is written",
     )
+
+    # 31b. A line the repository wrote inside a section goes with an update (#1446):
+    # plan and apply name it; a plain template update names none.
+    agents = os.path.join(pin, "templates", "agents", "org-rules.md")
+    write(agents, read(agents).replace("5. **Determinism.**", "5. **An older wording.**"))
+    shutil.copytree(os.path.join(ORG, "ISSUE_TEMPLATE"), os.path.join(pin, "ISSUE_TEMPLATE"))
+    tool = os.path.join(pin, "tools", "org-sync", "org_sync.py")  # one that refuses to see a token
+    guard = 'if __name__ == "__main__":\n'
+    write(tool, read(tool).replace(guard, guard + '    assert "GH_TOKEN" not in os.environ\n'))
+    os.environ["GH_TOKEN"] = "not-for-the-pinned-tool"
+    subprocess.run(["git", "-C", pin, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", pin, "commit", "-qm", "older rules"], check=True, env=git_env)
+    sha = subprocess.run(
+        ["git", "-C", pin, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    pin_main(sha)
+    end = "<!-- org-sync:end org-rules -->"
+    for forms in ("", "forms = true\n"):  # its forms are read from ISSUE_TEMPLATE/
+        d = fresh()
+        run("init", d, "--kind", "data", "--title", "demo")
+        cfg_file = os.path.join(d, ".github", "org-sync.toml")
+        write(cfg_file, read(cfg_file).replace('kind = "data"\n', 'kind = "data"\n' + forms))
+        run("apply", d)
+        path = os.path.join(d, "AGENTS.md")
+        new = read(path)
+        lock = os.path.join(d, ".github", "org-sync.lock")
+        write(lock, f'commit = "{sha}"\n')
+        plain = new.replace("5. **Determinism.**", "5. **An older wording.**")
+        write(path, plain)
+        _, planned = run("plan", d)
+        rc, out = run("apply", d)
+        check(
+            "update    AGENTS.md#org-rules" in planned
+            and "removed" not in planned + out
+            and read(path) == new,
+            f"a plain template update names no line {forms.strip()}",
+        )
+        mine = "10. **Ours.** Our own rule.\n```ours\n"
+        write(path, plain.replace(end, mine + end))
+        want = (
+            "removed   AGENTS.md#org-rules: 2 line(s) not from the template:\n"
+            "    | 10. **Ours.** Our own rule.\n    | ```ours\n"
+        )
+        _, planned = run("plan", d)
+        _, as_json = run("plan", d, "--json")
+        rows = {r["item"]: r for r in json.loads(as_json)["changes"]}
+        rc, out = run("apply", d)
+        check(
+            want in planned
+            and want in out
+            and rows["AGENTS.md#org-rules"]["removed"] == mine.splitlines()
+            and rc == 0
+            and read(path) == new,
+            f"plan and apply name the repository's own lines in a section {forms.strip()}",
+        )
+        _, out = run("apply", d)
+        check("removed" not in out, "nothing left to name after the apply")
+    write(path, plain.replace(end, "".join(f"own {i}\n" for i in range(60)) + end))
+    _, out = run("plan", d)
+    check(
+        "60 line(s) not from" in out and "    | own 49\n    ... and 10 more\n" in out,
+        "a long list is cut, its count is not",
+    )
+    write(path, plain.replace(end, "x" * 400 + "\n" + end))
+    _, out = run("plan", d)
+    check("    | " + "x" * 300 + " ...\n" in out, "a long line is cut")
+    sections = [i for i in org_sync.items(org_sync.load_config(d)) if i[0] == "section"]
+    for width in (400, 8):
+        many = [(sections[0], ["y" * width] * 50, "")] * 40
+        report = org_sync.lost_report(many)
+        size, left = len("\n".join(report)), 40 * 51 - (len(report) - 1)
+        check(
+            org_sync.LOST_MAX - 400 < size <= org_sync.LOST_MAX
+            and report[-1] == f"    ... and {left} more lines of this report",
+            f"a long report is cut as a whole, its last line included ({width})",
+        )
+    write(path, plain.replace(end, mine + end))
+    pin_main(f"{sha}^")
+    _, out = run("plan", d)
+    check(
+        f"3 line(s) replaced, not compared: .github/org-sync.lock's commit {sha[:12]} is not on main"
+        in out
+        and org_sync.pinned_render(d, "swarm-routing/demo", sha, "SECURITY.md") is None,
+        "a commit that is not on main is not run",
+    )
+    pin_main(sha)
+    # the template's own line, indented: another meaning in Markdown, so another line
+    rule = next(ln for ln in plain.splitlines() if ln.startswith("5. **An older"))
+    write(path, plain.replace(end, f"    {rule}\n{end}"))
+    _, out = run("plan", d)
+    check(f"1 line(s) not from the template:\n    |     {rule[:99]}" in out, "an indent counts")
+    # one line in two sections that both go; and one the file keeps outside them
+    write(lock, f'commit = "{sha}"\n')
+    end2 = "<!-- org-sync:end conventions -->"
+    twice = plain.replace(end, "Ours twice.\n" + end).replace(end2, "Ours twice.\n" + end2)
+    write(path, twice)
+    _, planned = run("plan", d)
+    write(path, twice + "Ours twice.\n")
+    _, kept = run("plan", d)
+    write(path, twice)
+    _, out = run("apply", d)
+    check(
+        planned.count("    | Ours twice.\n") == out.count("    | Ours twice.\n") == 2
+        and "removed" not in kept
+        and "Ours twice." not in read(path),
+        "a line in two replaced sections is named in both, one kept elsewhere in none",
+    )
+    item = next(i for i in org_sync.items(org_sync.load_config(d)) if i[3] == "org-rules")
+    back = [(item, [rule, end], "")]
+    check(
+        org_sync.still_lost(back, d) == [(item, [rule], "")],
+        "a line a later pass of apply brought back is not named",
+    )
+    write(lock, f'commit = "{sha}"\n')
+    write(path, plain.replace(end, mine + end))
+    write(lock, f'commit = "{"f" * 40}"\n')
+    _, out = run("plan", d)
+    check(
+        "removed   AGENTS.md#org-rules: 3 line(s) replaced, not compared: .github/org-sync.lock's commit ffff"
+        in out,
+        "a pin that cannot be rendered: said, not guessed",
+    )
+    os.remove(lock)
+    _, out = run("apply", d)
+    check(
+        "3 line(s) replaced, not compared: no .github/org-sync.lock" in out,
+        "without a lock: said, not guessed",
+    )
 finally:
     org_sync.PIN_ORG = saved_pin
+    os.environ.pop("GH_TOKEN", None)
+    if saved_token is not None:
+        os.environ["GH_TOKEN"] = saved_token
 
 # the dependabot seed (#716): github-actions always, plus each manifest's
 # directory; fixtures and vendored trees are not watched; an existing file stays

@@ -36,25 +36,16 @@ is the long form.
    forwards it; file names differ per repo, and each names the same pin). CI
    (`reusable-licence-check.yml`, `cmd/check-headers`; locally `make headers`,
    through `tools/checks/check-headers.sh`) enforces all
-   of it. Where a protocol's `core/` pins swarm-core, the `swarm-core / pin`
+   of it. Where a protocol's `core/` builds on swarm-core, the `swarm-core / pin`
    check (`reusable-swarm-core-pin.yml`, `tools/checks/check-swarm-core-pin.py`)
-   fails unless `core/CMakeLists.txt`'s `SWARM_CORE_REF`, the `Makefile` and
-   every workflow's swarm-core `core-deps` name one commit (the ns-3 build's
-   swarm-core dependency: `main` or that commit), and unless swarm-core
-   `main`'s `core/` is that commit's `core/`; it checks nothing else about
-   the pin. So every merged change to swarm-core's `core/` turns that check
-   red on each protocol's `main` and blocks its open PRs: whoever merges it
-   opens the pin-bump PR in every protocol repository that pins swarm-core
-   (the failing check names each place to change), until org-bot does it
-   (#208). A repository with a release lock, `swarm-core.lock`
-   (`tools/checks/release_lock.py`, swarm-routing/swarm-adapter-ns3#134), is
-   checked against swarm-core's releases instead: the `Makefile` and the ns-3
-   CI's dependency name the lock's tag (a `canary-dependencies:` block may
-   name `main`, #411), `core-deps` and a benchmark cell's dependency the
-   commit the tag names (this rule pins the boundary by commit; a cell's build
-   mode takes a commit), the lock
-   verifies against the release, and the check goes red only when a newer
-   release is out, never between releases (§ Dependencies). Contributions are accepted under the licence of the directory they
+   fails when the places that name swarm-core disagree with each other or, in a
+   repository with a `swarm-core.lock`, with the release it names: the `Makefile` and the ns-3 CI's dependency (its tag; a
+   `canary-dependencies:` block may name `main`, #411), `core-deps` and a
+   benchmark cell's dependency (its commit), or when the lock does not verify
+   against the release. A pin that agrees but is behind a newer release is
+   only a warning on a PR; on `main` it is red while org-bot's bump PR is open
+   (#586). The details, what it checks in the build files, and the vcpkg
+   pins, are in § Dependencies. Contributions are accepted under the licence of the directory they
    land in (inbound = outbound, below). Write clean implementations against public ns-3 interfaces rather
    than copying from ns-3's `src/aodv`, `src/olsr` & co.; third-party code keeps
    its own licence and lands only with its provenance recorded.
@@ -167,7 +158,7 @@ is the long form.
    and scheduled CI build against `ghcr.io/swarm-routing/ns3-dev:latest-<profile>`
    (`reusable-ns3-ci.yml`'s default). Older ns-3 releases run only on demand:
    a manual `workflow_dispatch` that passes `ns3-versions` (a JSON list such as
-   `["3.48"]`), on images
+   `["3.48"]`; empty or `[]` means latest), on images
    `sim-containers` publishes once (history) or builds on request. A
    published number pins a versioned, immutable image tag instead, never
    `latest`: `-<sha7>`, or `-<sha7>-r<run id>-<attempt>` for a rebuild of the
@@ -446,13 +437,13 @@ adds its row here):
 | Repository | Prefix | Published as |
 |------------|--------|--------------|
 | swarm-routing/swarm-core | `SWC` (maintainer decision, 2026-11-29; was swarm-adapter-ns3's, no ticket renamed) | releases: `swarm-core.lock` in consumers, the `swarm-core` vcpkg port |
-| swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases and the commit consumers pin |
-| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI |
-| swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port, once published |
+| swarm-routing/swarm-adapter-ns3 | `SAN` (maintainer decision, 2026-11-29) | its releases, the commit consumers pin, the `swarm-adapter-ns3` vcpkg port |
+| swarm-routing/sim-tools | `NST` (its own code; ns-3 bugs keep `NS3`, OMNeT++ and INET bugs `OMNET`, process defects `PROC`) | releases: `ns3-tools.lock`, PyPI, the `sim-tools-ns3` vcpkg port |
+| swarm-routing/AntHocNet | `AHN` | the `anthocnet-core` vcpkg port |
 | swarm-routing/ARA | `ARA` | the `ara-core` vcpkg port |
 | swarm-routing/BeeAdHoc | `BAH` | the `beeadhoc-core` vcpkg port |
-| swarm-routing/HOPNET | `HOP` | the `hopnet-core` vcpkg port, once published |
-| swarm-routing/Termite | `TRM` | the `termite-core` vcpkg port, once published |
+| swarm-routing/HOPNET | `HOP` | the `hopnet-core` vcpkg port |
+| swarm-routing/Termite | `TRM` | the `termite-core` vcpkg port |
 | swarm-routing/POSANT | `PSN` (maintainer decision, 2026-12-04) | the `posant-core` vcpkg port, from v0.1.0 |
 | swarm-routing/BeeSensor | `BSN` (maintainer decision, 2026-12-05) | the `beesensor-core` vcpkg port, from v0.1.0 |
 | swarm-routing/Q-Swarm | `QSW` (maintainer decision, 2026-12-05) | the `q-swarm-core` vcpkg port, from v0.1.0 |
@@ -538,6 +529,9 @@ defaults in `templates/agents/agent-defaults.md`).
   Commit: `type(scope)!: subject`, scope and `!` optional, subject starting
   lowercase. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
   `build`, `ci`, `chore`, `revert` (the list `reusable-pr-title.yml` enforces).
+  The `!` is the one mark of a breaking change; the check refuses a commit with
+  a `BREAKING CHANGE:` footer under a title without it (#1482). It only warns
+  where it cannot read the commits, and it skips Dependabot's PRs.
 - **The session link reaches `main` through the commit messages** (#1090).
   Agent commits end with a `Claude-Session: <session URL>` trailer, and an
   agent PR body ends with "🤖 Generated with [Claude Code](…)" and the same
@@ -602,17 +596,17 @@ defaults in `templates/agents/agent-defaults.md`).
   independently), it merges a PR GitHub reports `behind` as it is, and
   updates it first (`PUT pulls/<n>/update-branch`) only where the ruleset
   requires an up-to-date branch or with `--update` (you judged that `main`
-  changed what it touches); it waits for every check on the head
+  changed what it touches); it waits for the required checks on the head
   and for CodeRabbit's review (below), squash-merges with the title `<PR title> (#n)`, and only then moves on to
   that repository's next PR. It never merges while a required check is
-  missing on the head, and stops and reports on a failing check (a workflow
-  that ended in `startup_failure` counts as one), an unresolved review thread, a conflict, a draft or a refusal, and never
+  missing on the head, and stops and reports on a failing one (or a workflow
+  that ended in `startup_failure`, while one is missing), on a red `dco` (it waits for a missing one on an outside contributor's PR), an unresolved review thread, a conflict, a draft or a refusal, and never
   reruns a check or resolves a thread itself (`--dry-run` says what it would
   do). Never force-push a branch someone else pushed. A behind `bot/release` PR is the exception:
-  dispatch `bump` again (Cutting a release). `merge` does not enter a merge
-  queue yet, and it waits on (or stops at) checks no ruleset requires, such
-  as `codecov/patch` or `dco` (#196): in a merge-queue repository enable
-  auto-merge instead.
+  dispatch `bump` again (Cutting a release). A red or
+  pending check that no ruleset requires, such as `codecov/patch`, is named
+  and holds nothing (#196). `merge` does not enter a merge queue: in a
+  merge-queue repository enable auto-merge instead.
 - **CodeRabbit's review comes before the merge** (#238). CodeRabbit reviews
   each PR once, when it opens (#37), usually within 10 to 20 minutes; it is
   not a required check, so auto-merge and a merge queue do not wait for it,
@@ -666,6 +660,23 @@ defaults in `templates/agents/agent-defaults.md`).
   checking (#586).
 - `Closes #N` in a PR body closes the issue on merge; write `Part of #N` while
   acceptance criteria remain open.
+
+### AI review findings
+
+CodeRabbit reviews every PR but the bots' own (above). Its finding is a claim, not a verdict: a reviewer
+can be wrong, and one that withdraws a finding after evidence did its job.
+
+- **Verify first.** Check each finding against the code at the PR's head, and a
+  claim about an external tool by running that tool.
+- **Then fix it, or answer with the evidence** (the code line, the command and
+  its output) on the thread, and resolve the thread. No thread is resolved
+  without an answer or a fix, and none is unread at the merge.
+- **A major finding** is fixed in the PR, or moved to an issue that records its
+  acceptance criteria and is named on the thread.
+- **A minor or optional one** may be answered without a push, or fixed in the
+  next PR: each push needs a new review of the head.
+- **Never lower a gate** (a threshold, a check, a skipped test) to satisfy a
+  finding or to get around one.
 
 
 ### OMNeT++ and INET bugs (RCAPA)
@@ -773,7 +784,8 @@ A consumer names a **release** of its dependency, never a moving ref:
 - **The canary.** `canary-dependencies:` of `reusable-ns3-ci.yml` names the same
   dependencies at `@main`: one non-blocking leg on push, schedule and dispatch,
   never on a pull request (#411). A red canary on `main` means the next release
-  of a dependency needs work here; it never blocks a merge. AntHocNet has no
+  of a dependency needs work here; it never blocks a merge. Org-bot's hourly
+  `canary-watch` keeps a ticket open for it (#1471). AntHocNet has no
   canary leg: it does not call `reusable-ns3-ci.yml` and builds from its
   release locks (maintainer decision 2026-11-16, #411).
 - **Development against an unreleased dependency.** `-DSWARM_CORE_DIR=<checkout>/core`
@@ -887,7 +899,7 @@ step is vcpkg mode, below.
 Maintainer decision 2026-11-16 (#489): an org repository's `core/` takes
 swarm-core **through vcpkg** in manifest mode, so every PR also tests the port
 an outside consumer installs (the registry, below). The ns-3 build keeps the
-release tag, as vcpkg has no ns-3 port (#440).
+release tag: it runs in the org's ns-3 image, not on the registry's `ns3` port.
 
 - **The files.** At the repository root, `vcpkg.json` depends on
   `swarm-core` and pins it with an `overrides` entry (version and
@@ -935,25 +947,30 @@ release tag, as vcpkg has no ns-3 port (#440).
 
 ### Outside the org: the vcpkg registry
 
-A project outside the org takes the simulator-free C++ cores from the org's
-vcpkg git registry, [swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry)
+A project outside the org takes the simulator-free C++ cores and the ns-3
+modules from the org's vcpkg git registry,
+[swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry)
 (epic #436, maintainer decision 2026-11-15). In-org repositories move onto it
 too, in vcpkg mode (above, #489), so a broken port is found by our own CI
 first; the site's WebAssembly build follows
 (swarm-routing/swarm-routing.github.io#153).
 
-- **What is a port.** One per released core: `swarm-core` today; `ara-core`,
-  `beeadhoc-core`, `termite-core`, `hopnet-core` and `anthocnet-core` wait in
-  the registry's `templates/` until their repository's first release that
-  installs `core/` as a CMake package (`<name>-core`, imported target
-  `<name>::core`, `find_dependency(swarm-core)`). Each port downloads a
-  published release asset and checks it by SHA512; CI installs every port on
+- **What is a port.** One per released core, in the registry's `ports/`:
+  `swarm-core` and each protocol's `<name>-core`, a CMake package (imported
+  target `<name>::core`, Q-Swarm's `qswarm::core`;
+  `find_dependency(swarm-core)`). A new core waits in the registry's
+  `templates/` until its repository's first release, which moves it. Two
+  ns-3 modules are ports too, on the `ns3` port and for `x64-linux` only:
+  `swarm-adapter-ns3` and `sim-tools-ns3` (#881). Each port downloads a
+  published release asset and checks it by SHA512; CI installs every core on
   `x64-linux` and `wasm32-emscripten` and builds a `find_package` consumer.
-  The ns-3 modules are not ports (#440).
 - **Using it.** The registry in the consumer's `vcpkg-configuration.json`
   (next to a default registry with its baseline), the port in `vcpkg.json`,
-  then `find_package(<name>-core CONFIG REQUIRED)` with vcpkg's toolchain
-  file. Its `vcpkg-configuration.json` (each baseline a commit the consumer
+  then the package with vcpkg's toolchain file: `find_package(<name>-core
+  CONFIG REQUIRED)` for a core, `find_package(swarm-adapter-ns3 CONFIG
+  REQUIRED)` (target `ns3::swarm-core`) or `find_package(sim-tools-ns3 CONFIG
+  REQUIRED)` (target `ns3::routing-bench`) for a module. Its
+  `vcpkg-configuration.json` (each baseline a commit the consumer
   chooses and moves on purpose):
 
   ```json
@@ -973,6 +990,10 @@ first; the site's WebAssembly build follows
     ]
   }
   ```
+
+  `packages` names every port that this registry supplies, dependencies
+  included: a protocol core also needs `swarm-core`, `sim-tools-ns3` needs
+  `ns3`, and `swarm-adapter-ns3` needs `ns3` and `swarm-core`.
 
   Before a library's 1.0 any minor may break its API, so the consumer pins
   the version with `overrides` in `vcpkg.json`
@@ -1078,9 +1099,10 @@ protocol repository that has `benchmark-cell.yml` and
    `BUDGET_MINUTES` per repository (120; a repository whose smoke costs more
    gets its own in `BUDGET_OVERRIDES`, by the maintainer's decision: BeeAdHoc
    240), and an estimate over that, or a job of unknown cost, refuses the run;
-3. runs it in the repository with sim-tools at the lock's
-   `ROUTING_BENCH_BUILD_COMMIT` and the bot's token: `dispatch --wait`,
-   `collect`, `verdicts`;
+3. runs it in the repository with the bot's token and sim-tools'
+   `ns3-campaign`: `dispatch --wait`, `collect`, `verdicts`. The tool has its
+   own pin, `CAMPAIGN_COMMIT` in the workflow, so a fix of it moves neither the
+   lock nor the harness the cells build;
 4. reads `new` against `old` for every cell and protocol. A dPDR or d_NRL 95 %
    interval that excludes zero is a move.
 
@@ -1111,8 +1133,8 @@ decision 2026-11-22):
   request moves every pin, templates included. Our own workflows and actions
   (`swarm-routing/.github/...`) are not Dependabot's: they follow
   `.github/org-sync.lock` (ADR-0004).
-- **Then everywhere.** Once that pull request merges, org-bot's org-sync
-  refresh pull request carries the new pins into each repository's
+- **Then everywhere.** Once that pull request merges, org-bot's next org-sync
+  refresh pull request (one window a day, #464) carries the new pins into each repository's
   org-managed files, the ones whose first line is
   `# Managed by swarm-routing/.github tools/org-sync`.
 - **A consumer's own workflows** stay its Dependabot's (the seeded
@@ -1384,7 +1406,7 @@ runs until their secret is set, and the secrets belong to the maintainer:
 
 | Workflow | What it does | Secret |
 |---|---|---|
-| `org-bot` (daily, and on every push that changes `templates/` or a generator; task `swarm-core-pin` also every three hours; on each release's `org-release` repository_dispatch, sent by `reusable-release.yml`'s `notify-org` job and AntHocNet's `release.yml`: `release` for that repository (its `zenodo` concept record included, so a first release's DOI PR opens on its own dispatch), then `release-lock` (and `swarm-core-pin` after a swarm-core release) everywhere, the hourly run staying the backstop, #479) | Opens one PR per repository when its `## Epics` section (and, here, ROADMAP.md and the profile) or its org-managed files have drifted, or when Zenodo holds a concept its CITATION.cff and `zenodo_concept` do not name yet (task `zenodo`, #232), or when swarm-core `main` changed `core/` since a protocol repository's pin, or, for a repository with a release lock `swarm-core.lock`, when a newer swarm-core release is out (task `swarm-core-pin`, #208, swarm-routing/swarm-adapter-ns3#134: `check-swarm-core-pin.py --bump` rewrites the old commit on the pin lines only, `SWARM_CORE_REF` and the workflows' `core-deps` and ns-3 dependency lines, never recorded results, docs or campaign plans, #407; one PR per repository on `org-bot/swarm-core-pin`, updated in place when swarm-core moves again). A pin bump and a template refresh each keep their own PR (#1119): the pin PR holds only the files `--bump` writes, and one that carried more is rebuilt to them. Neither blocks the other's required check: `check / org-sync` judges a repository at the commit its `.github/org-sync.lock` pins, and `swarm-core / pin` only warns of a stale pin on a PR (#586); before that, every protocol repository deadlocked on the pair on 2026-11-14, and #429 carried both in one PR. Every other release lock (a root `<name>.lock` that `release_lock.py` parses, AntHocNet's `ns3-tools.lock` today) is moved by task `release-lock` when the repository it names has a newer release (#478): `release_lock.py bump --write`, every value read from the release, one PR per repository on `org-bot/release-lock`, updated in place, carrying any template drift too while the template-refresh PR stays open; a lock an open hand PR already changes is left alone, and an asset the release renamed fails that repository for a person. Its PR runs the consumer's CI and merges only through the queue when green. Every hour (task `release`, #430, #465, with `release-lock`): `release-rebuild` dispatches `bump` again where an open `bot/release` PR is behind its base, with the `increment` it records; `release-aftercare` records each release younger than 14 days once Zenodo has it (`docs/roadmap.md`'s shipped block, a `CONTRIBUTING.md`'s version-DOI rows, the archived-releases table here) and posts what `release_check.py after` still finds on the site's `[release-sync]` issue; `release-sync-watch` (the Go tool `cmd/release-sync-watch`, from the `ci-tools` image by digest, #571) dispatches the site's `release-sync.yml` for a release published more than an hour ago that has no `[release-sync]` issue or no green run named for it ("Cutting a release" step 6); in the same job, `vcpkg-watch` (`cmd/vcpkg-watch`, #880) keeps `[vcpkg] <repo> <tag>: port not bumped` open here while a release published 2 hours to 14 days ago has a vcpkg port the registry neither holds nor has an open PR for ("Cutting a release" step 7). Daily (`branch-sweep`, #595), the Go tool `branch-sweep` (`cmd/branch-sweep`, from the `ci-tools` image by digest) deletes the org's stale branches in every unarchived repository: a branch whose PRs are all closed, the newest more than 2 days ago, with no commit since and no open PR using it as head or base, and a `claude/*` or `org-bot/*` branch with no PR and no commit for 7 days; never the default branch, `main`, `bot/release`, `gh-readonly-queue/*`, `release/*` or `releases/*`, a protected branch or a tag; at most 200 a run, each deletion listed in the run's summary. Agents never delete a branch by hand and never ask the maintainer to: they leave it to this task. Hourly, daily and on repository_dispatch `project` (task `project-sync`, #541; each repository's org-managed `epics-changed.yml` sends it when a `release:*`, `rcapa`, `ns3-upstream` or, on such an issue, `priority:*` label changes, or such an issue is closed, reopened, deleted or transferred), the Go tool `project-sync` (`cmd/project-sync`, from the `ci-tools` image by digest) makes the public org Project match `templates/projects/plan.json` ("Where the plan lives"). Concurrency is per job (#748; GitHub keeps one pending run per group, and a newer one replaces it, which is how the push runs starved the schedule on 2026-11-22): the `refresh` job (`org_bot.py`) takes `org-bot-refresh` for every task, because its tasks write the same `org-bot/*` branches (org-sync's, which `release-lock` carries), except a `bestpractices` nudge, queued per repository, and a dry run; each Go tool (`branch-sweep`, `release-sync`, `project-sync`, `security-alerts`, `ticket-audit`) has its own `org-bot-<tool>`, so two runs of one task never overlap, a pending one is replaced only by a run of the same task, and none waits behind a refresh. Each run is named `org-bot <task> (<event>)`; a scheduled slot that GitHub skipped, or that another pending run replaced, is caught up by the schedule backstop (`.github/backstop.toml`, a row per scheduled task found by that name), which dispatches it with `scheduled: true` and keeps a `[backstop] scheduled runs stalled` issue open while no scheduled run completed within a row's alarm (2 h for the hourly task). The backstop has three clocks, because GitHub fires few of this repository's schedules (5 of org-bot's 33 cron slots on 2026-11-23): its own hourly cron, every org-bot run's completion (`workflow_run`), and `repository_dispatch` `backstop-tick`, which the org-managed `backstop-tick.yml` sends hourly from a few active repositories (the site, AntHocNet, sim-tools), each at its own minute (`backstop_tick = MINUTE` in its `.github/org-sync.toml`), so a quiet night with no org-bot run still ticks (#748). Weekly (the daily run on Mondays, and a dispatch of `ticket-audit`; #730), the Go tool `ticket-audit` (`cmd/ticket-audit`, from the `ci-tools` image by digest) closes the org's finished issues and keeps `[tickets] audit` here (the rule: "Issues"). The same change is never proposed twice; an older bot PR is closed as superseded, so a repository has at most one open bot PR per task. Where `main` has a merge queue (`merge_queue = true`), it enables auto-merge on its own PR, which enters the queue once green and lands with no hand step (#178); a repository without a queue is logged and its PR is merged by hand | The org GitHub App (`BOT_APP_ID`, `BOT_APP_PRIVATE_KEY`; below), else `ORG_BOT_TOKEN`: a fine-grained token on the org, all repositories, with Contents (also `branch-sweep`'s deletions), Pull requests and Workflows read and write, organization Projects read and write (`project-sync`; the App's permission, granted 2026-11-16), and Actions read and write (`release-rebuild` dispatches a release workflow, `release-sync-watch` the site's `release-sync.yml`) and Issues read and write (`release-aftercare` comments on the site's `[release-sync]` issue, `vcpkg-watch` keeps its `[vcpkg]` issues here) |
+| `org-bot` (daily, and on every push that changes `templates/` or a generator, the template refresh in one window a day ("The template refresh has one window a day" below, #464); task `swarm-core-pin` also every three hours; on each release's `org-release` repository_dispatch, sent by `reusable-release.yml`'s `notify-org` job and AntHocNet's `release.yml`: `release` for that repository (its `zenodo` concept record included, so a first release's DOI PR opens on its own dispatch), then `release-lock` (and `swarm-core-pin` after a swarm-core release) everywhere, the hourly run staying the backstop, its `zenodo` for releases younger than 14 days, #479, #1407) | Opens one PR per repository when its `## Epics` section (and, here, ROADMAP.md and the profile) or its org-managed files have drifted, or when Zenodo holds a concept its CITATION.cff and `zenodo_concept` do not name yet (task `zenodo`, #232), or when swarm-core `main` changed `core/` since a protocol repository's pin, or, for a repository with a release lock `swarm-core.lock`, when a newer swarm-core release is out (task `swarm-core-pin`, #208, swarm-routing/swarm-adapter-ns3#134: `check-swarm-core-pin.py --bump` rewrites the old commit on the pin lines only, `SWARM_CORE_REF` and the workflows' `core-deps` and ns-3 dependency lines, never recorded results, docs or campaign plans, #407; one PR per repository on `org-bot/swarm-core-pin`, updated in place when swarm-core moves again). A pin bump and a template refresh each keep their own PR (#1119): the pin PR holds only the files `--bump` writes, and one that carried more is rebuilt to them. Neither blocks the other's required check: `check / org-sync` judges a repository at the commit its `.github/org-sync.lock` pins, and `swarm-core / pin` only warns of a stale pin on a PR (#586); before that, every protocol repository deadlocked on the pair on 2026-11-14, and #429 carried both in one PR. Every other release lock (a root `<name>.lock` that `release_lock.py` parses, AntHocNet's `ns3-tools.lock` today) is moved by task `release-lock` when the repository it names has a newer release (#478): `release_lock.py bump --write`, every value read from the release, one PR per repository on `org-bot/release-lock`, updated in place, carrying any template drift too while the template-refresh PR stays open; a lock an open hand PR already changes is left alone, and an asset the release renamed fails that repository for a person. Its PR runs the consumer's CI and merges only through the queue when green. Every hour (task `release`, #430, #465, with `release-lock`): `release-rebuild` dispatches `bump` again where an open `bot/release` PR is behind its base, with the `increment` it records; `release-aftercare` records each release younger than 14 days once Zenodo has it (`docs/roadmap.md`'s shipped block, a `CONTRIBUTING.md`'s version-DOI rows, the archived-releases table here) and posts what `release_check.py after` still finds on the site's `[release-sync]` issue; `release-sync-watch` (the Go tool `cmd/release-sync-watch`, from the `ci-tools` image by digest, #571) dispatches the site's `release-sync.yml` for a release published more than an hour ago that has no `[release-sync]` issue or no green run named for it ("Cutting a release" step 6); in the same job, `vcpkg-watch` (`cmd/vcpkg-watch`, #880) keeps `[vcpkg] <repo> <tag>: port not bumped` open here while a release published 2 hours to 14 days ago has a vcpkg port the registry neither holds nor has an open PR for ("Cutting a release" step 7); and `canary-watch` (`cmd/canary-watch`, #1471) keeps one ticket open in a repository whose dependency canary is red on `main`. Daily (`branch-sweep`, #595), the Go tool `branch-sweep` (`cmd/branch-sweep`, from the `ci-tools` image by digest) deletes the org's stale branches in every unarchived repository: a branch whose PRs are all closed, the newest more than 2 days ago, with no commit since and no open PR using it as head or base, and a `claude/*` or `org-bot/*` branch with no PR and no commit for 7 days; never the default branch, `main`, `bot/release`, `gh-readonly-queue/*`, `release/*` or `releases/*`, a protected branch or a tag; at most 200 a run, each deletion listed in the run's summary. Agents never delete a branch by hand and never ask the maintainer to: they leave it to this task. Hourly, daily and on repository_dispatch `project` (task `project-sync`, #541; each repository's org-managed `epics-changed.yml` sends it when a `release:*`, `rcapa`, `ns3-upstream` or, on such an issue, `priority:*` label changes, or such an issue is closed, reopened, deleted or transferred), the Go tool `project-sync` (`cmd/project-sync`, from the `ci-tools` image by digest) makes the public org Project match `templates/projects/plan.json` ("Where the plan lives"). Concurrency is per job (#748; GitHub keeps one pending run per group, and a newer one replaces it, which is how the push runs starved the schedule on 2026-11-22): the `refresh` job (`org_bot.py`) takes `org-bot-refresh` for every task, because its tasks write the same `org-bot/*` branches (org-sync's, which `release-lock` carries), except a `bestpractices` nudge, queued per repository, and a dry run; each Go tool (`branch-sweep`, `release-sync`, `project-sync`, `security-alerts`, `ticket-audit`) has its own `org-bot-<tool>`, so two runs of one task never overlap, a pending one is replaced only by a run of the same task, and none waits behind a refresh. Each run is named `org-bot <task> (<event>)`; a scheduled slot that GitHub skipped, or that another pending run replaced, is caught up by the schedule backstop (`.github/backstop.toml`, a row per scheduled task found by that name), which dispatches it with `scheduled: true` and keeps a `[backstop] scheduled runs stalled` issue open while no scheduled run completed within a row's alarm (2 h for the hourly task). The backstop has three clocks, because GitHub fires few of this repository's schedules (5 of org-bot's 33 cron slots on 2026-11-23): its own hourly cron, every org-bot run's completion (`workflow_run`), and `repository_dispatch` `backstop-tick`, which the org-managed `backstop-tick.yml` sends hourly from a few active repositories (the site, AntHocNet, sim-tools), each at its own minute (`backstop_tick = MINUTE` in its `.github/org-sync.toml`), so a quiet night with no org-bot run still ticks (#748). Weekly (the daily run on Mondays, and a dispatch of `ticket-audit`; #730), the Go tool `ticket-audit` (`cmd/ticket-audit`, from the `ci-tools` image by digest) closes the org's finished issues and keeps `[tickets] audit` here (the rule: "Issues"). The same change is never proposed twice; an older bot PR is closed as superseded, so a repository has at most one open bot PR per task. Where `main` has a merge queue (`merge_queue = true`), it enables auto-merge on its own PR, which enters the queue once green and lands with no hand step (#178); a repository without a queue is logged and its PR is merged by hand | The org GitHub App (`BOT_APP_ID`, `BOT_APP_PRIVATE_KEY`; below), else `ORG_BOT_TOKEN`: a fine-grained token on the org, all repositories, with Contents (also `branch-sweep`'s deletions), Pull requests and Workflows read and write, organization Projects read and write (`project-sync`; the App's permission, granted 2026-11-16), and Actions read and write (`release-rebuild` dispatches a release workflow, `release-sync-watch` the site's `release-sync.yml`) and Issues read and write (`release-aftercare` comments on the site's `[release-sync]` issue, `vcpkg-watch` keeps its `[vcpkg]` issues here) |
 | `bestpractices` (weekly, on demand) | `bestpractices check --issues` from the `ci-tools` image by digest: one `[bestpractices]` issue per public repository, with the proposal link(s) to Save or the registration steps ("OpenSSF Best Practices" below, #531); org-bot's task `bestpractices` regenerates `.bestpractices.json` (daily, and on each repository's `bestpractices-evidence.yml` dispatch) | The org GitHub App, else `ORG_BOT_TOKEN` (Issues read and write; Code scanning alerts, Dependabot alerts and Secret scanning alerts: read, for the three owner-only answers it checks against open alerts, #612) |
 | `zenodo` (daily) | See Releases and DOIs below | `ZENODO_TOKEN` |
 | `labels` (on every push here that changes `labels.json`, daily with a backstop, on demand; a PR that changes it runs a read-only dry run; #570) | `labels` from the `ci-tools` image by digest: `labels.json` on every org repository, private ones included (a private one is logged as `private repository N`, never by name); missing labels created, colour, description or a name's case updated, nothing deleted | The org GitHub App, else `ORG_BOT_TOKEN` (Issues read and write on every repository) |
@@ -1422,6 +1444,23 @@ brings the templates in. A push to `main` keeps the full check against the
 pin. A caller that wants the full check on
 PRs too passes `full-check-on-pr: true`.
 
+**The template refresh has one window a day** (#464): 04:17 UTC, `WINDOW` in
+`org-bot.yml`. Every run that GitHub or a schedule starts renders the
+templates, and moves the pins, to `main` as it was at the last window, so all
+of a day's changes reach a repository in one pull request with one CI run. A
+template change that merges at noon arrives the next morning; no check is red
+until then (the pin, above). The hourly run opens what the daily one had to
+defer from the same window, and still repairs within the hour a repository
+whose own `.github/org-sync.toml` changed what it renders. This repository's
+references to itself (`org_sync.py refs`) are not held to the window: they
+move within the hour, so the next window carries them everywhere.
+**What cannot wait** (a security fix in a reusable workflow, say) goes out at
+once by a dispatch of `org-bot` with task `org-sync`, and `repos` when only
+some need it: a dispatch by hand renders `main` as it is, and the scheduled
+runs leave a repository that has the newer commit, or has it in an open
+refresh PR, alone until the next window. A PR that the dispatch could not
+open in its 30 minutes is named in its summary: dispatch again for those.
+
 **A change to an org-managed section is a template change here, never a hand
 edit in each repository** (#236). Text between `org-sync:begin/end` markers
 (the AGENTS.md org sections, the README badges, the CodeRabbit head and
@@ -1430,9 +1469,12 @@ tail, …) and the other managed (non-seed) items come from
 CodeRabbit head's `path_filters` list is the org's entries followed by the
 repository's `coderabbit_path_filters` (a list of globs in
 `.github/org-sync.toml`, e.g. `["!results/**"]` for generated data), since
-the list sits inside the head and a hand-added entry would be drift. To change them across the org, open one PR here that edits the
-template; after it merges, org-bot opens each adopting repository's
-`bot/org-sync` refresh PR (`org_sync.py apply`), which is the only PR that
+the list sits inside the head and a hand-added entry would be drift. Give it
+exclusions (`!…`) only: an include pattern limits every review to the files it
+matches, unless it is exactly one of CodeRabbit's default exclusions, as the
+org's `**/*.lock` is (#1453). To change them across the org, open one PR here that edits the
+template; in the next window org-bot opens each adopting repository's
+`org-bot/org-sync-*` refresh PR (`org_sync.py apply`), which is the only PR that
 brings the change in. Do not open a hand-edited PR per repository alongside
 it: the check renders the templates of this repository's `main` as they are
 when it runs (`org-ref`), so a hand edit pushed while the template PR is
@@ -1467,7 +1509,7 @@ the repository's folder instead. It sets `forms = true` in its
 through org-bot's refresh and a stale copy turns `check / org-sync` red. Its
 `config.yml` and its own forms stay its own (#318).
 
-Settings are changed by PR, never by hand: edit the repository's `[settings]` (or a profile here) and the next apply writes it (a profile change applies on push here; a `[settings]` change in another repository applies when it merges: the push to its `main` runs its org-managed `settings-apply.yml`, which sends `repository_dispatch` `repo-settings` with the repository's name, and nothing else, to this repository with the org App's token; `repo-settings` checks the name against the org's repositories (`--org-only`) and applies that one repository from this repository's `main`, #569; a manual `apply` dispatch is only the fallback, for a run whose nudge failed); a hand edit, in the UI or by a direct API write, shows up as drift the next day. A required check must run on every PR (no `paths:` filter; skip the work inside a gate job instead), or the PRs it skips can never merge, and its name must match the check run's name exactly. An org-level ruleset (an org-owner setting) can add a floor every repository inherits, including new ones before their `[settings]` land.
+Settings are changed by PR, never by hand: edit the repository's `[settings]` (or a profile here) and the next apply writes it (a profile change applies on push here; a `[settings]` change in another repository applies when it merges: the push to its `main` runs its org-managed `settings-apply.yml`, which sends `repository_dispatch` `repo-settings` with the repository's name, and nothing else, to this repository with the org App's token; `repo-settings` checks the name against the org's repositories (`--org-only`) and applies that one repository from this repository's `main`, #569; a manual `apply` dispatch is only the fallback, for a run whose nudge failed); a hand edit, in the UI or by a direct API write, shows up as drift the next day. A pull request that changes something under `.github/` is checked first: `check / org-sync` runs `repo_settings.py validate`, which reads only the files, and fails on what the apply would refuse as `invalid [settings]` (#194). A required check must run on every PR (no `paths:` filter; skip the work inside a gate job instead), or the PRs it skips can never merge, and its name must match the check run's name exactly. An org-level ruleset (an org-owner setting) can add a floor every repository inherits, including new ones before their `[settings]` land.
 
 A repository's `[settings]` can override what its profile gives it: `features = { has_wiki = true }` (any of `has_issues`, `has_projects`, `has_wiki`, `has_discussions`, `allow_auto_merge`, `allow_update_branch`), `security = { codeql_default_setup = false }` (false leaves that feature alone; it is never turned off), and `release_environment = true` (or `false`, below). `merge_methods = ["squash", "merge"]` (any of `squash`, `merge`, `rebase`) replaces the profile's merge methods, both the repository's `allow_*_merge` flags and the `main` ruleset's `allowed_merge_methods`; a merge queue's `merge_method` must be one of them. It exists for a one-time history-preserving merge (swarm-routing/swarm-core#6, a `git filter-repo` extraction): set it with `merge_queue = { merge_method = "MERGE" }`, merge that one PR, then remove both in the next PR, so squash stays the only method everywhere else. `squash_merge_commit_message = "PR_BODY"` (or `BLANK`; absent: the profile's `COMMIT_MESSAGES`) sets what the body of a squash commit on `main` is built from, the merge queue's included; the title stays the PR title. The profiles' `COMMIT_MESSAGES` keeps the branch commits' trailers, such as `Claude-Session:`, on `main` whatever happens to the PR body (swarm-routing/.github#1090, #1106); `PR_BODY` copies the PR body instead. `merge_queue = true` adds a merge queue to the `main` ruleset (squash; every PR of a group must pass, `ALLGREEN`; groups of 1 to 5 PRs, checks running for at most 5 queued PRs at once; 120 minutes for the required checks; `MERGE_QUEUE` in the tool); a table such as `merge_queue = { check_response_timeout_minutes = 60 }` overrides any of them, within the API's bounds. It needs `required_checks`, GitHub offers it only on public organization repositories, and every workflow that produces a required check must also run `on: merge_group` (with a path filter or a `changes` job, diff against `github.event.merge_group.base_sha`, since a merge group has no `pull_request`), or the queue waits for a check that never comes: `repo-settings` refuses the repository, before writing anything, while a workflow that runs on `pull_request` and has a job named (or with the id) a required check's first ` / ` segment lacks that trigger (a `${{ … }}` in a job name, as in a matrix, matches any text; reusable `workflow_call`-only workflows are not counted). The daily `check` also lists each check that ran on the head of `main` (check runs not skipped, and commit statuses) but is neither in `required_checks` nor matched by `optional_checks` (fnmatch patterns, e.g. `optional_checks = ["codecov/*", "Analyze (*)"]`), one `<repo>: unrequired check: <name>` line each; it is information, not drift, and the workflow keeps one `[settings] <repo>: …` issue per repository listed (#177). Require a check only if it runs on every PR; mark the rest optional. The Actions policy allows only the actions listed in `templates/rulesets/defaults.json` (`selected_actions.patterns_allowed`, besides GitHub's own and local ones): a workflow that starts using a new third-party action needs its `owner/repo@*` added there in the same change (in another repository: merged here first), or `repo-settings` refuses that repository (the check names the action) rather than switching it to a policy that would break its CI. The `release` environment (required reviewer: the maintainer) is created only where `release_environment = true`. **It is off for now, by maintainer decision (2026-11-11):** no repository sets it to `true`, so a release publishes without waiting for an approval. `release_environment = false` turns an existing gate off: `apply` removes the `release` environment's required reviewers and wait timer and keeps its deployment branch policy (an environment is never deleted); with the key absent, an existing environment is left as it is, and a repository without one gets GitHub's unprotected `release` environment the first time a job names it. To turn the gate back on, set `release_environment = true` in the repository's `[settings]`; it applies when the PR merges; the reusable release workflow's publish job already names `environment: release`. Any other environment is declared by a table, `[settings.environments.<name>]` with `reviewers` (users who must approve each deployment; absent: none), `branches` (the only branches that may deploy to it, a custom deployment branch policy; absent: any branch) and `prevent_self_review` (default false, so the maintainer can approve a run his own account started; agents act as that account, so the approval itself, never an agent's, is the gate). `apply` creates it, sets its reviewers and branch policy, adds the missing branch policies and deletes the ones the table does not name (the only DELETE the tool sends); an environment no table names is never touched, none is ever deleted, and a table for `release` next to `release_environment` is refused. A repository holding a third-party secret (such as swarm-routing/ns3-upstream-report's GitLab token) declares one environment per use, with the secret stored in the environment, never in the repository. The `release-tags` ruleset does not restrict who creates a v* tag: the release workflows push tags with the org App's token or, without it, `GITHUB_TOKEN`, which cannot be a ruleset bypass actor, so a creation rule would block every release.
 
@@ -1898,7 +1940,8 @@ that calls `reusable-release.yml`, not one that only names it in a comment.
 
 A repository's README shows AntHocNet's three badges through org-sync, each
 only once its target exists: **Release** when a workflow calls
-`reusable-release.yml` or the repository has its own `release.yml` (AntHocNet), **Cite** when it has a `CITATION.cff`, and **DOI**
+`reusable-release.yml` or the repository has its own `release.yml` (AntHocNet),
+and `CHANGELOG.md`, which the first release writes, exists, **Cite** when it has a `CITATION.cff`, and **DOI**
 when its `.github/org-sync.toml` names the concept as top-level
 `zenodo_concept = "<record id>"`. `citation = true` (also top-level) seeds a
 `CITATION.cff` from `templates/CITATION.cff.in`: title, abstract (the
@@ -2390,6 +2433,8 @@ never approves it. To recover a failed publish of a merged bump, re-run the
 release run with **"Re-run all jobs"** (`gh api -X POST
 repos/<owner>/<repo>/actions/runs/<id>/rerun`), never "Re-run failed jobs": a
 partial re-run keeps the outputs and the one-day artifact of the first attempt.
+The one exception is an image whose `sign` job alone failed, after the release
+went out: there only "Re-run failed jobs" works, and the job says so (#1364).
 The re-run keeps the bump's merge commit, rebuilds, re-attests and resumes; a
 new `bump` dispatch is no substitute, since it would propose the version again
 on another commit. A re-run keeps the caller's workflow file too, and with it
@@ -2549,8 +2594,11 @@ examples and the verify commands (`cosign verify`, `gh attestation verify`).
   `<repo>-ns3`, as golden rule 10 keeps a default's meaning, #371). Each release also moves the rolling `latest-<profile>`,
   and `latest` (its optimized image), to its digests, so a project can
   follow the newest release without a hash; a re-run of an older release
-  never moves them back, and a pre-release never moves them (#373). If that
-  step fails after the push, `tools/images/rolling_tags.py move --repo …
+  never moves them back, and a pre-release never moves them (#373). When the
+  `sign` job fails (signature, provenance, SBOM, rolling tags), "Re-run failed
+  jobs", never "Re-run all jobs", completes the pushed image without a rebuild
+  (#1364). For the rolling tags alone, once the run can no longer be re-run,
+  `tools/images/rolling_tags.py move --repo …
   --tag vX.Y.Z --profile <p> --verify-signature` repairs it from the version
   tag's digest, with no rebuild.
 - **Campaigns** build one image per (commit, base digest),
@@ -2612,7 +2660,7 @@ caller. Order of adoption and the decisions behind them: #35.
 
 | Check | Where | Default |
 |---|---|---|
-| PR title is a Conventional Commit | `reusable-pr-title.yml` | on in every caller |
+| PR title is a Conventional Commit | `reusable-pr-title.yml` | on in every caller; org-sync places the caller, `pr-title.yml` (#131) |
 | clang-format (org `.clang-format`) | `reusable-ns3-ci.yml` `format` | on |
 | Strict warnings as errors on the repo's own modules (ns-3 headers exempt) | `reusable-ns3-ci.yml` `strict-warnings` | off; turn on from a module's first PR |
 | Determinism: same seed byte-identical, another seed differs (invariant 4) | `reusable-ns3-ci.yml` `determinism` | off; give it a short program with `{seed}` that prints its results (the marker lines) on stdout. Only stdout is compared: logging and sanitizer output on stderr are not results. A program that prints its seed (a `firstRun=` field, a run index) strips it with `determinism-normalize`, or the label alone would satisfy "seed 2 differs" |
@@ -2620,6 +2668,7 @@ caller. Order of adoption and the decisions behind them: #35.
 | SonarQube Cloud CI analysis (compile database + gcovr coverage of the repo's own modules) | `reusable-ns3-ci.yml` `sonar` + the org secret `SONAR_TOKEN`; the repo's `sonar-project.properties` (org-sync seed). A repo with Python passes `sonar-python-coverage: python-coverage` and makes the CI job `needs:` its `reusable-python-ci.yml` job in the same workflow, so the one analysis imports coverage.py's report too (SonarQube Cloud keeps one analysis per branch) | off; skipped on fork PRs and while the project is on Automatic Analysis |
 | Codecov upload of that coverage, report-only (PR comment, badge) | `reusable-codecov.yml` in a job `needs: ci` with `id-token: write` (GitHub OIDC; no Codecov token is stored); the repo's `.codecov.yml` (org-sync seed). It uploads the `coverage` artifact, so the CI job needs `coverage` or `sonar` on and the `debug` profile | off; an upload failure, or no artifact, never fails CI |
 | clang-tidy (org `.clang-tidy`: bug-finding and performance checks), findings as errors, on a protocol's `core/` sources (its tests excluded) | the repository's `core` check (`core.yml`), which sparse-checks `.clang-tidy` out of this repository as it does `.clang-format` (#635) | on in ARA, BeeAdHoc, Termite and HOPNET |
+| Release build of `core/` and its tests with `-fPIC`, as its vcpkg port is compiled (GCC warns differently there than in Debug, and warnings are errors), then ctest | a step of the repository's `core` check: the action `.github/actions/core-release` after `setup-vcpkg`, never a copy of its commands (#922), with `warnings-as-errors: 'true'` where `core/` sets no `-Werror` | for every repository whose release passes `vcpkg-ports` |
 | Container lint and scans: hadolint, Trivy config and image reports to code scanning | `sim-containers` `container-security.yml`, `publish-images.yml` | on there |
 | ruff check + format (org `ruff.toml`) and Python coverage, report-only, child Python processes included (`patch = subprocess`, #480; a repo's own coverage config wins) | `reusable-python-ci.yml` (`measure-subprocesses: false` measures the test process only) | on in every caller |
 | OpenSSF Scorecard, report-only: score published to the OpenSSF API (badge) and SARIF to code scanning | `reusable-scorecard.yml`, called by org-sync's `.github/workflows/scorecard.yml` (weekly, on push to `main`, on demand) | on in every public repo; a private one lists the workflow in `skip` |

@@ -120,7 +120,7 @@ on:
         type: string
         default: ''
       ns3-versions:
-        description: "JSON list of ns-3 versions (image tags); `latest` = the release ns-3 supports"
+        description: "JSON list of ns-3 versions (image tags); `latest` = the release ns-3 supports; empty or `[]`: the same as `[\"latest\"]`"
         type: string
         default: '["latest"]'
       protocol-image:
@@ -231,6 +231,7 @@ jobs:
       contents: read
     outputs:
       build: ${{ steps.diff.outputs.docs-only != 'true' }}
+      versions: ${{ steps.versions.outputs.versions }}
     steps:
       - name: Harden the runner (audit egress)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -239,10 +240,26 @@ jobs:
           egress-policy: audit
       # the org's one docs-only test (#581), with this workflow's pattern
       - id: diff
-        uses: swarm-routing/.github/.github/actions/changes@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
+        uses: swarm-routing/.github/.github/actions/changes@383b76e74c3ee2067cb07a961d738fa3d3961c16 # main@2026-12-30
         timeout-minutes: 2
         with:
           paths: ${{ inputs.docs-only-paths }}
+      # an empty matrix list is a run GitHub refuses with no useful reason, and a
+      # dispatcher who types nothing or `[]` means the default (#44)
+      - name: The ns-3 versions (empty or [] is latest)
+        id: versions
+        env:
+          VERSIONS: ${{ inputs.ns3-versions }}
+        run: |
+          # -s reads the whole input as one list of JSON texts: none, or one array
+          list=$(jq -cs 'if . == [] or . == [[]] then ["latest"]
+              elif length == 1 and (.[0] | type) == "array" then .[0]
+              else error("not one JSON list") end' <<< "$VERSIONS") || {
+            echo "::error::ns3-versions is not a JSON list such as [\"3.48\"]; leave it empty for the latest release"
+            exit 1
+          }
+          echo "ns-3 versions: $list"
+          echo "versions=$list" >> "$GITHUB_OUTPUT"
 
   build:
     name: ns-${{ matrix.version }} ${{ matrix.profile }}${{ matrix.deps == 'canary' && ' canary' || '' }}
@@ -263,11 +280,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(inputs.ns3-versions) }}
+        version: ${{ fromJSON(needs.changes.outputs.versions) }}
         profile: ${{ fromJSON(inputs.profiles) }}
         deps: [pinned]
         # one canary leg on the first version's debug image, outside PRs and the merge queue
-        include: ${{ fromJSON((inputs.canary-dependencies != '' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)) && format('[{{"version":{0},"profile":"debug","deps":"canary"}}]', toJSON(fromJSON(inputs.ns3-versions)[0])) || '[]') }}
+        include: ${{ fromJSON((inputs.canary-dependencies != '' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)) && format('[{{"version":{0},"profile":"debug","deps":"canary"}}]', toJSON(fromJSON(needs.changes.outputs.versions)[0])) || '[]') }}
     container:
       # empty on a docs-only change: the leg runs on the bare runner, no image pulled
       # protocol-image: ns3-protocol-dev, tagged <version>-<profile> as ns3-dev is
@@ -347,7 +364,7 @@ jobs:
           RUNS: ${{ inputs.run }}
           LSAN_SUPP: ${{ inputs.lsan-suppressions }}
           STRICT: ${{ inputs.strict-warnings }}
-          COVERAGE: ${{ (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary' }}
+          COVERAGE: ${{ (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary' }}
         run: |
           set -euo pipefail
           args=()
@@ -416,7 +433,7 @@ jobs:
           done <<< "$PROGS"
           [ "$fails" = 0 ]
       - name: Coverage report (gcovr; report-only)
-        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         env:
           EXCLUDE: ${{ inputs.coverage-exclude }}
           SONAR: ${{ inputs.sonar }}
@@ -484,7 +501,7 @@ jobs:
           fi
       - name: SonarQube Cloud — token, analysis method, compile database
         id: sonar
-        if: needs.changes.outputs.build == 'true' && inputs.sonar && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && inputs.sonar && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
@@ -544,13 +561,23 @@ jobs:
           # there and the analysis fails ("NoSuchFileException")
           echo "compile-commands=$src/build/compile_commands.json" >> "$GITHUB_OUTPUT"
           # The scan action downloads the scanner and verifies its signature
-          # with gpg; the ns3-dev images carry none of the three tools.
-          for tool in unzip curl gpg; do
-            command -v "$tool" > /dev/null || {
-              timeout 600 apt-get update -qq
-              timeout 600 apt-get install -y -qq --no-install-recommends unzip curl gnupg > /dev/null
-              break; }
-          done
+          # with gpg; the ns3-dev images carry none of the three tools. A mirror
+          # outage (no package index after the retries) skips the analysis, as
+          # SonarQube Cloud being down does (#364); an install that fails with the
+          # index there is a broken setup, not an outage, and fails the job.
+          if ! { command -v unzip && command -v curl && command -v gpg; } > /dev/null; then
+            tools=no
+            for delay in 10 20 0; do
+              timeout 300 apt-get update -qq --error-on=any && { tools=yes; break; }
+              [ "$delay" -gt 0 ] || break
+              echo "apt-get update failed; retrying in $delay s" >&2; sleep "$delay"
+            done
+            if [ "$tools" = no ]; then
+              echo "::warning::SonarQube Cloud analysis skipped for $key: no package index to install unzip, curl and gnupg from"
+              echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            timeout 600 apt-get install -y -qq --no-install-recommends unzip curl gnupg > /dev/null
+          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: pycov-download
@@ -619,7 +646,7 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(inputs.ns3-versions)[0] && matrix.deps != 'canary'
+        if: needs.changes.outputs.build == 'true' && (inputs.coverage || inputs.sonar) && matrix.profile == 'debug' && matrix.version == fromJSON(needs.changes.outputs.versions)[0] && matrix.deps != 'canary'
         with:
           name: coverage
           path: coverage
@@ -648,13 +675,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: swarm-routing/.github/.github/actions/org-file@383b76e74c3ee2067cb07a961d738fa3d3961c16 # main@2026-12-30
+        timeout-minutes: 1
       - name: Org .clang-format unless the repo ships its own
         timeout-minutes: 6
-        run: |
-          # raw.githubusercontent.com answers 503 for minutes at a time: retry for four (#1359)
-          [ -f .clang-format ] || curl --proto =https --tlsv1.2 -fsSL \
-            --retry 20 --retry-delay 15 --retry-max-time 240 --retry-connrefused --max-time 30 \
-            -o .clang-format https://raw.githubusercontent.com/swarm-routing/.github/main/.clang-format
+        run: '[ -f .clang-format ] || org-file.sh .clang-format .clang-format'
       - name: clang-format-18 --dry-run -Werror
         run: |
           files=$(git ls-files '*.h' '*.cc' '*.cpp' '*.hpp')
@@ -663,7 +688,7 @@ jobs:
           clang-format-18 --dry-run -Werror $files
 
   headers:
-    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
+    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@383b76e74c3ee2067cb07a961d738fa3d3961c16 # main@2026-12-30
     with:
       dual-roots: ${{ inputs.dual-roots }}
       core-roots: ${{ inputs.core-roots }}
