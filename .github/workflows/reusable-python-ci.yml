@@ -77,7 +77,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
-      - uses: swarm-routing/.github/.github/actions/org-file@0ba1a3faa4d1e997776fbc147c52816bdaac67f7 # main@2026-12-30
+      - uses: swarm-routing/.github/.github/actions/org-file@c554ebf5a493043a5c9aeea45720aaeeed1826a7 # main@2026-12-30
         timeout-minutes: 1
       - name: Tool versions (swarm-routing/.github tools/versions.env, #647)
         timeout-minutes: 10  # above two fetches' four minutes of retries
