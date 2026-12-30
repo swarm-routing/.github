@@ -3129,6 +3129,21 @@ with tempfile.TemporaryDirectory() as og:
         rc_drift = run("refs", sd, "--rev", c8, "--check")[0]
         rc_write, out_write = run("refs", sd, "--rev", c8)
         rc_clean = run("refs", sd, "--rev", c8, "--check")[0]
+        # org-bot's checkout is shallow: its history is fetched, or no pin is chosen
+        org_sync.ORG = os.path.join(sd, "shallow")
+        og_git("clone", "-q", "--depth", "1", f"file://{og}", org_sync.ORG)
+        org_sync.org_git("remote", "set-url", "origin", os.path.join(sd, "gone"))
+        lost = os.path.join(sd, "lost")
+        os.makedirs(os.path.join(lost, ".github", "workflows"))
+        write(os.path.join(lost, ".github/workflows/reusable-x.yml"), reusable)
+        try:
+            run("refs", lost)
+            said = "no exit"
+        except SystemExit as e:
+            said = str(e)
+        kept = read(os.path.join(lost, ".github/workflows/reusable-x.yml")) == reusable
+        org_sync.org_git("remote", "set-url", "origin", f"file://{og}")
+        pin_shallow = org_sync.self_pin(c11)
     finally:
         org_sync.ORG = saved
     check(
@@ -3156,6 +3171,11 @@ with tempfile.TemporaryDirectory() as og:
         and rc_clean == 0,
         "refs: this repository's own references, --check then written at self_pin",
     )
+    check(
+        kept and "no pin chosen" in said,
+        f"refs: a shallow checkout that cannot fetch its history writes nothing: {said}",
+    )
+    check(pin_shallow == c10, f"refs: a shallow checkout that can finds the pin: {pin_shallow}")
 
 # 30. The shared parts of two seeds are managed sections (#615): the Makefile's
 # org tooling (`org-tools`) and LICENSING.md's licence texts (`licence-texts`).
