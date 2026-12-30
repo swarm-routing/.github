@@ -51,7 +51,7 @@ concurrency:
 env:
   # the ci-tools image by digest (docs/adr/0002-pipelines-are-go.md); one without
   # cmd/ns3-image-check fails the check
-  IMG: ghcr.io/swarm-routing/ci-tools@sha256:8a6ff721a3d1feb0e11aded61631ec6cc57ca0ea07a94540f18c7c5ec5da9501
+  IMG: ghcr.io/swarm-routing/ci-tools@sha256:00ae192584bf2a3b821706e7fa3c048669a471b494997bda03a234ffae653161
   # the runner-minutes one repository's image check may spend (#1208)
   BUDGET_MINUTES: '120'
   # a repository's own budget where its smoke costs more, by the maintainer's
