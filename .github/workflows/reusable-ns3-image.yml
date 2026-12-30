@@ -57,6 +57,7 @@ name: Reusable ns-3 image
 # 2 days by reusable-dev-image-cleanup.yml, called from the owning
 # repository's main pipeline, unless a committed file pins its digest or tag
 # (a swarm-routing/benchmarks manifest, a campaign plan; benchmarks rule 11).
+# A reused `-dev` image keeps its age: the summary shows it, with a warning past 24 h.
 #
 # Labels: the inherited org.opencontainers.image.* are overridden (source =
 # the caller repo, revision = its commit, version = the full tag, title,
@@ -322,6 +323,30 @@ jobs:
               echo "skip=true" >> "$GITHUB_OUTPUT"
               echo "digest=$cur" >> "$GITHUB_OUTPUT"
               echo "::notice::${REPO}:${TAG} exists (${cur}): reused, nothing built or pushed"
+              # Reuse pushes nothing, so a `-dev` image keeps its age and the
+              # cleanup may delete it before a plan pins it (#385). Only a
+              # report: an age that cannot be read stops nothing.
+              if [[ "$REPO" == *-dev ]]; then
+                docker buildx imagetools inspect "${REPO}@${cur}" --format '{{json .Image}}' > "$RUNNER_TEMP/reused.json" || true
+                python3 -I - "$RUNNER_TEMP/reused.json" "${REPO}@${cur}" >> "$GITHUB_OUTPUT" <<'PY'
+          import datetime as d, json, sys
+          try:
+              img = json.load(open(sys.argv[1]))
+              if "created" not in img:  # an index: one config per platform
+                  img = img.get("linux/amd64") or next(iter(img.values()))
+              built = d.datetime.strptime(img["created"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=d.timezone.utc)
+              hours = (d.datetime.now(d.timezone.utc) - built).total_seconds() / 3600
+          except (ValueError, KeyError, AttributeError, StopIteration, TypeError):
+              print("age=age unknown")
+              sys.exit()
+          text = f"built {built:%Y-%m-%d %H:%M} UTC, {hours:.0f} h ago"
+          if hours > 24:
+              text += (". **Warning:** the cleanup deletes a development image after 2 days unless a committed file"
+                       " pins it: pin this digest now, or expect a rebuild")
+              print(f"::warning::{sys.argv[2]} is {hours:.0f} h old: pin its digest in a committed file now, or the cleanup deletes it after 2 days", file=sys.stderr)
+          print(f"age={text}")
+          PY
+              fi
             else
               echo "::error::${REPO}:${TAG} already exists (${cur}); tags never move. Use a new tag, or skip-existing for a campaign. (An image whose sign job failed is completed only by 'Re-run failed jobs' on that attempt)"
               exit 1
@@ -525,6 +550,7 @@ jobs:
           BASE_DIGEST: ${{ steps.resolve.outputs.digest }}
           NS3: ${{ steps.resolve.outputs.ns3 }}
           REUSED: ${{ steps.existing.outputs.digest }}
+          AGE: ${{ steps.existing.outputs.age }}
           PUSHED: ${{ steps.push.outputs.digest }}
           LOCAL_ID: ${{ steps.build.outputs.id }}
           SECONDS_: ${{ steps.build.outputs.seconds }}
@@ -541,7 +567,7 @@ jobs:
             echo "### \`${REPO}:${TAG}\` (${JOB_STATUS})"
             echo "- base: \`ghcr.io/swarm-routing/ns3-dev:${BASE_TAG}\` = \`${BASE_DIGEST}\` (ns-${NS3})"
             if [ -n "$REUSED" ]; then
-              echo "- reused, nothing built or pushed: \`${REPO}@${REUSED}\`"
+              echo "- reused, nothing built or pushed: \`${REPO}@${REUSED}\`${AGE:+ (${AGE})}"
             else
               echo "- revision: \`${GITHUB_REPOSITORY}@${REVISION}\`"
               echo "- modules: ${MODULES_BUILT:-none}; suites: ${SUITES:-none}; build ${SECONDS_:-?} s"
