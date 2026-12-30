@@ -75,7 +75,9 @@ parts it does not hold itself from `templates/rulesets/defaults.json` (a key
 set to null there or in the profile: that part is not managed):
 
 - `features`: has_issues, has_projects, has_wiki, has_discussions,
-  allow_auto_merge, allow_update_branch, written with the merge settings;
+  allow_auto_merge, allow_update_branch, written with the merge settings
+  (auto-merge does not exist on a private repository on the free plan:
+  reported unsupported, not drift, #133);
 - `security`: Dependabot alerts and security updates, secret scanning and
   push protection, private vulnerability reporting, CodeQL default setup.
   Only ever turned on, never off. Unsupported on a private repository on the
@@ -1162,7 +1164,9 @@ def plan_repo(gh, repo, local=None):
             have = sorted(have or [])
         elif k in ("description", "homepage"):
             have = have or ""
-        if have != v:
+        if k == "allow_auto_merge" and v and not have and res["private"]:
+            res["notes"].append(f"unsupported here: {k} (private repository)")
+        elif have != v:
             res["changes"].append((k, have, v))
     workflows = None
     if want["security"].get("codeql_default_setup") or want["actions"] or s.get("merge_queue"):
@@ -2288,11 +2292,17 @@ def self_test():
         "unsupported here: actions fork_pr_contributor_approval (private repository)" in out
         and not any("fork-pr-contributor-approval" in c[1] for c in gh.calls),
     )
+    check(
+        "private: auto-merge is a note, not drift",
+        "unsupported here: allow_auto_merge (private repository)" in out
+        and "allow_auto_merge: differs" not in out,
+    )
     rc, out = go("apply", ["secret-lib"], gh)
     check(
         "private apply masked",
         "Secret" not in out and "secret-lib" not in out and "private repository 1: applied" in out,
     )
+    check("private: …and never written", "allow_auto_merge" not in str(gh.calls))
     check("private in sync after apply", go("check", ["secret-lib"], gh)[0] == 0)
 
     # invalid settings are reported and never applied
