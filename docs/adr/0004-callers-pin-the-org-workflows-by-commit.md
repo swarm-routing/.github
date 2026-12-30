@@ -30,8 +30,9 @@ org-sync refresh PR, which carries the new rendered text with it.
    actions (the `refs` items: only that reference is the org's, the rest of
    the file the repository's).
 2. **Only org-sync writes or moves them.** `org_sync.py apply` (org-bot's
-   hourly refresh PR) pins the lock and every reference to one commit: the
-   newest commit of `main` that changed what renders (`templates/`,
+   refresh PR, in one window a day since #464, hourly before) pins the lock
+   and every reference to one commit: the newest commit of `main` (at the
+   window) that changed what renders (`templates/`,
    `tools/org-sync/`, `tools/fidelity/`, `ISSUE_TEMPLATE/`, `LICENSE`) or a
    workflow or action the references name (`content_pin`). A newer commit
    that renders nothing new and changes no referenced workflow moves nothing,
@@ -59,9 +60,10 @@ org-sync refresh PR, which carries the new rendered text with it.
 - Scorecard's Pinned-Dependencies stops flagging the org's own references
   once each repository's refresh PR lands.
 - A fix to a reusable workflow reaches a caller when its refresh PR merges
-  (hourly, through the merge queue), not at once; a change to a workflow
-  another reusable workflow calls takes two refreshes (the fleet moves, then
-  `.github`'s own references move, then the fleet again).
+  (through the merge queue, after the day's window, #464), not at once; one
+  that cannot wait goes out by a dispatch of org-bot's `org-sync`. A change to
+  a workflow another reusable workflow calls first moves `.github`'s own
+  references, within the hour; the next window then carries both.
 - Writing a reference by hand is drift: an agent adds a new call with any ref
   and runs `org_sync.py apply`, or leaves it to the refresh.
 - The tools a reusable workflow checks out or downloads at run time

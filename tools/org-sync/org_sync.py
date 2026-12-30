@@ -209,7 +209,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 ORG = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATES = os.path.join(ORG, "templates")
@@ -3595,13 +3595,15 @@ def cmd_badge_links(a):
         )
         for alt, img, link in BADGE.findall(table.group(1) if table else ""):
             for part, url in (("image", img), ("link", link)):
-                target = (part, url)  # a page may say what a badge may not
+                web = re.match(r"https?://", url)
+                # a page may say what a badge may not, and a path is its file's
+                target = (part, url, "" if web else name)
                 if target not in seen:
-                    if re.match(r"https?://", url):
+                    if web:
                         seen[target] = badge_fault(url, part == "image")
                     else:
-                        path = os.path.join(a.repo, os.path.dirname(name), url.split("#")[0])
-                        ok = os.path.exists(path)
+                        path = unquote(re.split(r"[?#]", url)[0])
+                        ok = os.path.exists(os.path.join(a.repo, os.path.dirname(name), path))
                         seen[target] = ("", "") if ok else ("dead", "no such file")
                 state, why = seen[target]
                 if state:

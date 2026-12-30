@@ -5,7 +5,7 @@
 
 Usage:
   org_bot.py run [--task epics|org-sync|zenodo|swarm-core-pin|ns3-image-pin|release-lock|release-rebuild|release-aftercare|bestpractices|ns3-bugs|hosts|release|hourly|all]
-                 [--repos A,B] [--dry-run]
+                 [--repos A,B] [--window HH:MM] [--dry-run]
   org_bot.py --self-test
 
 Eight tasks, each a generator or check this repository already has, run on a fresh clone
@@ -160,6 +160,18 @@ ROADMAP.md#epics where that listing is forbidden; the run prints which):
   consumer's CI must never hold the template refresh back. Whichever lands
   first, the other's copy of those files is then no change.
 
+One window a day for the template refresh (#464): with `--window HH:MM` (UTC),
+which org-bot.yml passes on every run but a dispatch by hand, org-sync renders
+the templates as they were on main at the last HH:MM, not as they are now. So
+each template change goes out once a day with all others of that day, whichever
+run brings it: the daily one, a late catch-up, or the hourly one that opens what
+the throttle deferred. A drift of the repository's own (its org-sync.toml
+changed) is still repaired within the hour. A repository that already has, or
+has open, a newer commit (a dispatch by hand sent it) is left alone until the
+next window. `.github` itself is not held to the window: its own references
+move first, so the next window carries them. release-lock's carried change
+renders main as it is.
+
 Fan-out in bounded batches (#505): the refresh tasks that touch every
 repository at once (epics, org-sync, bestpractices) open at most
 ORG_BOT_BATCH new PRs (default 4) before a pause of ORG_BOT_BATCH_PAUSE
@@ -213,6 +225,8 @@ summary line per repository and task (AntHocNet ADR-0014). Stdlib only.
 import argparse
 import builtins
 import base64
+import contextlib
+import datetime
 import hashlib
 import json
 import os
@@ -545,16 +559,94 @@ PINNED = re.compile(
 )
 
 
-def pinned_at(gh, repo, ref):
-    """The swarm-routing/.github commit `repo` is rendered from at `ref`, or None."""
+def pinned_at(gh, repo, ref, strict=False):
+    """The swarm-routing/.github commit `repo` is rendered from at `ref`, or None;
+    `strict`: a read that fails is a Failure, not None."""
     path = SELF_PINNED if repo == ".github" else ORG_SYNC_LOCK
     try:
         got = gh.api("GET", f"repos/{ORG}/{repo}/contents/{path}?ref={ref}")
         text = base64.b64decode(got["content"]).decode()
-    except (Failure, KeyError, TypeError, ValueError):
+    except (Failure, KeyError, TypeError, ValueError) as e:
+        if strict and isinstance(e, Failure):
+            raise
         return None  # no lock, or unreadable
     m = PINNED.search(text)
     return m and (m[1] or m[2])
+
+
+def refresh_refs(gh, repo):
+    """The branches of `repo`'s open org-sync PRs."""
+    return [
+        p["head"]["ref"]
+        for p in gh.api("GET", f"repos/{ORG}/{repo}/pulls?state=open&per_page=100")
+        if p["head"]["ref"].startswith("org-bot/org-sync-")
+        and (p["head"].get("repo") or {}).get("full_name") == f"{ORG}/{repo}"
+    ]
+
+
+def window_checkout(work, hhmm, now=None):
+    """(directory, commit): this repository as its main was at the last `hhmm` UTC
+    (#464), beside the checkout that runs."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    hour, minute = map(int, hhmm.split(":"))
+    at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at > now:
+        at -= datetime.timedelta(days=1)
+    git = ["git", "-C", ROOT]
+    shallow = sh([*git, "rev-parse", "--is-shallow-repository"]).stdout.strip() == "true"
+    # main as it is now, not the commit this run was queued at: every run of a
+    # window must find the same commit
+    sh([*git, "fetch", "-q", *(["--unshallow"] if shallow else []), "origin", "main"])
+    tip = sh([*git, "rev-parse", "FETCH_HEAD"]).stdout.strip()
+    log = [*git, "log", "-1", "--first-parent", "--format=%H", f"--before={at.isoformat()}"]
+    sha = sh([*log, tip]).stdout.strip()
+    if not sha:
+        raise Failure(f"no commit before {at:%Y-%m-%d %H:%M} UTC")
+    path = os.path.join(work, "window")
+    sh(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, path])
+    # org_sync.py runs a pinned commit only when origin/main has it, and fetches
+    # when it does not: both must see main as fetched above, not ROOT's own branch
+    url = sh([*git, "remote", "get-url", "origin"]).stdout.strip()
+    sh(["git", "-C", path, "remote", "set-url", "origin", url])
+    sh(["git", "-C", path, "update-ref", "refs/remotes/origin/main", tip])
+    sh(["git", "-C", path, "checkout", "-q", "--detach", sha])
+    print(
+        f"org-bot: org-sync renders the templates of {at:%Y-%m-%d %H:%M} UTC ({sha[:12]}); a later "
+        "change goes out with the next window, or by a dispatch of org-sync (#464)"
+    )
+    return path, sha
+
+
+def leaving_links(clone):
+    """The symlinks in `clone` that lead out of it. org_sync.py refuses to write
+    through one, but a window may hold an org_sync.py from before it did (#102)."""
+    top = os.path.realpath(clone)
+    found = []
+    for at, dirs, files in os.walk(clone):
+        for path in (os.path.join(at, n) for n in dirs + files):
+            real = os.path.realpath(path)
+            if os.path.islink(path) and os.path.commonpath([top, real]) != top:
+                found.append(os.path.relpath(path, clone))
+    return sorted(found)
+
+
+def newer_pin(gh, repo, clone, commit, strict=True):
+    """The template commit `repo` has, or has open in a refresh PR, that `commit`
+    does not contain, or None: a dispatch by hand sent it (#464). `strict`: an open
+    PR that cannot be read is a Failure, since the refresh would replace it."""
+    pins = []
+    try:
+        pins += [pinned_at(gh, repo, ref, strict=True) for ref in refresh_refs(gh, repo)]
+    except Failure:
+        if strict:
+            raise
+    with contextlib.suppress(OSError), open(os.path.join(clone, ORG_SYNC_LOCK)) as fh:
+        pins += [m[1] for m in PINNED.finditer(fh.read())]
+    for pin in filter(None, pins):
+        r = sh(["git", "-C", ROOT, "merge-base", "--is-ancestor", pin, commit], check=False)
+        if r.returncode == 1:  # another code: not a commit here, and org_sync.py says so
+            return pin
+    return None
 
 
 def oldest_first(gh, repos):
@@ -577,15 +669,8 @@ def oldest_first(gh, repos):
 
     def offered(repo):
         refs = ["HEAD"]
-        try:
-            refs += [
-                p["head"]["ref"]
-                for p in gh.api("GET", f"repos/{ORG}/{repo}/pulls?state=open&per_page=100")
-                if p["head"]["ref"].startswith("org-bot/org-sync-")
-                and (p["head"].get("repo") or {}).get("full_name") == f"{ORG}/{repo}"
-            ]
-        except (Failure, KeyError, TypeError):
-            pass  # the pin on its default branch decides
+        with contextlib.suppress(Failure, KeyError, TypeError):  # else its default branch decides
+            refs += refresh_refs(gh, repo)
         return max(date(pinned_at(gh, repo, ref)) for ref in refs)
 
     return sorted(repos, key=offered)  # stable: equals keep their order
@@ -805,9 +890,11 @@ def apply_failed(returncode, stderr):
     return returncode > 1 or (returncode == 1 and bool(stderr.strip()))
 
 
-def generate(task, repo, clone, data, out, skip=None):
+def generate(task, repo, clone, data, out, skip=None, org_sync=None):
     """Run the task's generator in `clone`; return the lines it printed. `skip`
-    (release-lock): {lock: why} for locks left alone."""
+    (release-lock): {lock: why} for locks left alone. `org_sync` (org-sync): the
+    window's org_sync.py, which renders its own checkout's templates (#464)."""
+    org_sync = org_sync or ORG_SYNC
     if task == "epics":
         cmds = [[sys.executable, "-I", EPICS, "readme", clone, "--repo", repo, "--data", data]]
         if repo == ".github":
@@ -994,13 +1081,13 @@ def generate(task, repo, clone, data, out, skip=None):
         # orphan blocks (#235) go too, and a seed the repository never edited takes
         # today's render (#615): both proposed in this reviewed PR
         cmds = [
-            [sys.executable, "-I", ORG_SYNC, "apply", clone, "--prune-orphans"]
+            [sys.executable, "-I", org_sync, "apply", clone, "--prune-orphans"]
             + ["--reseed-untouched"]
         ]
         if repo == ".github":
             # its reusable workflows call its own actions and workflows: pinned
             # by commit too, at the newest commit that changed them (#716)
-            cmds.append([sys.executable, "-I", ORG_SYNC, "refs", clone])
+            cmds.append([sys.executable, "-I", org_sync, "refs", clone])
     for c in cmds:
         # org_sync.py apply exits 1 when sections the repository owns differ (it
         # leaves them and lists them on stdout); only a crash writes to stderr.
@@ -1009,12 +1096,12 @@ def generate(task, repo, clone, data, out, skip=None):
             raise Failure(f"org_sync.py apply: {r.stderr.strip() or r.stdout.strip()}")
         out.append(r.stdout.strip())
     if task == "org-sync":
-        r = sh([sys.executable, "-I", ORG_SYNC, "conflicts", clone], check=False)
+        r = sh([sys.executable, "-I", org_sync, "conflicts", clone], check=False)
         if r.stdout.strip():
             out.append("conflicts left to the repository:\n" + r.stdout.strip())
         # a seed the repository edited is its own: listed for information, never
         # changed (#91, #615); the untouched ones were reseeded by apply above
-        r = sh([sys.executable, "-I", ORG_SYNC, "seeds", clone], check=False)
+        r = sh([sys.executable, "-I", org_sync, "seeds", clone], check=False)
         differ = [ln for ln in r.stdout.splitlines() if ln.startswith(("differs", "missing"))]
         if differ:
             out.append(
@@ -1326,8 +1413,6 @@ def newest_release(gh, full):
 
 
 def recent(published, days, now=None):
-    import datetime
-
     now = now or datetime.datetime.now(datetime.timezone.utc)
     when = datetime.datetime.fromisoformat(published.replace("Z", "+00:00"))
     return (now - when).total_seconds() < days * 86400
@@ -1571,7 +1656,8 @@ def run(args, gh=None, clone_url=None):
         "release": ["release-rebuild", "release-aftercare", "release-lock", "zenodo"],
         # the hourly run: the release tasks (zenodo for a recent release only, in case
         # its org-release run was replaced, #1407), and org-sync, so a refresh the
-        # throttle deferred lands within the hour (#505); zenodo last: a failed
+        # throttle deferred lands within the hour (#505), of the day's window only
+        # (#464); zenodo last: a failed
         # task ends its repository's turn, and must not cost it the refresh
         "hourly": ["release-rebuild", "release-aftercare", "release-lock", "org-sync", "zenodo"],
     }
@@ -1621,6 +1707,14 @@ def run(args, gh=None, clone_url=None):
         repos = oldest_first(gh, repos)
     env = git_env(None if dry_run else token)
     results, failed = [], []
+    window = None
+    if args.window and "org-sync" in tasks and repos != [".github"]:
+        try:
+            window = window_checkout(work, args.window)
+        except (Failure, OSError) as e:  # the other tasks still run
+            failed.append("org-sync's window")
+            print(f"org-bot: org-sync's window: FAILED: {e}")
+            tasks = [t for t in tasks if t != "org-sync"]
     released = {}  # repo -> its recent release's tag, for release-aftercare and hourly's zenodo
     if "release-aftercare" in tasks:
         for repo in repos:
@@ -1665,14 +1759,23 @@ def run(args, gh=None, clone_url=None):
                 sh(["git", "-C", clone, "checkout", "-q", "--", "."], env=env)
                 sh(["git", "-C", clone, "clean", "-qfd"], env=env)
                 sh(["git", "-C", clone, "checkout", "-q", "--detach", base_sha], env=env)
-                held = {}
+                held, tool = {}, {}
+                if task == "org-sync" and window and repo != ".github":
+                    newer = newer_pin(gh, repo, clone, window[1], strict=not dry_run)
+                    if newer:
+                        print(f"{repo} org-sync: at {newer[:12]}, newer than the window's commit")
+                        continue
+                    links = leaving_links(clone)
+                    if links:
+                        raise Failure(f"org-sync: a link leaves the repository: {links}")
+                    tool = {"org_sync": os.path.join(window[0], os.path.relpath(ORG_SYNC, ROOT))}
                 if task == "release-lock" and lock_files(clone):
                     held = held_locks(gh, f"{ORG}/{repo}", lock_files(clone))
                 try:
                     if held:
                         notes = generate(task, repo, clone, data, [], skip=held)
                     else:
-                        notes = generate(task, repo, clone, data, [])
+                        notes = generate(task, repo, clone, data, [], **tool)
                     if notes is None:
                         continue
                     notes = carry(task, repo, clone, data, notes)
@@ -1702,6 +1805,13 @@ def run(args, gh=None, clone_url=None):
     return results
 
 
+def window_time(text):
+    """argparse: HH:MM, or "" for no window."""
+    if text and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not HH:MM")
+    return text
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--self-test", action="store_true")
@@ -1728,6 +1838,13 @@ def main(argv=None):
         default="all",
     )
     r.add_argument("--repos", default="", help="comma-separated names (default: every public repo)")
+    r.add_argument(
+        "--window",
+        default="",
+        type=window_time,
+        metavar="HH:MM",
+        help="org-sync renders main's templates of the last HH:MM UTC (default: as they are now)",
+    )
     r.add_argument("--data", default="", help="saved `epics.py fetch` output instead of the API")
     r.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
@@ -1743,7 +1860,6 @@ def main(argv=None):
 
 
 def self_test():
-    import contextlib
     import io
 
     failures = []
@@ -1840,8 +1956,8 @@ def self_test():
 
     clone_url = "file://" + remotes + "/{org}/{repo}.git"
 
-    def go(gh, dry=False, token="tok", task="epics", repos="", data=data):
-        ns = argparse.Namespace(task=task, repos=repos, data=data, dry_run=dry)
+    def go(gh, dry=False, token="tok", task="epics", repos="", data=data, window=""):
+        ns = argparse.Namespace(task=task, repos=repos, data=data, dry_run=dry, window=window)
         old = os.environ.get("ORG_BOT_TOKEN")
         if token:
             os.environ["ORG_BOT_TOKEN"] = token
@@ -3197,8 +3313,6 @@ def self_test():
     adata = os.path.join(work, "adata.json")
     with open(adata, "w") as fh:
         json.dump({"org": ORG, "repos": [{"name": "mu", "epics": []}]}, fh)
-    import datetime
-
     fresh = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
@@ -3556,8 +3670,6 @@ def self_test():
     def hourly_records(age_days, answer=""):
         """(the `zenodo.py record` calls, the zenodo results) of an hourly run for gamma,
         whose newest release is `age_days` old; `answer` makes the record call fail."""
-        import datetime
-
         when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=age_days)
         release = {"tag_name": "v1.0.0", "published_at": when.strftime("%Y-%m-%dT%H:%M:%SZ")}
         fake = zenodo_sh(answer)
@@ -4089,6 +4201,201 @@ def self_test():
             ("org-sync", "0"): ["a", "c"],
         },
     )
+    # the daily window (#464): a small stand-in for this repository, whose org_sync.py
+    # writes its own checkout's template and commit into the clone
+    org = os.path.join(work, "window-org")
+    os.makedirs(os.path.join(org, "tools", "org-sync"))
+    template = os.path.join(org, "template")
+    with open(os.path.join(org, "tools", "org-sync", "org_sync.py"), "w") as fh:
+        fh.write(
+            "import os, subprocess, sys\n"
+            "org = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+            "cmd, clone = sys.argv[1:3]\n"
+            "if cmd == 'apply':\n"
+            "    git = ['git', '-C', org, 'rev-parse', 'HEAD']\n"
+            "    sha = subprocess.run(git, capture_output=True, text=True).stdout.strip()\n"
+            "    lock = os.path.join(clone, '.github', 'org-sync.lock')\n"
+            "    open(lock, 'w').write(f'commit = \"{sha}\"\\n')\n"
+            "    text = open(os.path.join(org, 'template')).read()\n"
+            "    open(os.path.join(clone, 'managed'), 'w').write(text)\n"
+        )
+    sh(["git", "init", "-q", "-b", "main", org])
+    sh(["git", "-C", org, "remote", "add", "origin", org])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    states = []
+    for text, hours in (("before\n", 30), ("in the window\n", 3), ("after\n", 0)):
+        with open(template, "w") as fh:
+            fh.write(text)
+        when = (now - datetime.timedelta(hours=hours)).isoformat()
+        dated = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        sh(["git", "-C", org, "add", "-A"])
+        me = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        sh(["git", "-C", org, *me, "commit", "-q", "-m", text], env=dated)
+        states.append(sh(["git", "-C", org, "rev-parse", "HEAD"]).stdout.strip())
+    one_hour_ago = f"{now - datetime.timedelta(hours=1):%H:%M}"
+    wdata = os.path.join(work, "window.json")
+
+    class Unreleased(FakeGitHub):
+        def api(self, method, path, body=None):
+            return [] if "/releases" in path else super().api(method, path, body)
+
+    def window_run(repo, pin, task="org-sync", window=one_hour_ago, gh=None, link=None):
+        """(files of the PR's branch, output) of a run on `repo`, pinned at `pin`."""
+        src = os.path.join(work, f"window-{repo}")
+        bare = os.path.join(remotes, ORG, f"{repo}.git")
+        for d in (src, bare):
+            shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(src, ".github"))
+        with open(os.path.join(src, ".github", "org-sync.toml"), "w") as fh:
+            fh.write('kind = "data"\n')
+        with open(os.path.join(src, ORG_SYNC_LOCK), "w") as fh:
+            fh.write(f'commit = "{pin}"\n')
+        text = sh(["git", "-C", org, "show", f"{pin}:template"]).stdout
+        with open(os.path.join(src, "managed"), "w") as fh:
+            fh.write(text)
+        if link:
+            os.remove(os.path.join(src, "managed"))
+            os.symlink(link, os.path.join(src, "managed"))
+        sh(["git", "init", "-q", "-b", "main", src])
+        sh(["git", "-C", src, "add", "-A"])
+        sh(["git", "-C", src, *me, "commit", "-q", "-m", "x"])
+        sh(["git", "clone", "-q", "--bare", src, bare])
+        with open(wdata, "w") as fh:
+            json.dump({"org": ORG, "repos": [{"name": repo, "epics": []}]}, fh)
+        real_tool = ROOT, ORG_SYNC
+        globals().update(ROOT=org, ORG_SYNC=os.path.join(org, "tools", "org-sync", "org_sync.py"))
+        try:
+            res, said = go(gh or Unreleased(), task=task, data=wdata, window=window)
+        finally:
+            globals().update(ROOT=real_tool[0], ORG_SYNC=real_tool[1])
+        got = [r[2] for r in res if r[1] == "org-sync" and r[2]]
+        if not got:
+            return None, said
+        return sh(["git", "--git-dir", bare, "show", f"{got[0]['branch']}:managed"]).stdout, said
+
+    before, in_window, after = states
+    for task in ("org-sync", "hourly"):
+        got, _ = window_run("psi", before, task)
+        check(f"window: {task} brings main as it was at the window", got == "in the window\n")
+    check(
+        "window: the run says which commit it renders",
+        in_window[:12] in window_run("psi", before)[1],
+    )
+    got, said = window_run("psi", in_window)
+    check(
+        "window: a template merged since opens nothing",
+        got is None and "psi org-sync: up to date" in said,
+    )
+    check(
+        "window: a dispatch by hand brings main as it is",
+        window_run("psi", in_window, window="")[0] == "after\n",
+    )
+    got, said = window_run("psi", after)
+    check(
+        "window: a repository already at a newer commit is not taken back",
+        got is None and f"psi org-sync: at {after[:12]}, newer" in said,
+    )
+
+    class OpenRefresh(Unreleased):
+        """An open refresh PR pinned at `after`."""
+
+        def api(self, method, path, body=None):
+            if "/contents/" in path and path.endswith("?ref=org-bot/org-sync-1"):
+                text = f'commit = "{after}"\n'
+                return {"content": base64.b64encode(text.encode()).decode()}
+            return super().api(method, path, body)
+
+    head = {"ref": "org-bot/org-sync-1", "repo": {"full_name": f"{ORG}/psi"}}
+    newer = OpenRefresh([{"number": 9, "head": head, "body": ""}])
+    got, said = window_run("psi", before, gh=newer)
+    check("window: nor is its open refresh PR replaced", got is None and "newer than" in said)
+
+    class Unreadable(OpenRefresh):
+        """One read of the open PRs, or of a PR's lock, fails; the next would not."""
+
+        def __init__(self, prs, part):
+            super().__init__(prs)
+            self.part = part
+
+        def api(self, method, path, body=None):
+            if self.part and self.part in path:
+                self.part = None
+                raise Failure("HTTP 503")
+            return super().api(method, path, body)
+
+    def window_fails(**kw):
+        try:
+            window_run("psi", before, **kw)
+        except Failure as e:
+            return e.said
+        return ""
+
+    for part in ("/pulls?", "/contents/"):
+        ugh = Unreadable([{"number": 9, "head": head, "body": ""}], part)
+        check(
+            f"window: an open refresh PR that cannot be read ({part}) is not replaced",
+            "HTTP 503" in window_fails(gh=ugh) and not [c for c in ugh.calls if c[0] != "GET"],
+        )
+    outside = os.path.join(work, "outside")
+    with open(outside, "w") as fh:
+        fh.write("mine\n")
+    said = window_fails(link=outside)
+    with open(outside) as fh:
+        check(
+            "window: a link out of the repository is refused, whatever the window's org_sync.py does",
+            "a link leaves the repository: ['managed']" in said and fh.read() == "mine\n",
+        )
+    check(
+        "window: a link inside the repository is not",
+        window_run("psi", before, link=".github/org-sync.toml")[0] is not None,
+    )
+    # a run queued at an older commit still finds the window's
+    queued = os.path.join(work, "window-queued")
+    sh(["git", "clone", "-q", org, queued])
+    sh(["git", "-C", queued, "reset", "-q", "--hard", before])
+    real_root = ROOT
+    globals()["ROOT"] = queued
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            path, sha = window_checkout(queued, one_hour_ago)
+    finally:
+        globals()["ROOT"] = real_root
+    check("window: a run queued before it finds the same commit", sha == in_window)
+    mains = []
+    for refspec in (None, "+refs/heads/main:refs/remotes/origin/main"):
+        if refspec:  # as org_sync.py's on_main fetches
+            sh(["git", "-C", path, "fetch", "-q", "origin", refspec])
+        mains.append(sh(["git", "-C", path, "rev-parse", "origin/main"]).stdout.strip())
+    check("window: …and its org_sync.py sees main as it is, fetched or not", mains == [after] * 2)
+    check(
+        "window: .github itself follows main",
+        window_run(".github", before)[0] == "after\n",
+    )
+    real_checkout = window_checkout
+
+    def no_window(*_):
+        raise Failure("no commit before the window")
+
+    globals()["window_checkout"] = no_window
+    try:
+        window_run("psi", before, "hourly")
+        said = "no failure"
+    except Failure as e:
+        said = f"{e}\n{e.said}"
+    finally:
+        globals()["window_checkout"] = real_checkout
+    check(
+        "window: unreadable, the run fails after its other tasks and opens no refresh",
+        "org-sync's window" in said
+        and "releases younger than" in said
+        and "org-sync: " not in said,
+    )
+    for text, fine in (("04:17", 1), ("", 1), ("4:17", 0), ("24:00", 0), ("04:17; x", 0)):
+        try:
+            took = window_time(text) == text
+        except argparse.ArgumentTypeError:
+            took = False
+        check(f"window: {text!r} is {'a time' if fine else 'refused'}", took == bool(fine))
     # the token never reaches an argument list
     e = git_env("s3cret")
     check(
