@@ -2308,7 +2308,9 @@ def orphans(cfg, repo_dir):
     whole = {i[1] for i in its if i[0] == "file"}
     # a whole-file item replaces its blocks with the file (CLAUDE.md's old
     # `org` block, #277): not an orphan to remove on top of that update
-    for path in dict.fromkeys(i[1] for i in its if i[1] not in whole):
+    # and a skipped file's text is the repository's own, blocks included: it is
+    # here only when its references move with the pin
+    for path in dict.fromkeys(i[1] for i in its if i[1] not in whole | skip):
         text = read_inside(repo_dir, path)
         if text is None:
             continue

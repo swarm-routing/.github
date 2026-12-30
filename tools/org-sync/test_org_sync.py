@@ -3073,6 +3073,13 @@ check(
     and run("check", dr)[0] == 0,
     "a skipped org workflow keeps its own text, and its references move with the pin",
 )
+marked = own_title + "# org-sync:begin kept\n# its own\n# org-sync:end kept\n"
+write(title, marked)
+run("apply", dr, "--prune-orphans")
+check(
+    org_sync.block_names(marked, title) == ["kept"] and read(title) == marked,
+    "…and pruning orphans leaves a block in it alone",
+)
 write(title, managed_title)
 edit(dr, org_sync.CONFIG, 'skip = [".github/workflows/pr-title.yml"]\n', "")
 org_sync.org_commit = lambda: (None, "self-test")
