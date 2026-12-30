@@ -597,12 +597,18 @@ def window_checkout(work, hhmm, now=None):
     # main as it is now, not the commit this run was queued at: every run of a
     # window must find the same commit
     sh([*git, "fetch", "-q", *(["--unshallow"] if shallow else []), "origin", "main"])
+    tip = sh([*git, "rev-parse", "FETCH_HEAD"]).stdout.strip()
     log = [*git, "log", "-1", "--first-parent", "--format=%H", f"--before={at.isoformat()}"]
-    sha = sh([*log, "FETCH_HEAD"]).stdout.strip()
+    sha = sh([*log, tip]).stdout.strip()
     if not sha:
         raise Failure(f"no commit before {at:%Y-%m-%d %H:%M} UTC")
     path = os.path.join(work, "window")
     sh(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, path])
+    # org_sync.py runs a pinned commit only when origin/main has it, and fetches
+    # when it does not: both must see main as fetched above, not ROOT's own branch
+    url = sh([*git, "remote", "get-url", "origin"]).stdout.strip()
+    sh(["git", "-C", path, "remote", "set-url", "origin", url])
+    sh(["git", "-C", path, "update-ref", "refs/remotes/origin/main", tip])
     sh(["git", "-C", path, "checkout", "-q", "--detach", sha])
     print(
         f"org-bot: org-sync renders the templates of {at:%Y-%m-%d %H:%M} UTC ({sha[:12]}); a later "
@@ -4344,10 +4350,23 @@ def self_test():
         window_run("psi", before, link=".github/org-sync.toml")[0] is not None,
     )
     # a run queued at an older commit still finds the window's
-    sh(["git", "-C", org, "checkout", "-q", "--detach", before])
-    got, _ = window_run("psi", before)
-    sh(["git", "-C", org, "checkout", "-q", "main"])
-    check("window: a run queued before it finds the same commit", got == "in the window\n")
+    queued = os.path.join(work, "window-queued")
+    sh(["git", "clone", "-q", org, queued])
+    sh(["git", "-C", queued, "reset", "-q", "--hard", before])
+    real_root = ROOT
+    globals()["ROOT"] = queued
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            path, sha = window_checkout(queued, one_hour_ago)
+    finally:
+        globals()["ROOT"] = real_root
+    check("window: a run queued before it finds the same commit", sha == in_window)
+    mains = []
+    for refspec in (None, "+refs/heads/main:refs/remotes/origin/main"):
+        if refspec:  # as org_sync.py's on_main fetches
+            sh(["git", "-C", path, "fetch", "-q", "origin", refspec])
+        mains.append(sh(["git", "-C", path, "rev-parse", "origin/main"]).stdout.strip())
+    check("window: …and its org_sync.py sees main as it is, fetched or not", mains == [after] * 2)
     check(
         "window: .github itself follows main",
         window_run(".github", before)[0] == "after\n",
