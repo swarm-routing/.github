@@ -240,7 +240,7 @@ jobs:
           egress-policy: audit
       # the org's one docs-only test (#581), with this workflow's pattern
       - id: diff
-        uses: swarm-routing/.github/.github/actions/changes@70ed5dc53e72401bd1815c8989fde5069fc346f6 # main@2026-12-30
+        uses: swarm-routing/.github/.github/actions/changes@5bf587343921d7de28e2df1a2bd7f392beb8c354 # main@2026-12-31
         timeout-minutes: 2
         with:
           paths: ${{ inputs.docs-only-paths }}
@@ -675,7 +675,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: swarm-routing/.github/.github/actions/org-file@70ed5dc53e72401bd1815c8989fde5069fc346f6 # main@2026-12-30
+      - uses: swarm-routing/.github/.github/actions/org-file@5bf587343921d7de28e2df1a2bd7f392beb8c354 # main@2026-12-31
         timeout-minutes: 1
       - name: Org .clang-format unless the repo ships its own
         timeout-minutes: 6
@@ -688,7 +688,7 @@ jobs:
           clang-format-18 --dry-run -Werror $files
 
   headers:
-    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@70ed5dc53e72401bd1815c8989fde5069fc346f6 # main@2026-12-30
+    uses: swarm-routing/.github/.github/workflows/reusable-licence-check.yml@5bf587343921d7de28e2df1a2bd7f392beb8c354 # main@2026-12-31
     with:
       dual-roots: ${{ inputs.dual-roots }}
       core-roots: ${{ inputs.core-roots }}
