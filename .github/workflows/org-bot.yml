@@ -354,7 +354,7 @@ jobs:
         if: env.TASK == 'all' || env.TASK == 'bestpractices' || env.TASK == 'ns3-bugs' || env.TASK == 'ns3-image-pin'
         timeout-minutes: 3
         env:
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -euo pipefail
           .github/actions/pull-ci-tools/docker-retry.sh pull "$IMG"  # with retries (#645)
@@ -510,7 +510,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=()
@@ -583,7 +583,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=()
@@ -607,7 +607,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=()
@@ -640,7 +640,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           SOURCE: ${{ steps.bot.outputs.source }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           hour="$(date -u +%-H)"
@@ -733,7 +733,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=(sweep)
@@ -911,7 +911,7 @@ jobs:
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=()
@@ -990,7 +990,7 @@ jobs:
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           # at most 25 new tickets a run, the highest priority and the oldest first;
@@ -1060,7 +1060,7 @@ jobs:
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          IMG: ghcr.io/swarm-routing/ci-tools@sha256:0090895691403e192f521193a91f00c105db3b03486c0237e94bf6645df1a81d  # promoted from e43d3d3
+          IMG: ghcr.io/swarm-routing/ci-tools@sha256:6d8d13cc621e7f0e9d74b88b1bedc7a81fa10e27fd0621859500fe6414834577  # promoted from 3d5f785
         run: |
           set -o pipefail
           args=()
