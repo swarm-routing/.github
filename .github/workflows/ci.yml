@@ -79,6 +79,8 @@ jobs:
         run: python3 -I tools/release/test_release_notes_step.py
       - name: release publish-step self-test (reusable-release.yml, a re-run on an immutable release, #1361)
         run: python3 -I tools/release/test_release_publish_step.py
+      - name: release checksum-command self-test (the command reusable-release.yml's notes print, #1430)
+        run: python3 -I tools/release/test_verify_notes.py
       - name: release benchmarks-step self-test (reusable-release.yml, swarm-routing/benchmarks#24)
         run: python3 -I tools/release/test_release_benchmarks_step.py
       - name: ns-3 release event self-test (ns3-release.yml, swarm-routing/sim-containers#93)
