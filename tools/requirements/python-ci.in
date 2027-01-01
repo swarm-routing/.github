@@ -10,4 +10,4 @@ ruff==0.17.6
 coverage==7.17.5
 # for the tests under coverage: a script that finds no PyYAML skips its YAML cases,
 # and their lines count as uncovered (sim-tools)
-pyyaml==6.0.3
+pyyaml==6.0.5
